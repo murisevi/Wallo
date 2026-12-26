@@ -7,6 +7,7 @@ many round trips the dashboard costs, and how it behaves when a query fails.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
@@ -15,7 +16,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+import app.core.cache as cache
 import app.goals.service as goals_service
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
@@ -69,12 +71,20 @@ def record_queries(
 class FakeRedis:
     def __init__(self) -> None:
         self.store: dict[str, str] = {}
+        self.deleted: list[str] = []
 
     async def get(self, key: str) -> str | None:
         return self.store.get(key)
 
     async def setex(self, key: str, _ttl: int, value: str) -> None:
         self.store[key] = value
+
+    async def delete(self, *keys: str) -> int:
+        self.deleted.extend(keys)
+        return sum(1 for key in keys if self.store.pop(key, None) is not None)
+
+    async def scan(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("SCAN must not be used for single-key invalidation")
 
 
 @pytest.fixture
@@ -177,8 +187,19 @@ async def test_dashboard_round_trips(engine: AsyncEngine, db: AsyncSession) -> N
     with record_queries(engine) as with_goals:
         await DashboardService(db).get_dashboard(user_id, "EUR")
 
-    assert len(without_goal.statements) == 4
-    assert len(with_goals.statements) == 5
+    without_selects = [
+        sql
+        for sql in without_goal.statements
+        if sql.lstrip().upper().startswith("SELECT")
+    ]
+    with_selects = [
+        sql
+        for sql in with_goals.statements
+        if sql.lstrip().upper().startswith("SELECT")
+    ]
+    assert len(without_selects) == 4
+    assert len(with_selects) == 5
+    assert any("SAVEPOINT" in sql.upper() for sql in with_goals.statements)
 
 
 async def test_reserve_is_exact_and_isolated_per_user_and_status(
@@ -238,13 +259,28 @@ async def test_goal_card_failure_keeps_exact_reserve(
 
         monkeypatch.setattr(goals_service, "_build_goal_response", explode)
 
+    redis = FakeRedis()
     fail_on = "goal_contributions" if broken == "contributions" else None
     with record_queries(engine, fail_on=fail_on):
-        result = await DashboardService(db).get_dashboard(user_id, "EUR")
+        result = await DashboardService(db, redis).get_dashboard(user_id, "EUR")
 
     assert result.active_goal is None
     assert result.reserved_for_goals == Decimal("250.05")
     assert result.available_balance == Decimal("750.05")
+    # Degraded fallback must never be pinned in Redis.
+    assert redis.store == {}
+    # Savepoint rolled back cleanly, leaving the session usable for follow-ups & commit.
+    remaining = (
+        (
+            await db.execute(
+                select(SavingsGoal.name).where(SavingsGoal.user_id == user_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert remaining == ["Viaje"]
+    await db.commit()
 
 
 async def test_reserve_failure_is_raised_and_not_cached(
@@ -281,3 +317,39 @@ async def test_cache_hit_skips_database_and_is_per_user(
     assert other.total_balance == Decimal("5.55")
     assert other.active_goal is None
     assert set(redis.store) == {f"dashboard:{user_id}", f"dashboard:{other_id}"}
+
+
+async def test_cached_response_times_out_on_hung_redis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class HungRedis:
+        async def get(self, _key: str) -> str | None:
+            await asyncio.Event().wait()
+            return None
+
+        async def setex(self, _key: str, _ttl: int, _val: str) -> None:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(cache, "INVALIDATE_TIMEOUT", 0.05)
+
+    async def fetch() -> dict[str, str]:
+        return {"status": "fresh"}
+
+    result = await asyncio.wait_for(
+        cache.cached_response(HungRedis(), "dashboard:u1", 120, fetch),
+        timeout=2.0,
+    )
+    assert result == {"status": "fresh"}
+
+
+async def test_dashboard_invalidate_uses_delete_not_scan(db: AsyncSession) -> None:
+    user_id = await seed_user(db)
+    redis = FakeRedis()
+    svc = DashboardService(db, redis)
+
+    await svc.get_dashboard(user_id, "EUR")
+    assert f"dashboard:{user_id}" in redis.store
+
+    await svc.invalidate(user_id)
+    assert redis.deleted == [f"dashboard:{user_id}"]
+    assert f"dashboard:{user_id}" not in redis.store

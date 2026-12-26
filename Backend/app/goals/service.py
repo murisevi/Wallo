@@ -158,7 +158,7 @@ async def _get_recent_contributions(
     stmt = (
         select(GoalContribution)
         .where(GoalContribution.goal_id == goal_id)
-        .order_by(desc(GoalContribution.created_at))
+        .order_by(desc(GoalContribution.created_at), desc(GoalContribution.id))
         .limit(limit)
     )
     return list((await db.execute(stmt)).scalars().all())
@@ -182,7 +182,7 @@ async def _get_recent_contributions_by_goal(
 
     position = func.row_number().over(
         partition_by=GoalContribution.goal_id,
-        order_by=desc(GoalContribution.created_at),
+        order_by=(desc(GoalContribution.created_at), desc(GoalContribution.id)),
     )
     ranked = (
         select(GoalContribution, position.label("position"))
@@ -266,7 +266,11 @@ async def list_goals(
             completed_count += 1
 
     total_balance = await get_total_bank_balance(db, user_id, user_currency)
-    reserved_for_goals = await get_reserved_for_goals(db, user_id)
+    # When all active goals are already loaded, total_saved equals the reserve.
+    if status_filter in ("all", "active"):
+        reserved_for_goals = total_saved
+    else:
+        reserved_for_goals = await get_reserved_for_goals(db, user_id)
 
     return GoalSummaryResponse(
         goals=goal_responses,
@@ -411,14 +415,16 @@ async def list_contributions(
     return [ContributionResponse.model_validate(c) for c in rows]
 
 
-async def get_active_goal_and_reserved(
+async def get_active_goal_and_reserved_with_status(
     db: AsyncSession, user_id: uuid.UUID
-) -> tuple[GoalResponse | None, Decimal]:
-    """Return the top active goal and the total reserved across active goals.
+) -> tuple[GoalResponse | None, Decimal, bool]:
+    """Return ``(active_goal, reserved, degraded)`` for the dashboard.
 
     The window sum is evaluated before LIMIT, so one query yields both values.
-    If only the goal card fails, it is dropped and the reserve is kept; a failure
-    reading the reserve is raised, never reported as zero.
+    Contributions are read inside a savepoint so a failed query rolls back only
+    the savepoint (keeping PostgreSQL transactions healthy). When the goal card
+    falls back to ``None``, ``degraded`` is ``True`` so callers avoid caching
+    the partial payload. A failure reading the reserve itself is raised.
     """
     stmt = (
         select(SavingsGoal, func.sum(SavingsGoal.current_amount).over())
@@ -428,14 +434,23 @@ async def get_active_goal_and_reserved(
     )
     row = (await db.execute(stmt)).one_or_none()
     if row is None:
-        return None, Decimal("0")
+        return None, Decimal("0"), False
 
     goal, total = row
     reserved = Decimal(str(total or "0"))
     try:
-        contributions = await _get_recent_contributions(db, goal.id)
-        return _build_goal_response(goal, contributions), reserved
+        async with db.begin_nested():
+            contributions = await _get_recent_contributions(db, goal.id)
+        return _build_goal_response(goal, contributions), reserved, False
     except Exception as exc:
         # Type only: driver messages can include query parameters.
         logger.warning("Active goal omitted from dashboard: %s", type(exc).__name__)
-        return None, reserved
+        return None, reserved, True
+
+
+async def get_active_goal_and_reserved(
+    db: AsyncSession, user_id: uuid.UUID
+) -> tuple[GoalResponse | None, Decimal]:
+    """Return the top active goal and the total reserved across active goals."""
+    goal, reserved, _ = await get_active_goal_and_reserved_with_status(db, user_id)
+    return goal, reserved

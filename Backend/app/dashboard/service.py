@@ -15,9 +15,9 @@ from sqlalchemy.orm import aliased
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
-from app.core.cache import cached_response, invalidate_cache
+from app.core.cache import cached_response, invalidate_key
 from app.dashboard.schemas import AccountSummary, DashboardResponse
-from app.goals.service import get_active_goal_and_reserved
+from app.goals.service import get_active_goal_and_reserved_with_status
 from app.recurring_charges.service import get_upcoming as get_upcoming_charges
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
@@ -135,8 +135,10 @@ class DashboardService:
         Results are cached in Redis for _CACHE_TTL seconds.
         """
         cache_key = f"dashboard:{user_id}"
+        degraded = False
 
         async def _fetch() -> dict[str, object]:
+            nonlocal degraded
             # One at a time: an AsyncSession must not be shared by concurrent
             # tasks, and its single connection would serialise them anyway.
             accounts, total_balance, last_synced_at = await self._fetch_accounts(
@@ -144,11 +146,11 @@ class DashboardService:
             )
             recent_transactions = await self._fetch_recent_transactions(user_id)
             upcoming_charges = await get_upcoming_charges(self._db, user_id)
-            # Keep last: it may swallow a failed query, and PostgreSQL rejects
-            # any further statement in that transaction.
-            active_goal, reserved_for_goals = await get_active_goal_and_reserved(
-                self._db, user_id
-            )
+            (
+                active_goal,
+                reserved_for_goals,
+                degraded,
+            ) = await get_active_goal_and_reserved_with_status(self._db, user_id)
 
             response = DashboardResponse(
                 total_balance=total_balance,
@@ -169,9 +171,10 @@ class DashboardService:
             key=cache_key,
             ttl=_CACHE_TTL,
             fetch_fn=_fetch,
+            should_cache=lambda _: not degraded,
         )
         return DashboardResponse.model_validate(data)
 
     async def invalidate(self, user_id: uuid.UUID) -> None:
         """Bust the dashboard cache for a single user (after syncing transactions)."""
-        await invalidate_cache(self._redis, f"dashboard:{user_id}")
+        await invalidate_key(self._redis, f"dashboard:{user_id}")

@@ -30,6 +30,8 @@ async def cached_response(
     key: str,
     ttl: int,
     fetch_fn: Callable[[], Coroutine[Any, Any, T]],
+    *,
+    should_cache: Callable[[T], bool] | None = None,
 ) -> T:
     """Return a cached value from Redis, or fetch + cache it on miss.
 
@@ -39,13 +41,16 @@ async def cached_response(
         key:   Cache key string.
         ttl:   Time-to-live in seconds.
         fetch_fn: Async callable that returns the value to cache on miss.
+        should_cache: Optional predicate; if provided and returns ``False`` for
+                      the fetched value, the response is returned without
+                      writing it to Redis (e.g. degraded fallback payloads).
 
     Returns:
         The cached or freshly fetched value, deserialized from JSON.
     """
     if redis is not None:
         try:
-            raw = await redis.get(key)
+            raw = await asyncio.wait_for(redis.get(key), timeout=INVALIDATE_TIMEOUT)
             if raw is not None:
                 logger.debug("Cache HIT  key=%s", key)
                 return json.loads(raw)  # type: ignore[return-value]
@@ -59,9 +64,12 @@ async def cached_response(
 
     result = await fetch_fn()
 
-    if redis is not None:
+    if redis is not None and (should_cache is None or should_cache(result)):
         try:
-            await redis.setex(key, ttl, json.dumps(result, default=str))
+            await asyncio.wait_for(
+                redis.setex(key, ttl, json.dumps(result, default=str)),
+                timeout=INVALIDATE_TIMEOUT,
+            )
             logger.debug("Cache SET  key=%s  ttl=%ds", key, ttl)
         except Exception as exc:
             logger.warning("Redis SET failed (key=%s): %s", key, type(exc).__name__)
@@ -97,25 +105,3 @@ async def commit_and_invalidate_dashboard(
     """
     await db.commit()
     await invalidate_key(redis, f"dashboard:{user_id}")
-
-
-async def invalidate_cache(redis: Any | None, pattern: str) -> None:
-    """Delete all Redis keys matching *pattern* (uses SCAN to avoid blocking).
-
-    No-op when Redis is unavailable.
-    """
-    if redis is None:
-        return
-    try:
-        cursor = 0
-        while True:
-            cursor, keys = await redis.scan(cursor, match=pattern, count=100)
-            if keys:
-                await redis.delete(*keys)
-            if cursor == 0:
-                break
-        logger.debug("Cache invalidated pattern=%s", pattern)
-    except Exception as exc:
-        logger.warning(
-            "Redis invalidate failed (pattern=%s): %s", pattern, type(exc).__name__
-        )
