@@ -17,7 +17,7 @@ charges, view reports, and virtually allocate money to savings goals.
 | Cache | Redis 7, optional but included in Docker |
 | Open Banking | Enable Banking |
 | Investments | Interactive Brokers Flex Web Service (`ibflex`), Tiingo (optional benchmark) |
-| Local development/deployment | Docker Compose, nginx, pgAdmin |
+| Local development/deployment | Docker Compose, nginx, pgAdmin (optional) |
 
 ## Requirements
 
@@ -30,7 +30,7 @@ To run the full application with Docker:
 For development without Docker, you will also need:
 
 - Python 3.12 or later.
-- Node.js 20 or later.
+- Node.js 22 or later.
 - npm.
 
 ## Initial Setup
@@ -57,9 +57,11 @@ ENABLE_BANKING_APP_ID=your-application-id
 ENABLE_BANKING_PRIVATE_KEY_PATH=keys/private.pem
 ENABLE_BANKING_ENVIRONMENT=sandbox
 ENABLE_BANKING_REDIRECT_URL=https://localhost:3000/banking/callback
-NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
 CORS_ORIGINS=http://localhost:3000,https://localhost:3000
 ```
+
+In Docker the frontend always calls the API through nginx (`/api/v1`), so
+`NEXT_PUBLIC_API_URL` only matters when you run the frontend on your machine.
 
 The Enable Banking `.pem` private key must be stored at:
 
@@ -148,7 +150,62 @@ In `sandbox` mode, Wallo generates a deterministic multi-year portfolio and
 matching benchmark locally without making external requests (any numeric token
 of 10–64 digits and numeric Query ID are accepted).
 
-## Recommended Docker Setup
+## Two Ways to Run It in Docker
+
+| | Development | Production mode |
+| --- | --- | --- |
+| File | `docker-compose.yml` | `docker-compose.prod.yml` |
+| Start | `make up` | `make prod-up` |
+| Stop, keeping the data | `make down` | `make prod-down` |
+| Code | Hot reload, compiled on request | Compiled once, optimized |
+| Database | Volume `wallo_postgres_data` | Volume `wallo-prod_postgres_data` |
+| Open ports | 3000, 8000, 5432, 6379 (and 5050) | 3000 |
+
+Use development to change code, and production mode to use the application or to
+measure how fast it is. The first visits in development are slow because Next.js
+compiles each page when it is opened.
+
+Neither can touch the images, network, or data of the other. Both use port 3000,
+the one registered in Enable Banking, so stop one before starting the other. To
+have both at once, start production mode on another port; everything works except
+the return from the bank:
+
+```bash
+WALLO_PORT=3443 make prod-up                             # Bash
+$env:WALLO_PORT=3443; docker compose -f docker-compose.prod.yml up -d --build --wait   # PowerShell
+```
+
+### Production mode
+
+```bash
+make down
+make prod-up     # docker compose -f docker-compose.prod.yml up -d --build --wait
+```
+
+It reads the same `.env` and `Backend/keys/`, applies the pending migrations, and
+returns once every service answers at https://localhost:3000. `make prod-logs` and
+`make prod-ps` show its state. Run `make prod-up` again after changing code: the
+images contain a copy of it.
+
+Its database starts empty. To start from a copy of the development data (only read
+from there; **the current data of production mode is replaced**):
+
+```bash
+docker compose up -d db
+docker compose -f docker-compose.prod.yml stop backend
+docker compose exec -T db pg_dump -U wallo --clean --if-exists wallo > wallo-dev.sql
+docker compose -f docker-compose.prod.yml up -d --wait db
+docker compose -f docker-compose.prod.yml exec -T db psql -U wallo wallo < wallo-dev.sql
+make prod-up
+```
+
+Run it in Bash, and delete `wallo-dev.sql` afterwards: it holds your real
+financial data.
+
+This is meant for your own machine. To expose it on the Internet you would also
+need a real certificate, a database password of your own, and backups.
+
+## Development Setup with Docker
 
 On the first run, start the infrastructure first, apply migrations, and then
 start the full application:
@@ -166,13 +223,20 @@ On later runs, this is usually enough:
 docker compose up -d
 ```
 
+After updating the code, build again and apply the new migrations:
+
+```bash
+docker compose up -d --build
+docker compose exec backend alembic upgrade head
+```
+
 The application will be available at:
 
 - Frontend: https://localhost:3000
 - Backend API: http://localhost:8000
 - Swagger UI: http://localhost:8000/docs
 - ReDoc: http://localhost:8000/redoc
-- pgAdmin: http://localhost:5050
+- pgAdmin: http://localhost:5050, only after `make tools`
 
 Default pgAdmin credentials:
 
@@ -191,7 +255,7 @@ docker compose logs -f frontend
 To stop the services without deleting data:
 
 ```bash
-docker compose down
+docker compose --profile tools down
 ```
 
 To stop the services and also delete the PostgreSQL volume:
@@ -304,6 +368,7 @@ Full checks, before considering a change done:
 | `make test-backend` | `cd Backend`, then `pytest tests/ -v --cov=app` |
 | `make lint-backend` | `cd Backend`, then `ruff check app/ tests/` |
 | `make format-check` | `cd Backend`, then `ruff format --check app/ tests/` |
+| `make test-frontend` | `cd frontend`, then `npm test` |
 | `make typecheck` | `cd frontend`, then `npm run typecheck` |
 | `make lint-frontend` | `cd frontend`, then `npm run lint` |
 | - | `cd frontend`, then `npm run build` |
@@ -315,7 +380,13 @@ Ruff fixes and formatting to the backend sources.
 These `make` targets run on your machine, not in Docker, because the images do
 not include the test tools. Activate the backend virtual environment first or
 pass an absolute path with `PYTHON=/path/to/python`. Relative interpreter
-paths resolve from `Backend/`. The frontend has no automated tests yet.
+paths resolve from `Backend/`.
+
+The frontend tests use the test runner included in Node.js 22 and cover the session
+and the data cache: that a user never sees data of another one, what happens when a
+token expires, and which errors are tried again. Performance is measured with the
+scripts in `Backend/scripts/perf/` and `frontend/tests/perf/` against a synthetic
+database.
 
 Migrations, from `Backend/`:
 
@@ -339,8 +410,8 @@ docker compose run --rm backend alembic upgrade head
 manual dispatch. Two jobs run in parallel and need no secrets:
 
 - Backend (Python 3.12): the full pytest suite on in-memory SQLite.
-- Frontend (Node 22): `npm ci`, `npm run lint`, and `npm run build`, which also
-  type-checks.
+- Frontend (Node 22): `npm ci`, `npm run lint`, `npm test`, and `npm run build`,
+  which also type-checks.
 
 A new push to a pull request cancels its previous run; runs on `main` are never
 cancelled. Ruff is not part of CI yet because the code base has existing
@@ -357,7 +428,8 @@ findings, so run `make lint-backend` and `make format-check` locally.
 | `ENABLE_BANKING_PRIVATE_KEY_PATH` | Path to the `.pem` key, relative to `Backend/`. |
 | `ENABLE_BANKING_ENVIRONMENT` | Usually `sandbox` during development. |
 | `ENABLE_BANKING_REDIRECT_URL` | URL where Enable Banking returns the `code`. |
-| `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend. |
+| `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend outside Docker. Docker sets it to `/api/v1`. |
+| `WALLO_PORT` | Port of production mode (default `3000`). |
 | `CORS_ORIGINS` | Origins allowed by FastAPI, separated by commas. |
 | `INVESTMENTS_ENCRYPTION_KEY` | Fernet key used to encrypt stored IBKR Flex tokens. Required to connect a broker. |
 | `IBKR_FLEX_ENVIRONMENT` | `production` for real IBKR accounts, or `sandbox` for the deterministic demo portfolio. |

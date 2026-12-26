@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  // Set by the production image: the server and only the files it uses.
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   allowedDevOrigins: ["**.ts.net"],
   turbopack: {
     root: process.cwd(),

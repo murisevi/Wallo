@@ -1,3 +1,5 @@
+# Development: hot reload and every port open. The optimized version of the
+# application is in docker-compose.prod.yml.
 services:
   db:
     image: postgres:16-alpine
@@ -33,6 +35,7 @@ services:
     build:
       context: ./Backend
       dockerfile: Dockerfile
+      target: dev
     restart: unless-stopped
     depends_on:
       db:
@@ -64,11 +67,14 @@ services:
             - keys/
         - action: rebuild
           path: ./Backend/requirements.txt
+        - action: rebuild
+          path: ./Backend/constraints.txt
 
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      target: dev
     restart: unless-stopped
     depends_on:
       - backend
@@ -108,8 +114,11 @@ services:
           path: ./nginx/nginx.conf
           target: /etc/nginx/nginx.conf
 
+  # Optional, uses about 200 MB of memory: start it with "make tools".
   pgadmin:
     image: dpage/pgadmin4:8
+    profiles:
+      - tools
     environment:
       PGADMIN_DEFAULT_EMAIL: admin@wallo.com
       PGADMIN_DEFAULT_PASSWORD: admin

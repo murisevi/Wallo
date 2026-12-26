@@ -1,4 +1,6 @@
-# Nginx — SSL Termination para desarrollo local
+# Nginx — HTTPS y proxy inverso
+
+La misma imagen sirve para desarrollo y para el modo producción.
 
 ## Por qué existe este servicio
 
@@ -7,8 +9,25 @@ El frontend Next.js corre en HTTP puro dentro de Docker, por lo que se añadió
 Nginx como reverse proxy que termina TLS antes de reenviar el tráfico internamente.
 
 ```
-Browser → https://localhost:3000 → Nginx (TLS) → http://frontend:3001 (Next.js)
+Browser → https://localhost:3000 → Nginx (TLS, HTTP/2) ─┬→ /api/  → http://backend:8000
+                                                        └→ resto  → http://frontend:3001
 ```
+
+## Qué hace
+
+- **HTTP/2**: el navegador pide todo por una sola conexión.
+- **Compresión** de las respuestas JSON de `/api/`. Las páginas y el JavaScript ya
+  los comprime Next.js.
+- **`Cache-Control: private, no-store`** en `/api/`: los datos financieros no se
+  guardan en ninguna caché HTTP. Nginx tampoco guarda nada (no hay `proxy_cache`).
+- **Archivos versionados** (`/_next/static`): Next.js ya los marca como inmutables y
+  el navegador no los vuelve a pedir.
+- **Conexiones reutilizadas** hacia los servicios, y resolución de nombres periódica:
+  si se recrea un contenedor y cambia de IP, no hace falta reiniciar nginx.
+- **`X-Forwarded-For`** contiene solo la dirección que ve nginx. Lo que envíe el
+  navegador se descarta, porque el backend reenvía esa IP al banco.
+- **WebSockets** para la recarga en caliente, y sin *buffering* en las páginas para
+  no retener el *streaming*.
 
 ## Certificado
 
@@ -24,7 +43,7 @@ una advertencia. En Chrome: **Avanzado → Continuar a localhost (no seguro)**.
 |-----------|---------------|----------------|-----------|
 | frontend  | 3001          | —              | HTTP      |
 | nginx     | 3000          | 3000           | HTTPS     |
-| backend   | 8000          | 8000           | HTTP      |
+| backend   | 8000          | 8000 (solo en desarrollo) | HTTP |
 
 ## Enable Banking
 
@@ -53,6 +72,6 @@ docker compose up -d
 ```
 nginx/
 ├── Dockerfile      # Imagen nginx:alpine + generación del certificado auto-firmado
-├── nginx.conf      # Configuración: SSL en :3000, proxy a http://frontend:3001
+├── nginx.conf      # Configuración: SSL en :3000, proxy a los dos servicios
 └── README.md       # Este archivo
 ```

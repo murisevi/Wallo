@@ -1,0 +1,99 @@
+# The optimized application, to use it and to measure it on this machine:
+#   make prod-up      (or: docker compose -f docker-compose.prod.yml up -d --build --wait)
+#
+# It is a project of its own: its images, network and database are not those of
+# development, and neither can touch the other. Only nginx is reachable from outside.
+name: wallo-prod
+
+x-backend: &backend
+  image: wallo-prod-backend
+  build:
+    context: ./Backend
+    target: prod
+  env_file:
+    - .env
+  environment:
+    DATABASE_URL: postgresql+asyncpg://wallo:wallo@db:5432/wallo
+    REDIS_URL: redis://redis:6379/0
+  volumes:
+    # The .pem file is never copied into the image.
+    - ./Backend/keys:/app/keys:ro
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wallo
+      POSTGRES_PASSWORD: wallo
+      POSTGRES_DB: wallo
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wallo -d wallo"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+
+  # Only a cache, and every entry expires: nothing is written to disk.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+
+  # Applies the pending migrations and ends. The backend waits for it.
+  migrate:
+    <<: *backend
+    command: alembic upgrade head
+    restart: "no"
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: wallo-prod-frontend
+    build:
+      context: ./frontend
+      target: prod
+      args:
+        # Relative: the browser asks the same address that served the page.
+        NEXT_PUBLIC_API_URL: /api/v1
+    restart: unless-stopped
+
+  nginx:
+    image: wallo-prod-nginx
+    build:
+      context: ./nginx
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    ports:
+      # Enable Banking returns to https://localhost:3000, the port that development
+      # also uses. Change it only to have both running at once without banks.
+      - "${WALLO_PORT:-3000}:3000"
+
+volumes:
+  postgres_data:

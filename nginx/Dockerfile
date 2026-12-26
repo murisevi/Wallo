@@ -1,4 +1,4 @@
-FROM nginx:alpine
+FROM nginx:1.31-alpine
 
 # Generate a self-signed certificate for localhost at build time.
 # This is intentionally insecure (dev-only) — the browser will warn once.
@@ -14,3 +14,6 @@ RUN apk add --no-cache openssl && \
 COPY nginx.conf /etc/nginx/nginx.conf
 
 EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --start-interval=1s --retries=3 \
+    CMD ["wget", "-q", "--no-check-certificate", "-O", "/dev/null", "https://127.0.0.1:3000/login"]
