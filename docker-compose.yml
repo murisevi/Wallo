@@ -78,7 +78,7 @@ services:
     env_file:
       - .env
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000/api/v1
+      - NEXT_PUBLIC_API_URL=/api/v1
     develop:
       watch:
         - action: sync
@@ -99,6 +99,7 @@ services:
     restart: unless-stopped
     depends_on:
       - frontend
+      - backend
     ports:
       - "3000:3000"
     develop:

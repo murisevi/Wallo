@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ["**.ts.net"],
   turbopack: {
     root: process.cwd(),
   },
