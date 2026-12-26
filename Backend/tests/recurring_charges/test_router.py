@@ -232,7 +232,11 @@ async def test_redis_failure_does_not_affect_the_mutation(
     assert "not-for-logs" not in caplog.text
 
 
+# After a failed read nothing is written, so each operation has to fail by itself.
+@pytest.mark.parametrize(("method", "name"), [("get", "GET"), ("setex", "SET")])
 async def test_dashboard_works_without_leaking_credentials_if_redis_fails(
+    method: str,
+    name: str,
     api: AsyncClient,
     redis: FakeRedis,
     user: BankUser,
@@ -243,12 +247,10 @@ async def test_dashboard_works_without_leaking_credentials_if_redis_fails(
     async def fail(*args: Any) -> None:
         raise ConnectionError("redis://:not-for-logs@redis:6379 is down")
 
-    monkeypatch.setattr(redis, "get", fail)
-    monkeypatch.setattr(redis, "setex", fail)
+    monkeypatch.setattr(redis, method, fail)
 
     assert await _dashboard(api, user) == INITIAL
 
-    assert "Redis GET failed" in caplog.text
-    assert "Redis SET failed" in caplog.text
+    assert f"Redis {name} failed" in caplog.text
     assert "ConnectionError" in caplog.text
     assert "not-for-logs" not in caplog.text

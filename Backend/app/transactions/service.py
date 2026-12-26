@@ -1,4 +1,4 @@
-"""Transactions domain service — sync from Enable Banking + paginated queries."""
+"""Transactions domain service — storage of synced data + paginated queries."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.banking.client import EnableBankingClient
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
@@ -140,14 +139,15 @@ async def _find_fingerprint_candidates(
     return list(candidates.values())
 
 
-async def sync_transactions(
+async def store_transactions(
     db: AsyncSession,
-    eb_client: EnableBankingClient,
     account: BankAccount,
-    psu_ip: str | None = None,
-    psu_user_agent: str | None = None,
+    raw_txns: list[dict[str, Any]],
 ) -> int:
-    """Fetch all transactions for an account and upsert into the DB.
+    """Insert the transactions of an account that are not stored yet.
+
+    ``raw_txns`` is the whole answer of the bank for a range of dates, as returned by
+    ``EnableBankingClient.get_all_transactions``.
 
     Transactions that already have a matching (account_id, entry_reference)
     are skipped, also when the bank repeats a reference within one response.
@@ -155,16 +155,8 @@ async def sync_transactions(
     rows by content fingerprint, so identical payments are all kept and only the
     copies that are not stored yet are inserted.
 
-    Pass ``psu_ip`` and ``psu_user_agent`` when the sync is triggered by an
-    active user to bypass the Enable Banking 4/day background fetch rate limit.
-
     Returns the number of newly inserted transactions.
     """
-    raw_txns = await eb_client.get_all_transactions(
-        account.external_uid,
-        psu_ip=psu_ip,
-        psu_user_agent=psu_user_agent,
-    )
     parsed: list[tuple[dict[str, Any], str | None, Fingerprint]] = []
 
     for raw in raw_txns:
@@ -222,11 +214,9 @@ async def sync_transactions(
         if txn.entry_reference is None:
             orphans.setdefault(stored, []).append(txn)
 
-    # Wrap writes, categorisation and recurring detection in a savepoint so any
-    # mid-sync error rolls back only this account's changes without aborting the
-    # caller's transaction or committing half-processed rows.
-    from app.recurring_charges.service import detect_and_upsert
-
+    # Wrap writes and categorisation in a savepoint so any mid-sync error rolls back
+    # only this account's changes without aborting the caller's transaction or
+    # committing half-processed rows.
     async with db.begin_nested():
         new_txns: list[Transaction] = []
 
@@ -279,22 +269,13 @@ async def sync_transactions(
                 merchant_category_code=raw.get("merchant_category_code"),
                 status=raw.get("status") or "BOOK",
             )
-            db.add(txn)
             new_txns.append(txn)
 
         inserted = len(new_txns)
 
-        # Flush first so new transactions have DB-assigned ids before categorisation.
-        await db.flush()
-
-        # Auto-categorise all newly inserted transactions in one batch.
-        if new_txns:
-            await categorize_batch(db, new_txns, account.user_id)
-
-        # Re-detect recurring charges on every sync, even when no new transactions
-        # arrived — existing data may not have been processed yet, and confirmed /
-        # dismissed state could have changed since last detection.
-        await detect_and_upsert(db, account.user_id)
+        # Before inserting them, so that each row is written only once.
+        await categorize_batch(db, new_txns, account.user_id)
+        db.add_all(new_txns)
 
     logger.info(
         "Synced transactions for account %s: %d new, %d total fetched",
@@ -378,7 +359,13 @@ async def get_transactions(
             Transaction.suggested_category_id == SuggestedCategory.id,
         )
         .where(*filters, disconnected_filter)
-        .order_by(Transaction.date.desc(), Transaction.created_at.desc())
+        .order_by(
+            # A sync stores many movements at once: the id settles the ties, so
+            # that no movement shows on two pages or on none.
+            Transaction.date.desc(),
+            Transaction.created_at.desc(),
+            Transaction.id,
+        )
         .offset(offset)
         .limit(page_size)
     )

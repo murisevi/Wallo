@@ -19,12 +19,14 @@ from app.banking.schemas import (
     ConnectBankResponse,
 )
 from app.banking.service import BankingService
-from app.core.cache import commit_and_invalidate_dashboard
+from app.core.cache import cached_response, commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/banking", tags=["banking"])
+
+INSTITUTIONS_TTL = 3600  # Seconds
 
 # ── Sandbox fallback institutions ─────────────────────────────────────────────
 # Returned when Enable Banking credentials are not configured.
@@ -106,6 +108,7 @@ BankingSvc = Annotated[BankingService, Depends(get_banking_service)]
 async def list_institutions(
     eb_client: EBClientOrNone,
     db: DbSession,
+    redis: RedisClient,
     country: Annotated[
         str, Query(description="ISO 3166-1 alpha-2 country code")
     ] = "ES",
@@ -130,7 +133,14 @@ async def list_institutions(
     # ── Real API path ─────────────────────────────────────────────────────────
     svc = BankingService(db=db, eb_client=eb_client)
     try:
-        aspsps = await svc.list_aspsps(country)
+        # The same public list for everyone, and it takes the provider a while.
+        aspsps = await cached_response(
+            redis,
+            f"institutions:{country_upper}",
+            INSTITUTIONS_TTL,
+            lambda: svc.list_aspsps(country),
+            should_cache=bool,
+        )
     except EnableBankingAuthError as exc:
         logger.error(
             "Enable Banking auth failed while listing institutions: %s — "

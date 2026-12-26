@@ -376,9 +376,10 @@ async def test_sync_balances_updates_accounts(
         override_eb_client.get_account_balances,
         override_eb_client.get_all_transactions,
     ):
-        fetch.assert_awaited_once_with(
-            "acc-uid-001", psu_ip="203.0.113.7", psu_user_agent="test-browser"
-        )
+        fetch.assert_awaited_once()
+        assert fetch.await_args.args == ("acc-uid-001",)
+        assert fetch.await_args.kwargs["psu_ip"] == "203.0.113.7"
+        assert fetch.await_args.kwargs["psu_user_agent"] == "test-browser"
 
     # Verify updated balance is reflected
     resp = await client.get("/api/v1/banking/accounts", headers=headers)

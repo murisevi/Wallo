@@ -1,6 +1,6 @@
-"""Regression tests for the batched deduplication in ``sync_transactions``.
+"""Regression tests for the batched deduplication in ``store_transactions``.
 
-The bank client is always a mock.  Sessions use ``autoflush=False``, as in
+Sessions use ``autoflush=False``, as in
 production, so rows added during a sync are invisible to later queries.
 """
 
@@ -20,7 +20,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.transactions.models import Transaction
-from app.transactions.service import sync_transactions
+from app.transactions.service import store_transactions
 from tests.conftest import engine_test
 
 DAY = "2026-03-04"
@@ -28,11 +28,8 @@ DAY = "2026-03-04"
 
 @pytest.fixture(autouse=True)
 def isolate_sync() -> Iterator[None]:
-    """Keep categorisation and recurring-charge detection out of these tests."""
-    with (
-        patch("app.transactions.service.categorize_batch", new=AsyncMock()),
-        patch("app.recurring_charges.service.detect_and_upsert", new=AsyncMock()),
-    ):
+    """Keep categorisation out of these tests."""
+    with patch("app.transactions.service.categorize_batch", new=AsyncMock()):
         yield
 
 
@@ -67,8 +64,7 @@ def raw_txn(
 
 
 async def sync(db: AsyncSession, account: Any, rows: list[dict[str, Any]]) -> int:
-    client: Any = SimpleNamespace(get_all_transactions=AsyncMock(return_value=rows))
-    inserted = await sync_transactions(db, client, account)
+    inserted = await store_transactions(db, account, rows)
     await db.commit()
     db.expunge_all()
     return inserted
@@ -321,12 +317,6 @@ async def test_failures_leave_stored_rows_unchanged(db: AsyncSession) -> None:
     account = make_account()
     await sync(db, account, [raw_txn(None)])
 
-    client: Any = SimpleNamespace(
-        get_all_transactions=AsyncMock(side_effect=TimeoutError)
-    )
-    with pytest.raises(TimeoutError):
-        await sync_transactions(db, client, account)
-
     execute = db.execute
     calls = 0
 
@@ -370,14 +360,7 @@ async def test_mid_sync_failure_rolls_back_partial_writes_and_backfills(
     assert await sync(db, account, [raw_txn(None, amount="10.00")]) == 1
     await db.commit()
 
-    client: Any = SimpleNamespace(
-        get_all_transactions=AsyncMock(
-            return_value=[
-                raw_txn("late-ref", amount="10.00"),
-                raw_txn("new-ref", amount="25.00"),
-            ]
-        )
-    )
+    rows = [raw_txn("late-ref", amount="10.00"), raw_txn("new-ref", amount="25.00")]
     with (
         patch(
             "app.transactions.service.categorize_batch",
@@ -385,7 +368,7 @@ async def test_mid_sync_failure_rolls_back_partial_writes_and_backfills(
         ),
         pytest.raises(RuntimeError, match="categorizer failed"),
     ):
-        await sync_transactions(db, client, account)
+        await store_transactions(db, account, rows)
 
     # Outer session remains healthy and contains neither the new row nor the backfill.
     await db.commit()

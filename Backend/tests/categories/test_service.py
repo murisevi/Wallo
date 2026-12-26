@@ -129,7 +129,9 @@ def _mock_categorizer(predicted_name: str, confidence: float) -> MagicMock:
     m = MagicMock()
     m.is_trained = True
     m.predict.return_value = (predicted_name, confidence)
-    m.predict_with_margin.return_value = (predicted_name, confidence, 1.0)
+    m.predict_many.side_effect = lambda rows: [(predicted_name, confidence, 1.0)] * len(
+        rows
+    )
     return m
 
 

@@ -32,6 +32,8 @@ class Transaction(Base):
         primary_key=True,
         default=uuid.uuid4,
         server_default=func.gen_random_uuid(),
+        # Without this, SQLAlchemy inserts row by row because of the server default.
+        insert_sentinel=True,
     )
     account_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("bank_accounts.id", ondelete="CASCADE"),
@@ -40,8 +42,7 @@ class Transaction(Base):
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
-        index=True,
-        nullable=False,
+        nullable=False,  # Indexed by the composite indexes in __table_args__
     )
     # Unique transaction ID from the bank — some banks omit this
     entry_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
@@ -135,4 +136,6 @@ class Transaction(Base):
     # is added as raw DDL in the migration (PostgreSQL).
     __table_args__ = (
         Index("ix_transactions_account_entry_ref", "account_id", "entry_reference"),
+        Index("idx_transactions_user_date", "user_id", "date"),
+        Index("idx_transactions_user_category", "user_id", "category_id"),
     )

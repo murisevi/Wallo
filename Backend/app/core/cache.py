@@ -23,6 +23,9 @@ T = TypeVar("T")
 
 # Longest a request waits for Redis to confirm a deletion, in seconds.
 INVALIDATE_TIMEOUT = 1.0
+# Longest it waits to read or write an entry. Computing the answer again costs
+# less than waiting any longer than this for a cache that does not respond.
+CACHE_TIMEOUT = 0.25
 
 
 async def cached_response(
@@ -50,7 +53,7 @@ async def cached_response(
     """
     if redis is not None:
         try:
-            raw = await asyncio.wait_for(redis.get(key), timeout=INVALIDATE_TIMEOUT)
+            raw = await asyncio.wait_for(redis.get(key), timeout=CACHE_TIMEOUT)
             if raw is not None:
                 logger.debug("Cache HIT  key=%s", key)
                 return json.loads(raw)  # type: ignore[return-value]
@@ -61,6 +64,8 @@ async def cached_response(
                 key,
                 type(exc).__name__,
             )
+            # It has just failed: do not wait for it a second time to write.
+            redis = None
 
     result = await fetch_fn()
 
@@ -68,7 +73,7 @@ async def cached_response(
         try:
             await asyncio.wait_for(
                 redis.setex(key, ttl, json.dumps(result, default=str)),
-                timeout=INVALIDATE_TIMEOUT,
+                timeout=CACHE_TIMEOUT,
             )
             logger.debug("Cache SET  key=%s  ttl=%ds", key, ttl)
         except Exception as exc:
@@ -98,8 +103,8 @@ async def commit_and_invalidate_dashboard(
 ) -> None:
     """Commit the request's changes, then drop the user's cached dashboard.
 
-    ``get_db`` commits only after the response has been sent. Deleting the key
-    before that commit would let the next GET /dashboard cache the old data
+    ``get_db`` commits only once the endpoint has returned. Deleting the key
+    before that commit would let a concurrent GET /dashboard cache the old data
     again. If the commit fails, the error propagates, ``get_db`` rolls back and
     the cache is left alone.
     """

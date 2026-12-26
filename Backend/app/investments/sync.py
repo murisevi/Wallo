@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from sqlalchemy import delete, insert, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -70,6 +70,16 @@ class StatementSource(Protocol):
     async def fetch_statement(
         self, token: str, query_id: str, from_date: date, to_date: date
     ) -> bytes: ...
+
+    async def retrieve_statement(self, token: str, reference_code: str) -> bytes: ...
+
+
+class RequestedStatement(NamedTuple):
+    """A statement that IBKR is already preparing."""
+
+    from_date: date
+    to_date: date
+    reference_code: str
 
 
 class _ConnectionDeletedError(Exception):
@@ -298,13 +308,18 @@ async def run_sync(
     *,
     redis: Any | None = None,
     benchmark: BenchmarkProvider | None = None,
+    requested: RequestedStatement | None = None,
 ) -> None:
     """Bring a connection up to date. Its sync must have been claimed before.
 
+    ``requested`` is a statement already asked for. IBKR limits the requests of each
+    token, so using it brings the first figures several seconds earlier.
     Runs in the background, so it never raises: the connection keeps the error.
     """
     try:
-        await _Sync(session_factory, client, connection_id, redis, benchmark).run()
+        await _Sync(
+            session_factory, client, connection_id, redis, benchmark, requested
+        ).run()
     except _ConnectionDeletedError:
         logger.info("Investment sync stopped: the connection no longer exists")
     except FlexError as exc:
@@ -378,12 +393,14 @@ class _Sync:
         connection_id: uuid.UUID,
         redis: Any | None,
         benchmark: BenchmarkProvider | None,
+        requested: RequestedStatement | None,
     ) -> None:
         self._session_factory = session_factory
         self._client = client
         self._connection_id = connection_id
         self._redis = redis
         self._benchmark = benchmark
+        self._requested = requested
         self._token = ""
         self._query_id = ""
 
@@ -423,9 +440,15 @@ class _Sync:
         return conn
 
     async def _fetch(self, start: date, end: date) -> Sequence[ParsedStatement]:
-        content = await self._client.fetch_statement(
-            self._token, self._query_id, start, end
-        )
+        requested, self._requested = self._requested, None
+        if requested is not None and requested[:2] == (start, end):
+            content = await self._client.retrieve_statement(
+                self._token, requested.reference_code
+            )
+        else:
+            content = await self._client.fetch_statement(
+                self._token, self._query_id, start, end
+            )
         # Reading a year takes long enough to freeze every other request.
         statements = await asyncio.to_thread(parse_statement, content)
         if len({st.account.base_currency for st in statements}) > 1:

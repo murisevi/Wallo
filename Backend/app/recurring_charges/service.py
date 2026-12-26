@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from datetime import date
+from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.categories.models import Category
 from app.categories.text_cleaner import clean_bank_description, extract_merchant_key
-from app.recurring_charges.detector import detect_recurring
+from app.recurring_charges.detector import DetectedCharge, detect_recurring
 from app.recurring_charges.models import RecurringCharge
 from app.recurring_charges.schemas import RecurringChargeResponse
 from app.transactions.models import Transaction
@@ -35,10 +38,36 @@ def _compute_status(
     return "possible"
 
 
+def _detect(
+    rows: list[tuple[str | None, Decimal, str, date, uuid.UUID | None]],
+    sub_category_id: uuid.UUID | None,
+) -> list[DetectedCharge]:
+    """Run the detector on (text, amount, currency, date, category) rows.
+
+    CPU-bound: call it from a worker thread. Descriptions repeat a lot, so each
+    distinct one is cleaned once.
+    """
+    names: dict[str, tuple[str, str]] = {}
+    movements = []
+    for text, amount, currency, day, category_id in rows:
+        raw_text = text or ""
+        if raw_text not in names:
+            cleaned = clean_bank_description(raw_text)
+            names[raw_text] = (extract_merchant_key(cleaned), cleaned.title())
+        merchant_key, display_name = names[raw_text]
+        if not merchant_key:
+            continue
+        is_sub = sub_category_id is not None and category_id == sub_category_id
+        movements.append(
+            (merchant_key, display_name, abs(amount), currency, day, is_sub)
+        )
+    return detect_recurring(movements)
+
+
 async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
     """Run detection on all user DBIT transactions and upsert recurring_charges.
 
-    Called at the end of each banking sync. Skips charges with status=dismissed.
+    Called once at the end of each banking sync. Skips charges with status=dismissed.
     """
     # Resolve subscription category id for boost signal
     sub_stmt = select(Category.id).where(
@@ -50,39 +79,31 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
         await db.execute(sub_stmt)
     ).scalar_one_or_none()
 
-    # Fetch all user debit transactions with a usable text field
-    txn_stmt = select(Transaction).where(
-        Transaction.user_id == user_id,
-        Transaction.credit_debit_indicator == "DBIT",
-        or_(
-            Transaction.description.isnot(None),
-            Transaction.creditor_name.isnot(None),
-        ),
-    )
-    transactions = (await db.execute(txn_stmt)).scalars().all()
-
-    # Build tuples for the pure detector
-    tuples = []
-    for txn in transactions:
-        raw_text = txn.creditor_name or txn.description or ""
-        cleaned = clean_bank_description(raw_text)
-        merchant_key = extract_merchant_key(cleaned)
-        if not merchant_key:
-            continue
-        display_name = cleaned.title() if cleaned else merchant_key.title()
-        is_sub = sub_category_id is not None and txn.category_id == sub_category_id
-        tuples.append(
-            (
-                merchant_key,
-                display_name,
-                abs(txn.amount),
-                txn.currency,
-                txn.date,
-                is_sub,
+    # All user debit transactions with a usable text field
+    rows = (
+        await db.execute(
+            select(
+                func.coalesce(
+                    func.nullif(Transaction.creditor_name, ""),
+                    Transaction.description,
+                ),
+                Transaction.amount,
+                Transaction.currency,
+                Transaction.date,
+                Transaction.category_id,
+            ).where(
+                Transaction.user_id == user_id,
+                Transaction.credit_debit_indicator == "DBIT",
+                or_(
+                    Transaction.description.isnot(None),
+                    Transaction.creditor_name.isnot(None),
+                ),
             )
         )
-
-    detected = detect_recurring(tuples)
+    ).all()
+    detected = await asyncio.to_thread(
+        _detect, [tuple(row) for row in rows], sub_category_id
+    )
 
     # Load all existing charges for this user (including dismissed)
     existing_stmt = select(RecurringCharge).where(RecurringCharge.user_id == user_id)

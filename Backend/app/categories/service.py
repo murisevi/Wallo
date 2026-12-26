@@ -7,6 +7,8 @@ import logging
 import re
 import threading
 import uuid
+from collections import defaultdict
+from dataclasses import dataclass, replace
 
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -94,169 +96,149 @@ def reload_categorizer() -> None:
         _categorizer = _load_categorizer()
 
 
+@dataclass(frozen=True, slots=True)
+class _Item:
+    """What the cascade needs to know about a transaction."""
+
+    text: str
+    amount: float
+    bank_transaction_code: str | None
+    merchant_category_code: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Decision:
+    category_id: uuid.UUID
+    confidence: float
+    method: str
+    suggestion: bool = False
+
+
+@dataclass(frozen=True)
+class _Catalogue:
+    """The categories and learned merchants of a user, for a whole batch."""
+
+    # (name, type) → id
+    by_name: dict[tuple[str, str], uuid.UUID]
+    types: dict[uuid.UUID, str]
+    merchants: dict[str, uuid.UUID]
+
+
+async def _load_catalogue(db: AsyncSession, user_id: uuid.UUID) -> _Catalogue:
+    categories = (
+        await db.execute(
+            select(Category.id, Category.name, Category.type)
+            .where(or_(Category.user_id.is_(None), Category.user_id == user_id))
+            # System ones last: they win over a custom one with the same name.
+            .order_by(Category.user_id.is_(None), Category.created_at)
+        )
+    ).all()
+    merchants = await db.execute(
+        select(MerchantMapping.merchant_name, MerchantMapping.category_id).where(
+            MerchantMapping.user_id == user_id,
+            MerchantMapping.is_ambiguous.is_(False),
+        )
+    )
+    return _Catalogue(
+        by_name={(name, kind): id_ for id_, name, kind in categories},
+        types={id_: kind for id_, _, kind in categories},
+        merchants={name: category_id for name, category_id in merchants},
+    )
+
+
+def _decide_by_rules(item: _Item, catalogue: _Catalogue) -> _Decision | None:
+    """Deterministic layers, from most to least reliable. None if none applies."""
+    category_type = _category_type_for_amount(item.amount)
+    cleaned = clean_bank_description(item.text)
+    merchant_key = extract_merchant_key(cleaned)
+    tx_type = detect_transaction_type(item.text)
+
+    def decide(
+        name: str, confidence: float, method: str, kind: str = category_type
+    ) -> _Decision | None:
+        category_id = catalogue.by_name.get((name, kind))
+        return _Decision(category_id, confidence, method) if category_id else None
+
+    income_rule = _income_rule_category_name(item.text, item.amount, tx_type)
+    if income_rule is not None and (
+        decision := decide(income_rule, 0.88, "rule_based", "income")
+    ):
+        return decision
+
+    if tx_type == "bizum_received" and (
+        decision := decide("Transferencias recibidas", 0.85, "rule_based", "income")
+    ):
+        return decision
+
+    if tx_type in ("bizum_sent", "cash") and (
+        decision := decide("Otros gastos", 0.85, "rule_based", "expense")
+    ):
+        return decision
+
+    if _can_use_merchant_key(merchant_key):
+        mapped = catalogue.merchants.get(merchant_key)
+        if mapped is not None and catalogue.types.get(mapped) == category_type:
+            return _Decision(mapped, 1.0, "merchant_map")
+
+    mcc_match = match_mcc_category(item.merchant_category_code)
+    if mcc_match and (decision := decide(*mcc_match, "mcc")):
+        return decision
+
+    dict_match = match_known_merchant(cleaned)
+    if dict_match and (decision := decide(*dict_match, "global_dict")):
+        return decision
+
+    kw_match = match_keyword_rule(cleaned)
+    if kw_match and (decision := decide(*kw_match, "keyword_rule")):
+        if decision.confidence >= THRESHOLD_AUTO:
+            return decision
+        return replace(decision, method="keyword_suggested", suggestion=True)
+    return None
+
+
+def _classify(items: list[_Item], catalogue: _Catalogue) -> list[_Decision | None]:
+    """Run the cascade. CPU-bound: call it from a worker thread.
+
+    The first use of the model also imports scikit-learn and loads it from disk.
+    """
+    decisions = [_decide_by_rules(item, catalogue) for item in items]
+    undecided = [i for i, decision in enumerate(decisions) if decision is None]
+    if not undecided:
+        return decisions
+    categorizer = get_categorizer()
+    if not categorizer.is_trained:
+        return decisions
+
+    predictions = categorizer.predict_many(
+        [
+            (
+                items[i].text,
+                items[i].amount,
+                items[i].bank_transaction_code,
+                items[i].merchant_category_code,
+            )
+            for i in undecided
+        ]
+    )
+    for i, (name, confidence, margin) in zip(undecided, predictions, strict=True):
+        category_type = _category_type_for_amount(items[i].amount)
+        category_id = catalogue.by_name.get((name, category_type))
+        if category_id is None:
+            continue
+        if confidence >= THRESHOLD_AUTO and margin >= THRESHOLD_AUTO_MARGIN:
+            decisions[i] = _Decision(category_id, confidence, "ml_auto")
+        elif confidence >= THRESHOLD_SUGGEST:
+            decisions[i] = _Decision(category_id, confidence, "ml_suggested", True)
+    return decisions
+
+
 async def categorize_transaction(
     db: AsyncSession,
     transaction: Transaction,
     user_id: uuid.UUID,
 ) -> Transaction:
     """Categorise a single transaction using deterministic layers before ML."""
-    raw_desc = _categorization_text(transaction)
-    amount = float(transaction.amount or 0)
-    category_type = _category_type_for_amount(amount)
-
-    cleaned = clean_bank_description(raw_desc)
-    merchant_key = extract_merchant_key(cleaned)
-    tx_type = detect_transaction_type(raw_desc)
-
-    income_rule = _income_rule_category_name(raw_desc, amount, tx_type)
-    if income_rule is not None:
-        category = await _resolve_category_by_name(
-            db, income_rule, user_id, category_type="income"
-        )
-        if category:
-            _assign_category(transaction, category.id, 0.88, "rule_based")
-            logger.debug("Rule-based income: %s -> %s", cleaned, income_rule)
-            return transaction
-
-    if tx_type == "bizum_received":
-        category = await _resolve_category_by_name(
-            db, "Transferencias recibidas", user_id, category_type="income"
-        )
-        if category:
-            _assign_category(transaction, category.id, 0.85, "rule_based")
-            logger.debug("Rule-based: bizum_received -> Transferencias recibidas")
-            return transaction
-
-    if tx_type in ("bizum_sent", "cash"):
-        category = await _resolve_category_by_name(
-            db, "Otros gastos", user_id, category_type="expense"
-        )
-        if category:
-            _assign_category(transaction, category.id, 0.85, "rule_based")
-            logger.debug("Rule-based: %s -> Otros gastos", tx_type)
-            return transaction
-
-    mapping = await _lookup_merchant_mapping(db, user_id, merchant_key)
-    if mapping:
-        mapped_category = await _resolve_category_by_id(
-            db, mapping.category_id, user_id, category_type=category_type
-        )
-        if mapped_category:
-            _assign_category(transaction, mapping.category_id, 1.0, "merchant_map")
-            logger.debug(
-                "Merchant map hit: %s -> %s",
-                merchant_key,
-                mapping.category_id,
-            )
-            return transaction
-
-    mcc_match = match_mcc_category(transaction.merchant_category_code)
-    if mcc_match:
-        mcc_category_name, mcc_confidence = mcc_match
-        mcc_category = await _resolve_category_by_name(
-            db, mcc_category_name, user_id, category_type=category_type
-        )
-        if mcc_category:
-            _assign_category(transaction, mcc_category.id, mcc_confidence, "mcc")
-            logger.debug(
-                "MCC hit: %s -> %s (%.2f)",
-                transaction.merchant_category_code,
-                mcc_category_name,
-                mcc_confidence,
-            )
-            return transaction
-
-    dict_match = match_known_merchant(cleaned)
-    if dict_match:
-        dict_category_name, dict_confidence = dict_match
-        dict_category = await _resolve_category_by_name(
-            db, dict_category_name, user_id, category_type=category_type
-        )
-        if dict_category:
-            _assign_category(
-                transaction,
-                dict_category.id,
-                dict_confidence,
-                "global_dict",
-            )
-            logger.debug(
-                "Global dict hit: %s -> %s (%.2f)",
-                cleaned,
-                dict_category_name,
-                dict_confidence,
-            )
-            return transaction
-
-    kw_match = match_keyword_rule(cleaned)
-    if kw_match:
-        kw_category_name, kw_confidence = kw_match
-        kw_category = await _resolve_category_by_name(
-            db, kw_category_name, user_id, category_type=category_type
-        )
-        if kw_category:
-            if kw_confidence >= THRESHOLD_AUTO:
-                _assign_category(
-                    transaction,
-                    kw_category.id,
-                    kw_confidence,
-                    "keyword_rule",
-                )
-            else:
-                _assign_suggestion(
-                    transaction,
-                    kw_category.id,
-                    kw_confidence,
-                    "keyword_suggested",
-                )
-            logger.debug(
-                "Keyword rule hit: %s -> %s (%.2f)",
-                cleaned,
-                kw_category_name,
-                kw_confidence,
-            )
-            return transaction
-
-    categorizer = (
-        await asyncio.to_thread(get_categorizer)
-        if _categorizer is None
-        else get_categorizer()
-    )
-    if categorizer.is_trained:
-        if hasattr(categorizer, "predict_with_margin"):
-            predicted_name, confidence, margin = categorizer.predict_with_margin(
-                raw_desc,
-                amount,
-                bank_transaction_code=transaction.bank_transaction_code,
-                merchant_category_code=transaction.merchant_category_code,
-            )
-        else:
-            predicted_name, confidence = categorizer.predict(raw_desc, amount)
-            margin = 1.0
-        category = await _resolve_category_by_name(
-            db, predicted_name, user_id, category_type=category_type
-        )
-
-        if category:
-            if confidence >= THRESHOLD_AUTO and margin >= THRESHOLD_AUTO_MARGIN:
-                _assign_category(transaction, category.id, confidence, "ml_auto")
-            elif confidence >= THRESHOLD_SUGGEST:
-                _assign_suggestion(transaction, category.id, confidence, "ml_suggested")
-            else:
-                _clear_category_and_suggestion(transaction)
-
-            logger.debug(
-                "ML prediction: %s -> %s (%.2f, margin=%.2f, method=%s, suggestion=%s)",
-                cleaned,
-                predicted_name,
-                confidence,
-                margin,
-                transaction.categorization_method,
-                transaction.suggested_categorization_method,
-            )
-            return transaction
-
-    _clear_category_and_suggestion(transaction)
-    logger.debug("No categorisation for: %s", cleaned)
+    await categorize_batch(db, [transaction], user_id)
     return transaction
 
 
@@ -265,9 +247,40 @@ async def categorize_batch(
     transactions: list[Transaction],
     user_id: uuid.UUID,
 ) -> list[Transaction]:
-    """Categorise a list of transactions. Returns the same list mutated in-place."""
-    for tx in transactions:
-        await categorize_transaction(db, tx, user_id)
+    """Categorise a list of transactions. Returns the same list mutated in-place.
+
+    Costs two queries and at most one model prediction, whatever the size.
+    """
+    if not transactions:
+        return transactions
+    catalogue = await _load_catalogue(db, user_id)
+    # Plain values only: the worker thread must not touch the session's objects.
+    items = [
+        _Item(
+            text=_categorization_text(tx),
+            amount=float(tx.amount or 0),
+            bank_transaction_code=tx.bank_transaction_code,
+            merchant_category_code=tx.merchant_category_code,
+        )
+        for tx in transactions
+    ]
+    decisions = await asyncio.to_thread(_classify, items, catalogue)
+    for transaction, decision in zip(transactions, decisions, strict=True):
+        if decision is None:
+            _clear_category_and_suggestion(transaction)
+        elif decision.suggestion:
+            _assign_suggestion(
+                transaction, decision.category_id, decision.confidence, decision.method
+            )
+        else:
+            _assign_category(
+                transaction, decision.category_id, decision.confidence, decision.method
+            )
+    logger.debug(
+        "Categorised %d transactions, %d without a category",
+        len(transactions),
+        sum(1 for tx in transactions if tx.category_id is None),
+    )
     return transactions
 
 
@@ -277,65 +290,33 @@ async def correct_category(
     transaction_id: uuid.UUID,
     new_category_id: uuid.UUID,
 ) -> tuple[Transaction, int]:
-    """Process a user correction and teach the merchant mapping layer."""
-    result = await db.execute(
-        select(Transaction).where(Transaction.id == transaction_id)
+    """Process a user correction and teach the merchant mapping layer.
+
+    Raises ValueError if the transaction or the category is not the user's.
+    """
+    transaction = await db.scalar(
+        select(Transaction).where(
+            Transaction.id == transaction_id, Transaction.user_id == user_id
+        )
     )
-    transaction = result.scalar_one_or_none()
     if transaction is None:
         raise ValueError(f"Transaction {transaction_id} not found")
-
-    correction_text = _categorization_text(transaction)
-    cleaned = clean_bank_description(correction_text)
-    merchant_key = extract_merchant_key(cleaned)
-    mapping_conflict = await _has_conflicting_correction(
-        db,
-        user_id,
-        merchant_key,
-        new_category_id,
-    )
-
-    correction = CategoryCorrection(
-        user_id=user_id,
-        transaction_id=transaction_id,
-        original_description=transaction.description or correction_text,
-        cleaned_merchant=merchant_key,
-        amount=transaction.amount or 0,
-        predicted_category_id=(
-            transaction.category_id or transaction.suggested_category_id
-        ),
-        corrected_category_id=new_category_id,
-    )
-    db.add(correction)
-
-    _assign_category(transaction, new_category_id, 1.0, "manual")
-    transaction.is_manually_corrected = True
-
-    await _upsert_merchant_mapping(
-        db,
-        user_id,
-        merchant_key,
-        new_category_id,
-        is_ambiguous=mapping_conflict,
-    )
-
-    also_updated = 0
-    if not mapping_conflict and _can_use_merchant_key(merchant_key):
-        also_updated = await _recategorize_same_merchant(
-            db,
-            user_id=user_id,
-            merchant_key=merchant_key,
-            category_id=new_category_id,
-            exclude_transaction_id=transaction_id,
+    category_id = await db.scalar(
+        select(Category.id).where(
+            Category.id == new_category_id,
+            or_(Category.user_id.is_(None), Category.user_id == user_id),
         )
+    )
+    if category_id is None:
+        raise ValueError(f"Category {new_category_id} not found")
 
-    await db.flush()
-    await db.refresh(transaction)
+    corrections = await _Corrections.load(db, user_id, [transaction])
+    also_updated = corrections.apply(transaction, category_id)
+    await corrections.save()
 
     logger.info(
-        "Category corrected: tx=%s, merchant=%s -> category=%s (%d additional updated)",
+        "Category corrected: tx=%s -> category=%s (%d additional updated)",
         transaction_id,
-        merchant_key,
         new_category_id,
         also_updated,
     )
@@ -348,36 +329,239 @@ async def accept_suggestions(
     transaction_ids: list[uuid.UUID],
 ) -> dict[str, int]:
     """Accept suggested categories for a bounded list of transactions."""
-    accepted = 0
-    skipped = 0
-    total_also_updated = 0
-
-    for transaction_id in transaction_ids:
-        result = await db.execute(
+    transactions = {
+        tx.id: tx
+        for tx in await db.scalars(
             select(Transaction).where(
-                Transaction.id == transaction_id,
-                Transaction.user_id == user_id,
+                Transaction.id.in_(transaction_ids), Transaction.user_id == user_id
             )
         )
-        transaction = result.scalar_one_or_none()
+    }
+    corrections = await _Corrections.load(
+        db,
+        user_id,
+        [tx for tx in transactions.values() if tx.suggested_category_id is not None],
+    )
+    accepted = also_updated = 0
+    for transaction_id in transaction_ids:
+        transaction = transactions.get(transaction_id)
+        # Accepting one also settles the others of its merchant, which then have no
+        # suggestion left.
         if transaction is None or transaction.suggested_category_id is None:
-            skipped += 1
             continue
-
-        _transaction, also_updated = await correct_category(
-            db,
-            user_id,
-            transaction_id,
-            transaction.suggested_category_id,
+        also_updated += corrections.apply(
+            transaction, transaction.suggested_category_id
         )
         accepted += 1
-        total_also_updated += also_updated
+    await corrections.save()
 
     return {
         "accepted": accepted,
-        "skipped": skipped,
-        "also_updated": total_also_updated,
+        "skipped": len(transaction_ids) - accepted,
+        "also_updated": also_updated,
     }
+
+
+class _Corrections:
+    """Applies corrections one after another, in memory, and saves them together.
+
+    Every correction sees the effect of the previous ones, as if each had been saved,
+    but the number of queries does not depend on how many there are.
+    """
+
+    def __init__(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        keys: dict[uuid.UUID, str],
+        corrected: dict[str, set[uuid.UUID]],
+        mappings: dict[str, MerchantMapping],
+        same_merchant: dict[str, set[uuid.UUID]],
+        loaded: dict[uuid.UUID, Transaction],
+    ) -> None:
+        self._db = db
+        self._user_id = user_id
+        # Merchant of each transaction to correct, "" if it says nothing useful.
+        self._keys = keys
+        # Categories that the user has chosen for each merchant.
+        self._corrected = corrected
+        self._mappings = mappings
+        # Transactions of each merchant that the user has not corrected.
+        self._same_merchant = same_merchant
+        self._loaded = loaded
+        self._propagated: dict[uuid.UUID, uuid.UUID] = {}
+
+    @classmethod
+    async def load(
+        cls, db: AsyncSession, user_id: uuid.UUID, transactions: list[Transaction]
+    ) -> _Corrections:
+        keys = {}
+        for tx in transactions:
+            key = extract_merchant_key(clean_bank_description(_categorization_text(tx)))
+            keys[tx.id] = key if _can_use_merchant_key(key) else ""
+        merchants = set(keys.values()) - {""}
+        corrected: dict[str, set[uuid.UUID]] = defaultdict(set)
+        mappings: dict[str, MerchantMapping] = {}
+        same_merchant: dict[str, set[uuid.UUID]] = {}
+        if merchants:
+            for merchant, category_id in await db.execute(
+                select(
+                    CategoryCorrection.cleaned_merchant,
+                    CategoryCorrection.corrected_category_id,
+                )
+                .where(
+                    CategoryCorrection.user_id == user_id,
+                    CategoryCorrection.cleaned_merchant.in_(merchants),
+                )
+                .distinct()
+            ):
+                corrected[merchant].add(category_id)
+            mappings = {
+                mapping.merchant_name: mapping
+                for mapping in await db.scalars(
+                    select(MerchantMapping).where(
+                        MerchantMapping.user_id == user_id,
+                        MerchantMapping.merchant_name.in_(merchants),
+                    )
+                )
+            }
+            rows = (
+                await db.execute(
+                    select(
+                        Transaction.id,
+                        Transaction.description,
+                        Transaction.creditor_name,
+                        Transaction.debtor_name,
+                        Transaction.bank_transaction_code,
+                    ).where(
+                        Transaction.user_id == user_id,
+                        Transaction.is_manually_corrected.is_(False),
+                    )
+                )
+            ).all()
+            same_merchant = await asyncio.to_thread(
+                _group_by_merchant,
+                [(id_, _join_text_parts(*parts)) for id_, *parts in rows],
+                merchants,
+            )
+        return cls(
+            db,
+            user_id,
+            keys,
+            corrected,
+            mappings,
+            same_merchant,
+            {tx.id: tx for tx in transactions},
+        )
+
+    def apply(self, transaction: Transaction, category_id: uuid.UUID) -> int:
+        """Correct one transaction. Returns how many others follow it."""
+        merchant = self._keys[transaction.id]
+        text = _categorization_text(transaction)
+        self._db.add(
+            CategoryCorrection(
+                user_id=self._user_id,
+                transaction_id=transaction.id,
+                original_description=transaction.description or text,
+                cleaned_merchant=(
+                    merchant or extract_merchant_key(clean_bank_description(text))
+                ),
+                amount=transaction.amount or 0,
+                predicted_category_id=(
+                    transaction.category_id or transaction.suggested_category_id
+                ),
+                corrected_category_id=category_id,
+            )
+        )
+        _assign_category(transaction, category_id, 1.0, "manual")
+        transaction.is_manually_corrected = True
+        self._propagated.pop(transaction.id, None)
+        if not merchant:
+            return 0
+
+        # Contradictory corrections mean that the merchant does not tell the category.
+        is_ambiguous = bool(self._corrected[merchant] - {category_id})
+        self._corrected[merchant].add(category_id)
+        self._learn(merchant, category_id, is_ambiguous=is_ambiguous)
+
+        others = self._same_merchant.get(merchant, set())
+        others.discard(transaction.id)
+        if is_ambiguous:
+            return 0
+        for other_id in others:
+            if other := self._loaded.get(other_id):
+                _assign_category(other, category_id, 1.0, "merchant_map")
+            else:
+                self._propagated[other_id] = category_id
+        return len(others)
+
+    def _learn(
+        self, merchant: str, category_id: uuid.UUID, *, is_ambiguous: bool
+    ) -> None:
+        """Create or update the merchant -> category mapping."""
+        mapping = self._mappings.get(merchant)
+        if mapping is None:
+            mapping = MerchantMapping(
+                user_id=self._user_id,
+                merchant_name=merchant,
+                category_id=category_id,
+                confidence=0 if is_ambiguous else 1,
+                is_ambiguous=is_ambiguous,
+            )
+            self._db.add(mapping)
+            self._mappings[merchant] = mapping
+        elif is_ambiguous:
+            mapping.is_ambiguous = True
+            mapping.confidence = 0
+        else:
+            mapping.category_id = category_id
+            mapping.confidence += 1
+            mapping.is_ambiguous = False
+
+    async def save(self) -> None:
+        await self._db.flush()
+        by_category: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+        for transaction_id, category_id in self._propagated.items():
+            by_category[category_id].append(transaction_id)
+        for category_id, transaction_ids in by_category.items():
+            await self._db.execute(
+                update(Transaction)
+                .where(Transaction.id.in_(transaction_ids))
+                .values(
+                    category_id=category_id,
+                    confidence_score=1.0,
+                    categorization_method="merchant_map",
+                    suggested_category_id=None,
+                    suggested_confidence_score=None,
+                    suggested_categorization_method=None,
+                )
+            )
+
+
+def _group_by_merchant(
+    texts: list[tuple[uuid.UUID, str]], merchants: set[str]
+) -> dict[str, set[uuid.UUID]]:
+    """Transactions of each given merchant. CPU-bound: call it from a worker thread.
+
+    Cleaning a description takes some hundred regular expressions, so it is left for
+    those that contain the words of a merchant, and done once per distinct text.
+    """
+    wanted = [key.split() for key in merchants]
+    key_of: dict[str, str | None] = {}
+    groups: dict[str, set[uuid.UUID]] = {key: set() for key in merchants}
+    for transaction_id, text in texts:
+        if text not in key_of:
+            plain = normalize_text(text)
+            candidate = any(all(word in plain for word in words) for words in wanted)
+            key_of[text] = (
+                extract_merchant_key(clean_bank_description(text))
+                if candidate
+                else None
+            )
+        key = key_of[text]
+        if key in groups:
+            groups[key].add(transaction_id)
+    return groups
 
 
 async def recategorize_all_transactions(
@@ -406,9 +590,7 @@ async def recategorize_all_transactions(
             "uncategorized": 0,
         }
 
-    for txn in transactions:
-        await categorize_transaction(db, txn, user_id)
-
+    await categorize_batch(db, transactions, user_id)
     await db.flush()
 
     summary = {
@@ -484,180 +666,6 @@ async def create_custom_category(
     await db.flush()
     await db.refresh(category)
     return category
-
-
-async def _lookup_merchant_mapping(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    merchant_key: str,
-) -> MerchantMapping | None:
-    if not _can_use_merchant_key(merchant_key):
-        return None
-    result = await db.execute(
-        select(MerchantMapping).where(
-            MerchantMapping.user_id == user_id,
-            MerchantMapping.merchant_name == merchant_key,
-            MerchantMapping.is_ambiguous.is_(False),
-        )
-    )
-    return result.scalar_one_or_none()
-
-
-async def _lookup_any_merchant_mapping(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    merchant_key: str,
-) -> MerchantMapping | None:
-    if not _can_use_merchant_key(merchant_key):
-        return None
-    result = await db.execute(
-        select(MerchantMapping).where(
-            MerchantMapping.user_id == user_id,
-            MerchantMapping.merchant_name == merchant_key,
-        )
-    )
-    return result.scalar_one_or_none()
-
-
-async def _resolve_category_by_name(
-    db: AsyncSession,
-    name: str,
-    user_id: uuid.UUID,
-    category_type: str | None = None,
-) -> Category | None:
-    filters = [
-        Category.name == name,
-        or_(Category.user_id.is_(None), Category.user_id == user_id),
-    ]
-    if category_type is not None:
-        filters.append(Category.type == category_type)
-    result = await db.execute(select(Category).where(*filters))
-    return result.scalar_one_or_none()
-
-
-async def _resolve_category_by_id(
-    db: AsyncSession,
-    category_id: uuid.UUID,
-    user_id: uuid.UUID,
-    category_type: str | None = None,
-) -> Category | None:
-    filters = [
-        Category.id == category_id,
-        or_(Category.user_id.is_(None), Category.user_id == user_id),
-    ]
-    if category_type is not None:
-        filters.append(Category.type == category_type)
-    result = await db.execute(select(Category).where(*filters))
-    return result.scalar_one_or_none()
-
-
-async def _recategorize_same_merchant(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    merchant_key: str,
-    category_id: uuid.UUID,
-    exclude_transaction_id: uuid.UUID,
-) -> int:
-    """Update all non-manual transactions that share a merchant key."""
-    if not _can_use_merchant_key(merchant_key):
-        return 0
-
-    stmt = select(
-        Transaction.id,
-        Transaction.description,
-        Transaction.creditor_name,
-        Transaction.debtor_name,
-        Transaction.bank_transaction_code,
-    ).where(
-        Transaction.user_id == user_id,
-        Transaction.is_manually_corrected.is_(False),
-        Transaction.id != exclude_transaction_id,
-    )
-    rows = (await db.execute(stmt)).all()
-
-    matching_ids = [
-        tx_id
-        for tx_id, description, creditor, debtor, bank_code in rows
-        if extract_merchant_key(
-            clean_bank_description(
-                _join_text_parts(description, creditor, debtor, bank_code)
-            )
-        )
-        == merchant_key
-    ]
-
-    if not matching_ids:
-        return 0
-
-    await db.execute(
-        update(Transaction)
-        .where(Transaction.id.in_(matching_ids))
-        .values(
-            category_id=category_id,
-            confidence_score=1.0,
-            categorization_method="merchant_map",
-            suggested_category_id=None,
-            suggested_confidence_score=None,
-            suggested_categorization_method=None,
-        )
-    )
-
-    logger.info(
-        "Same-merchant propagation: merchant=%s -> %d transactions updated",
-        merchant_key,
-        len(matching_ids),
-    )
-    return len(matching_ids)
-
-
-async def _upsert_merchant_mapping(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    merchant_key: str,
-    category_id: uuid.UUID,
-    *,
-    is_ambiguous: bool = False,
-) -> None:
-    """Create or update the merchant -> category mapping."""
-    if not _can_use_merchant_key(merchant_key):
-        return None
-    existing = await _lookup_any_merchant_mapping(db, user_id, merchant_key)
-    if existing:
-        if is_ambiguous:
-            existing.is_ambiguous = True
-            existing.confidence = 0
-        else:
-            existing.category_id = category_id
-            existing.confidence += 1
-            existing.is_ambiguous = False
-    else:
-        db.add(
-            MerchantMapping(
-                user_id=user_id,
-                merchant_name=merchant_key,
-                category_id=category_id,
-                confidence=0 if is_ambiguous else 1,
-                is_ambiguous=is_ambiguous,
-            )
-        )
-
-
-async def _has_conflicting_correction(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    merchant_key: str,
-    category_id: uuid.UUID,
-) -> bool:
-    if not _can_use_merchant_key(merchant_key):
-        return False
-    result = await db.execute(
-        select(CategoryCorrection.id).where(
-            CategoryCorrection.user_id == user_id,
-            CategoryCorrection.cleaned_merchant == merchant_key,
-            CategoryCorrection.corrected_category_id != category_id,
-        )
-    )
-    return result.first() is not None
 
 
 def _category_type_for_amount(amount: float) -> str:

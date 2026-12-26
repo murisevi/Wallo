@@ -6,7 +6,7 @@ import asyncio
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, HTTPException, status
 
 from app.categories import service
 from app.categories.schemas import (
@@ -70,12 +70,17 @@ async def correct_transaction_category(
     Records a CategoryCorrection and updates the merchant mapping so the same
     merchant is auto-categorised on subsequent syncs.
     """
-    transaction, also_updated = await service.correct_category(
-        db=db,
-        user_id=current_user.id,
-        transaction_id=transaction_id,
-        new_category_id=data.category_id,
-    )
+    try:
+        transaction, also_updated = await service.correct_category(
+            db=db,
+            user_id=current_user.id,
+            transaction_id=transaction_id,
+            new_category_id=data.category_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
     response = CategoryCorrectionResponse(
         transaction_id=transaction.id,
         old_category_id=None,  # correct_category does not return the old value

@@ -221,7 +221,7 @@ class TestCompleteConnection:
         # complete_connection calls execute() three times:
         #  1. find the pending BankConnection
         #  2. look for a connection that already has this session_id (None)
-        #  3. check for an existing BankAccount by external_uid (None)
+        #  3. look for accounts that already exist, by external_uid (none)
         result_conn = MagicMock()
         result_conn.scalar_one_or_none.return_value = pending_conn
 
@@ -229,7 +229,7 @@ class TestCompleteConnection:
         result_no_session.scalar_one_or_none.return_value = None
 
         result_no_account = MagicMock()
-        result_no_account.scalar_one_or_none.return_value = None
+        result_no_account.scalars.return_value = []
 
         db = _make_db()
 
@@ -255,7 +255,10 @@ class TestCompleteConnection:
         svc = BankingService(db=db, eb_client=eb)
 
         mock_sync = AsyncMock(return_value=0)
-        with patch("app.transactions.service.sync_transactions", new=mock_sync):
+        with (
+            patch("app.transactions.service.store_transactions", new=mock_sync),
+            patch("app.recurring_charges.service.detect_and_upsert", new=AsyncMock()),
+        ):
             accounts = await svc.complete_connection(
                 user_id=pending_conn.user_id,
                 code="oauth-code-xyz",
@@ -278,9 +281,10 @@ class TestCompleteConnection:
         existing_conn = BankConnection(
             id=uuid.uuid4(), user_id=user_id, status="active", session_id="sess-abc"
         )
-        results = [MagicMock(), MagicMock()]
+        results = [MagicMock(), MagicMock(), MagicMock()]
         results[0].scalar_one_or_none.return_value = pending_conn
         results[1].scalar_one_or_none.return_value = existing_conn
+        results[2].scalars.return_value = []
         db = _make_db()
         db.execute.side_effect = results
 
@@ -292,9 +296,10 @@ class TestCompleteConnection:
             "access": {},
         }
 
-        await _make_service(db=db, eb=eb).complete_connection(
-            user_id=user_id, code="code-again"
-        )
+        with patch("app.recurring_charges.service.detect_and_upsert", new=AsyncMock()):
+            await _make_service(db=db, eb=eb).complete_connection(
+                user_id=user_id, code="code-again"
+            )
 
         assert existing_conn.status == "active"
         assert pending_conn.status == "disconnected"
@@ -315,7 +320,7 @@ class TestCompleteConnection:
         svc = BankingService(db=db, eb_client=eb)
 
         mock_sync = AsyncMock(return_value=0)
-        with patch("app.transactions.service.sync_transactions", new=mock_sync):
+        with patch("app.transactions.service.store_transactions", new=mock_sync):
             accounts = await svc.complete_connection(
                 user_id=uuid.uuid4(),
                 code="code-no-pending",
@@ -359,9 +364,7 @@ class TestSyncBalances:
         assert account.balance_type == "ITAV"
         assert account.last_synced_at is not None
         # No PSU headers: sync_balances is not a user-triggered fetch
-        eb.get_account_balances.assert_called_once_with(
-            "uid-1", psu_ip=None, psu_user_agent=None
-        )
+        eb.get_account_balances.assert_called_once_with("uid-1")
 
     async def test_skips_account_when_balance_fetch_fails(self) -> None:
         """A failing balance fetch should be swallowed, not propagated."""

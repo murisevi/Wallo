@@ -13,6 +13,7 @@ ML layer. Keep them out of the module level.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -246,53 +247,63 @@ class TransactionCategorizer:
         merchant_category_code: str | None = None,
     ) -> tuple[str, float, float]:
         """Predict category plus top1-top2 probability margin."""
+        [prediction] = self.predict_many(
+            [(description, amount, bank_transaction_code, merchant_category_code)]
+        )
+        return prediction
+
+    def predict_many(
+        self, rows: Sequence[tuple[str, float, str | None, str | None]]
+    ) -> list[tuple[str, float, float]]:
+        """Predict (category, confidence, margin) for many transactions at once.
+
+        Each row is (description, amount, bank code, merchant code). Preparing the
+        features costs almost the same for one row as for hundreds.
+        """
         if not self._is_trained or self.pipeline is None or self.label_encoder is None:
             raise RuntimeError("Model not trained. Call train() or load() first.")
+        if not rows:
+            return []
 
         import numpy as np
         import pandas as pd
 
-        X = self._feature_columns(
-            self._prepare_frame(
-                pd.DataFrame(
-                    [
-                        {
-                            "description": description,
-                            "amount": amount,
-                            "category": "__unknown__",
-                            "bank_transaction_code": bank_transaction_code,
-                            "merchant_category_code": merchant_category_code,
-                        }
-                    ]
-                )
-            )
+        frame = pd.DataFrame(
+            rows,
+            columns=[
+                "description",
+                "amount",
+                "bank_transaction_code",
+                "merchant_category_code",
+            ],
         )
+        probabilities = self.pipeline.predict_proba(
+            self._feature_columns(self._prepare_frame(frame))
+        )
+        labels = [str(label) for label in self.label_encoder.classes_]
+        types = np.array([CATEGORY_TYPES.get(label) for label in labels], dtype=object)
 
-        proba = self.pipeline.predict_proba(X)[0]
-        labels = list(self.label_encoder.classes_)
-        allowed_type = "income" if amount > 0 else "expense"
-        for idx, label in enumerate(labels):
-            if CATEGORY_TYPES.get(str(label)) != allowed_type:
-                proba[idx] = -1.0
-
-        ranked = np.argsort(proba)[::-1]
-        predicted_idx = int(ranked[0])
-        confidence = max(float(proba[predicted_idx]), 0.0)
-        second = max(float(proba[int(ranked[1])]), 0.0) if len(ranked) > 1 else 0.0
-        margin = confidence - second
-        category_name = str(self.label_encoder.inverse_transform([predicted_idx])[0])
-        return category_name, confidence, margin
+        predictions = []
+        for (_, amount, _, _), proba in zip(rows, probabilities, strict=True):
+            allowed_type = "income" if amount > 0 else "expense"
+            proba = np.where(types == allowed_type, proba, -1.0)
+            ranked = np.argsort(proba)[::-1]
+            confidence = max(float(proba[ranked[0]]), 0.0)
+            second = max(float(proba[ranked[1]]), 0.0) if len(ranked) > 1 else 0.0
+            predictions.append((labels[ranked[0]], confidence, confidence - second))
+        return predictions
 
     def predict_batch(
         self, descriptions: list[str], amounts: list[float]
     ) -> list[tuple[str, float]]:
         """Predict categories for a batch of transactions."""
-        if not self._is_trained or self.pipeline is None or self.label_encoder is None:
-            raise RuntimeError("Model not trained.")
-
-        return [
-            self.predict(description, amount)
+        rows = [
+            (description, amount, None, None)
             for description, amount in zip(descriptions, amounts, strict=False)
+        ]
+        return [
+            (category, confidence)
+            for category, confidence, _ in self.predict_many(rows)
         ]
 
     def save(

@@ -67,6 +67,8 @@ class BankAccount(Base):
     balance_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
     balance_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(_TZ, nullable=True)
+    # When all the transactions that the bank offers were last downloaded and stored.
+    history_synced_at: Mapped[datetime | None] = mapped_column(_TZ, nullable=True)
     created_at: Mapped[datetime] = mapped_column(_TZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         _TZ, server_default=func.now(), onupdate=func.now()

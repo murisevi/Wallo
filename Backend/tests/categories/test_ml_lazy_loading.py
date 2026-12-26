@@ -130,7 +130,11 @@ async def test_first_use_loads_the_model_outside_the_event_loop(
     )
     with (
         patch.object(TransactionCategorizer, "load", side_effect=record_thread),
-        patch.object(service, "_lookup_merchant_mapping", AsyncMock(return_value=None)),
+        patch.object(
+            service,
+            "_load_catalogue",
+            AsyncMock(return_value=service._Catalogue({}, {}, {})),
+        ),
     ):
         await service.categorize_transaction(AsyncMock(), transaction, uuid.uuid4())
 
@@ -173,7 +177,11 @@ async def test_first_use_calls_get_categorizer_once(
         patch.object(
             service, "get_categorizer", return_value=TransactionCategorizer()
         ) as getter,
-        patch.object(service, "_lookup_merchant_mapping", AsyncMock(return_value=None)),
+        patch.object(
+            service,
+            "_load_catalogue",
+            AsyncMock(return_value=service._Catalogue({}, {}, {})),
+        ),
     ):
         await service.categorize_transaction(AsyncMock(), transaction, uuid.uuid4())
 
