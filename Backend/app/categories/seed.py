@@ -9,8 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.categories.models import Category
 
+NON_SPENDING_CATEGORIES: frozenset[str] = frozenset(
+    {"Inversión", "Retirada de inversión"}
+)
+
 DEFAULT_CATEGORIES: list[dict] = [
-    # --- GASTOS (14) -------------------------------------------------------
+    # --- GASTOS (15) -------------------------------------------------------
     {
         "name": "Alimentación",
         "icon": "shopping-cart",
@@ -40,14 +44,26 @@ DEFAULT_CATEGORIES: list[dict] = [
     {"name": "Mascotas", "icon": "dog", "color": "#D946EF", "type": "expense"},
     {"name": "Regalos", "icon": "gift", "color": "#F43F5E", "type": "expense"},
     {
+        "name": "Inversión",
+        "icon": "trending-up",
+        "color": "#0F766E",
+        "type": "expense",
+    },
+    {
         "name": "Otros gastos",
         "icon": "circle-dot",
         "color": "#6B7280",
         "type": "expense",
     },
-    # --- INGRESOS (5) ------------------------------------------------------
+    # --- INGRESOS (6) ------------------------------------------------------
     {"name": "Nómina", "icon": "banknote", "color": "#10B981", "type": "income"},
     {"name": "Freelance", "icon": "laptop", "color": "#14B8A6", "type": "income"},
+    {
+        "name": "Retirada de inversión",
+        "icon": "trending-down",
+        "color": "#0F766E",
+        "type": "income",
+    },
     {
         "name": "Transferencias recibidas",
         "icon": "arrow-down-left",

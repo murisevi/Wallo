@@ -697,6 +697,10 @@ def _income_rule_category_name(
         return None
 
     normalized = normalize_text(raw_desc)
+    if re.search(
+        r"(?<![A-Z0-9])(?:INTERACTIVE\s+BROKERS|IBKR)(?![A-Z0-9])", normalized
+    ):
+        return "Retirada de inversión"
     if re.search(r"\b(?:ABONO\s+)?NOMINA\b|\bSALARIO\b", normalized):
         return "Nómina"
     if re.search(

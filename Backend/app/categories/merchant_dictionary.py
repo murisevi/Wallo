@@ -382,6 +382,10 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "KIWOKO": "Mascotas",
     "GUDOG": "Mascotas",
 
+    # ── Inversión ────────────────────────────────────────────────────────────
+    "INTERACTIVE BROKERS": "Inversión",
+    "IBKR": "Inversión",
+
     # ── Otros gastos ──────────────────────────────────────────────────────────
     "AGENCIA TRIBUTARIA": "Otros gastos",
     "APPLE COM BILL": "Otros gastos",

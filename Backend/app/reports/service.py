@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
 from app.budgets.models import Category
+from app.categories.seed import NON_SPENDING_CATEGORIES
 from app.reports.schemas import (
     BalanceEvolutionPoint,
     BalanceEvolutionResponse,
@@ -52,6 +53,9 @@ CATEGORY_COLORS: dict[str, str] = {
     "seguros": "#64748B",
     "mascotas": "#D946EF",
     "regalos": "#F43F5E",
+    "inversión": "#0F766E",
+    "inversion": "#0F766E",
+    "retirada de inversión": "#0F766E",
     "otros gastos": "#6B7280",
     # ── Common variants / aliases ────────────────────────────────────────
     "supermercado": "#22C55E",
@@ -304,7 +308,7 @@ async def get_spending_by_category(
 
     totals: dict[str, Decimal] = defaultdict(Decimal)
     for txn, _iban, cat_name in rows:
-        if txn.amount < 0:  # expense only
+        if txn.amount < 0 and cat_name not in NON_SPENDING_CATEGORIES:  # expense only
             label = cat_name or UNCATEGORIZED_LABEL
             totals[label] += abs(txn.amount)
 
@@ -341,7 +345,9 @@ async def get_income_vs_expenses(
     income_map: dict[str, Decimal] = defaultdict(Decimal)
     expense_map: dict[str, Decimal] = defaultdict(Decimal)
 
-    for txn, _iban, _cat_name in rows:
+    for txn, _iban, cat_name in rows:
+        if cat_name in NON_SPENDING_CATEGORIES:
+            continue
         label = _bucket_label(txn.date, period)
         if txn.amount > 0:
             income_map[label] += txn.amount
@@ -545,7 +551,7 @@ async def get_income_by_category(
 
     totals: dict[str, Decimal] = defaultdict(Decimal)
     for txn, _, cat_name in rows:
-        if txn.amount > 0:  # income only
+        if txn.amount > 0 and cat_name not in NON_SPENDING_CATEGORIES:  # income only
             label = cat_name or "Ingresos"
             totals[label] += txn.amount
 

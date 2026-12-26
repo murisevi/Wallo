@@ -21,6 +21,7 @@ from app.budgets.schemas import (
     CategoryResponse,
     CopySourceResponse,
 )
+from app.categories.seed import NON_SPENDING_CATEGORIES
 from app.transactions.models import Transaction
 
 # ---------------------------------------------------------------------------
@@ -89,18 +90,23 @@ async def _total_spent_for_period(
     date_from: date,
     date_to: date,
 ) -> Decimal:
-    """Sum ALL DBIT transactions for a user in a date range (any category)."""
+    """Sum ALL DBIT transactions for a user in a date range, excluding investments."""
     stmt = (
         select(func.coalesce(func.sum(func.abs(Transaction.amount)), Decimal("0")))
         .select_from(Transaction)
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
+        .outerjoin(Category, Transaction.category_id == Category.id)
         .where(
             Transaction.user_id == user_id,
             Transaction.credit_debit_indicator == "DBIT",
             Transaction.date >= date_from,
             Transaction.date <= date_to,
             BankConnection.status != "disconnected",
+            or_(
+                Category.name.is_(None),
+                Category.name.not_in(NON_SPENDING_CATEGORIES),
+            ),
         )
     )
     result = await db.execute(stmt)
