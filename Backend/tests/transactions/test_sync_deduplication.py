@@ -346,3 +346,77 @@ async def test_failures_leave_stored_rows_unchanged(db: AsyncSession) -> None:
     # The caller logs the error and still commits the session.
     await db.commit()
     assert await stored_refs(db, account) == [None]
+
+
+async def test_blank_entry_reference_falls_back_to_fingerprint(
+    db: AsyncSession,
+) -> None:
+    """Empty or whitespace-only references must behave like NULL, never drop rows."""
+    account = make_account()
+    rows = [
+        raw_txn("", amount="5.00", description="Coffee A"),
+        raw_txn("   ", amount="6.00", description="Coffee B"),
+    ]
+    assert await sync(db, account, rows) == 2
+    assert await sync(db, account, rows) == 0
+    assert await stored_refs(db, account) == [None, None]
+
+
+async def test_mid_sync_failure_rolls_back_partial_writes_and_backfills(
+    db: AsyncSession,
+) -> None:
+    """Error after flush/backfill must roll back via savepoint, keeping prior rows."""
+    account = make_account()
+    assert await sync(db, account, [raw_txn(None, amount="10.00")]) == 1
+    await db.commit()
+
+    client: Any = SimpleNamespace(
+        get_all_transactions=AsyncMock(
+            return_value=[
+                raw_txn("late-ref", amount="10.00"),
+                raw_txn("new-ref", amount="25.00"),
+            ]
+        )
+    )
+    with (
+        patch(
+            "app.transactions.service.categorize_batch",
+            new=AsyncMock(side_effect=RuntimeError("categorizer failed")),
+        ),
+        pytest.raises(RuntimeError, match="categorizer failed"),
+    ):
+        await sync_transactions(db, client, account)
+
+    # Outer session remains healthy and contains neither the new row nor the backfill.
+    await db.commit()
+    assert await stored_refs(db, account) == [None]
+
+
+async def test_fingerprint_lookup_uses_tuple_in_not_cartesian(
+    db: AsyncSession,
+) -> None:
+    """_find_fingerprint_candidates must not fetch cross-matched (date, amount) rows."""
+    from app.transactions.service import _find_fingerprint_candidates
+
+    account = make_account()
+    # Store (day1, -10.00) and (day2, -20.00), plus cross-pair (day1, -20.00).
+    await sync(
+        db,
+        account,
+        [
+            raw_txn("r1", day="2026-03-01", amount="10.00"),
+            raw_txn("r2", day="2026-03-02", amount="20.00"),
+            raw_txn("r-cross", day="2026-03-01", amount="20.00"),
+        ],
+    )
+    await db.commit()
+
+    candidates = await _find_fingerprint_candidates(
+        db,
+        account.id,
+        {
+            (date(2026, 3, 1), Decimal("-10.00"), "DBIT", "Cafe"),
+            (date(2026, 3, 2), Decimal("-20.00"), "DBIT", "Cafe"),
+        },
+    )
+    assert {c.entry_reference for c in candidates} == {"r1", "r2"}

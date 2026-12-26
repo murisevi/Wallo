@@ -33,6 +33,7 @@ def _make_db(
     """
     db = AsyncMock()
     db.add = MagicMock()  # session.add() is synchronous in SQLAlchemy
+    db.begin_nested = MagicMock(return_value=AsyncMock())  # sync -> async CM
     result = MagicMock()
     result.scalar_one_or_none.return_value = scalar_one_or_none
     result.scalars.return_value.all.return_value = scalars_all or []
@@ -230,7 +231,7 @@ class TestCompleteConnection:
         result_no_account = MagicMock()
         result_no_account.scalar_one_or_none.return_value = None
 
-        db = AsyncMock()
+        db = _make_db()
 
         # Simulate DB flush assigning a UUID to newly-added ORM objects
         def _assign_id(obj: object) -> None:

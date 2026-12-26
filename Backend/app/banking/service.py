@@ -60,9 +60,7 @@ class BankingService:
 
     # ── Connection lifecycle ──────────────────────────────────────────────────
 
-    async def get_connections(
-        self, user_id: uuid.UUID
-    ) -> list[BankConnectionResponse]:
+    async def get_connections(self, user_id: uuid.UUID) -> list[BankConnectionResponse]:
         """Return non-disconnected bank connections for a user, with account stats."""
         conn_result = await self._db.execute(
             select(BankConnection).where(
@@ -134,7 +132,7 @@ class BankingService:
         )
         connection = BankConnection(
             user_id=user_id,
-            bank_name=bank_name,        # store display name, not proxy name
+            bank_name=bank_name,  # store display name, not proxy name
             bank_country=country_upper,
             authorization_id=result["authorization_id"],
             status="pending",
@@ -258,7 +256,8 @@ class BankingService:
 
         for account in created_accounts:
             try:
-                n = await sync_transactions(self._db, self._eb, account)
+                async with self._db.begin_nested():
+                    n = await sync_transactions(self._db, self._eb, account)
                 logger.info(
                     "Initial transaction sync for account %s: %d new",
                     account.external_uid,
@@ -331,13 +330,14 @@ class BankingService:
                 account, psu_ip=psu_ip, psu_user_agent=psu_user_agent
             )
             try:
-                n = await sync_transactions(
-                    self._db,
-                    self._eb,
-                    account,
-                    psu_ip=psu_ip,
-                    psu_user_agent=psu_user_agent,
-                )
+                async with self._db.begin_nested():
+                    n = await sync_transactions(
+                        self._db,
+                        self._eb,
+                        account,
+                        psu_ip=psu_ip,
+                        psu_user_agent=psu_user_agent,
+                    )
                 logger.info(
                     "Transaction sync for account %s: %d new",
                     account.external_uid,
