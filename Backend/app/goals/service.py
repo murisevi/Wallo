@@ -1,6 +1,7 @@
 # Backend/app/goals/service.py
 from __future__ import annotations
 
+import logging
 import math
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -9,6 +10,7 @@ from decimal import Decimal
 from fastapi import HTTPException, status
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.banking.models import BankAccount, BankConnection
 from app.goals.models import GoalContribution, SavingsGoal
@@ -20,6 +22,10 @@ from app.goals.schemas import (
     GoalSummaryResponse,
     GoalUpdate,
 )
+
+logger = logging.getLogger(__name__)
+
+RECENT_CONTRIBUTIONS_LIMIT = 5
 
 # ---------------------------------------------------------------------------
 # Computed field helpers
@@ -147,7 +153,7 @@ async def _get_goal_or_404(
 
 
 async def _get_recent_contributions(
-    db: AsyncSession, goal_id: uuid.UUID, limit: int = 5
+    db: AsyncSession, goal_id: uuid.UUID, limit: int = RECENT_CONTRIBUTIONS_LIMIT
 ) -> list[GoalContribution]:
     stmt = (
         select(GoalContribution)
@@ -156,6 +162,42 @@ async def _get_recent_contributions(
         .limit(limit)
     )
     return list((await db.execute(stmt)).scalars().all())
+
+
+async def _get_recent_contributions_by_goal(
+    db: AsyncSession,
+    goal_ids: list[uuid.UUID],
+    limit: int = RECENT_CONTRIBUTIONS_LIMIT,
+) -> dict[uuid.UUID, list[GoalContribution]]:
+    """Return the latest contributions of each goal, newest first, in one query.
+
+    The database ranks the whole history of these goals but returns only the top
+    rows. That beats one query per goal unless goals hold thousands of rows.
+    """
+    by_goal: dict[uuid.UUID, list[GoalContribution]] = {
+        goal_id: [] for goal_id in goal_ids
+    }
+    if not goal_ids:
+        return by_goal
+
+    position = func.row_number().over(
+        partition_by=GoalContribution.goal_id,
+        order_by=desc(GoalContribution.created_at),
+    )
+    ranked = (
+        select(GoalContribution, position.label("position"))
+        .where(GoalContribution.goal_id.in_(goal_ids))
+        .subquery()
+    )
+    recent = aliased(GoalContribution, ranked)
+    stmt = (
+        select(recent)
+        .where(ranked.c.position <= limit)
+        .order_by(ranked.c.goal_id, ranked.c.position)
+    )
+    for contribution in (await db.execute(stmt)).scalars():
+        by_goal[contribution.goal_id].append(contribution)
+    return by_goal
 
 
 async def get_reserved_for_goals(db: AsyncSession, user_id: uuid.UUID) -> Decimal:
@@ -206,6 +248,7 @@ async def list_goals(
         stmt = stmt.where(SavingsGoal.status == status_filter)
     stmt = stmt.order_by(desc(SavingsGoal.priority), desc(SavingsGoal.created_at))
     goals = list((await db.execute(stmt)).scalars().all())
+    contributions = await _get_recent_contributions_by_goal(db, [g.id for g in goals])
 
     goal_responses: list[GoalResponse] = []
     total_saved = Decimal("0")
@@ -214,8 +257,7 @@ async def list_goals(
     completed_count = 0
 
     for goal in goals:
-        contributions = await _get_recent_contributions(db, goal.id)
-        goal_responses.append(_build_goal_response(goal, contributions))
+        goal_responses.append(_build_goal_response(goal, contributions[goal.id]))
         if goal.status == "active":
             total_saved += Decimal(str(goal.current_amount))
             total_target += Decimal(str(goal.target_amount))
@@ -369,17 +411,31 @@ async def list_contributions(
     return [ContributionResponse.model_validate(c) for c in rows]
 
 
-async def get_active_goal_for_dashboard(
+async def get_active_goal_and_reserved(
     db: AsyncSession, user_id: uuid.UUID
-) -> GoalResponse | None:
+) -> tuple[GoalResponse | None, Decimal]:
+    """Return the top active goal and the total reserved across active goals.
+
+    The window sum is evaluated before LIMIT, so one query yields both values.
+    If only the goal card fails, it is dropped and the reserve is kept; a failure
+    reading the reserve is raised, never reported as zero.
+    """
     stmt = (
-        select(SavingsGoal)
+        select(SavingsGoal, func.sum(SavingsGoal.current_amount).over())
         .where(SavingsGoal.user_id == user_id, SavingsGoal.status == "active")
         .order_by(desc(SavingsGoal.priority), desc(SavingsGoal.created_at))
         .limit(1)
     )
-    goal = (await db.execute(stmt)).scalar_one_or_none()
-    if goal is None:
-        return None
-    contributions = await _get_recent_contributions(db, goal.id)
-    return _build_goal_response(goal, contributions)
+    row = (await db.execute(stmt)).one_or_none()
+    if row is None:
+        return None, Decimal("0")
+
+    goal, total = row
+    reserved = Decimal(str(total or "0"))
+    try:
+        contributions = await _get_recent_contributions(db, goal.id)
+        return _build_goal_response(goal, contributions), reserved
+    except Exception as exc:
+        # Type only: driver messages can include query parameters.
+        logger.warning("Active goal omitted from dashboard: %s", type(exc).__name__)
+        return None, reserved

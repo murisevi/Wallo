@@ -117,9 +117,10 @@ export default function DashboardPage() {
     } finally {
       setIsSyncing(false);
     }
+    // Invalidating already refetches the mounted dashboard; an extra refetch()
+    // would cancel that request and send a second one.
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    refetch();
   }
 
   // ── Loading ──────────────────────────────────────────────────────────────
