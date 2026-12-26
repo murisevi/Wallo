@@ -216,9 +216,11 @@ async def categorize_transaction(
             )
             return transaction
 
-    if _categorizer is None:
+    categorizer = (
         await asyncio.to_thread(get_categorizer)
-    categorizer = get_categorizer()
+        if _categorizer is None
+        else get_categorizer()
+    )
     if categorizer.is_trained:
         if hasattr(categorizer, "predict_with_margin"):
             predicted_name, confidence, margin = categorizer.predict_with_margin(
@@ -424,9 +426,7 @@ async def recategorize_all_transactions(
         "keyword_rule": sum(
             1 for t in transactions if t.categorization_method == "keyword_rule"
         ),
-        "ml_auto": sum(
-            1 for t in transactions if t.categorization_method == "ml_auto"
-        ),
+        "ml_auto": sum(1 for t in transactions if t.categorization_method == "ml_auto"),
         "ml_suggested": sum(
             1
             for t in transactions

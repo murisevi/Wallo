@@ -137,3 +137,44 @@ async def test_first_use_loads_the_model_outside_the_event_loop(
     assert len(threads) == 1
     assert threads[0] is not threading.current_thread()
     assert transaction.category_id is None
+
+
+def test_missing_encoder_does_not_load_ml_libraries(tmp_path: Path) -> None:
+    """Missing encoder.joblib must fail before importing joblib/sklearn."""
+    (tmp_path / "model.joblib").write_bytes(b"placeholder")
+    code = """
+import sys
+from pathlib import Path
+from app.categories import ml_categorizer, service
+
+ml_categorizer.MODEL_PATH = Path(sys.argv[1]) / "model.joblib"
+ml_categorizer.ENCODER_PATH = Path(sys.argv[1]) / "encoder.joblib"
+assert service.get_categorizer().is_trained is False
+loaded = sorted({"joblib", "sklearn", "scipy", "pandas"} & set(sys.modules))
+assert loaded == [], f"missing encoder loaded {loaded}"
+"""
+    result = subprocess.run(  # noqa: S603 - fixed interpreter and code
+        [sys.executable, "-c", code, str(tmp_path)],
+        cwd=BACKEND_DIR,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+async def test_first_use_calls_get_categorizer_once(
+    model_paths: tuple[Path, Path],
+) -> None:
+    transaction = Transaction(
+        id=uuid.uuid4(), description="ZZQX 0002 WVYK", amount=Decimal("-9.50")
+    )
+    with (
+        patch.object(
+            service, "get_categorizer", return_value=TransactionCategorizer()
+        ) as getter,
+        patch.object(service, "_lookup_merchant_mapping", AsyncMock(return_value=None)),
+    ):
+        await service.categorize_transaction(AsyncMock(), transaction, uuid.uuid4())
+
+    assert getter.call_count == 1

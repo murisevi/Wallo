@@ -287,7 +287,7 @@ class TransactionCategorizer:
         self, descriptions: list[str], amounts: list[float]
     ) -> list[tuple[str, float]]:
         """Predict categories for a batch of transactions."""
-        if not self._is_trained or self.pipeline is None:
+        if not self._is_trained or self.pipeline is None or self.label_encoder is None:
             raise RuntimeError("Model not trained.")
 
         return [
@@ -301,7 +301,7 @@ class TransactionCategorizer:
         encoder_path: Path | None = None,
     ) -> None:
         """Persist model and label encoder to disk."""
-        if not self._is_trained or self.pipeline is None:
+        if not self._is_trained or self.pipeline is None or self.label_encoder is None:
             raise RuntimeError("Nothing to save - model has not been trained.")
 
         import joblib
@@ -323,9 +323,10 @@ class TransactionCategorizer:
         model_path = model_path or MODEL_PATH
         encoder_path = encoder_path or ENCODER_PATH
 
-        if not model_path.exists():
+        if not model_path.exists() or not encoder_path.exists():
+            missing = model_path if not model_path.exists() else encoder_path
             raise FileNotFoundError(
-                f"No model found at {model_path}. "
+                f"No model artifact found at {missing}. "
                 "Run scripts/train_base_model.py first."
             )
 
