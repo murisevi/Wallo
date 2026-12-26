@@ -2,10 +2,8 @@
 
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import {
-  useInvestmentActivity,
-  useInvestmentOverview,
-} from '@/hooks/useInvestments';
+import { UpdatingArea } from '@/components/features/UpdatingArea';
+import { useInvestmentActivity } from '@/hooks/useInvestments';
 import type { ActivityItem } from '@/types/investments';
 import {
   formatFullDate,
@@ -153,13 +151,8 @@ function Pagination({
 
 export function ActivityTab({ emptySections }: ActivityTabProps) {
   const [page, setPage] = useState(1);
-  const { data, isLoading, isError, refetch } = useInvestmentActivity(
-    page,
-    true,
-    PAGE_SIZE,
-  );
-  const overviewQuery = useInvestmentOverview('1y');
-  const baseCurrency = overviewQuery.data?.base_currency ?? 'EUR';
+  const { data, isLoading, isError, isPlaceholderData, refetch } =
+    useInvestmentActivity(page, PAGE_SIZE);
 
   if (isLoading) {
     return (
@@ -206,136 +199,140 @@ export function ActivityTab({ emptySections }: ActivityTabProps) {
     );
   }
 
+  const baseCurrency = data.base_currency;
+
   return (
     <div className="rounded-3xl bg-white shadow-card">
-      {/* Desktop table */}
-      <div className="hidden overflow-x-auto md:block">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="bg-[#faf9f8] text-xs font-semibold uppercase tracking-wider text-[#5d605f]">
-              <th className="py-3.5 pl-6 pr-4">Fecha</th>
-              <th className="px-4 py-3.5">Tipo</th>
-              <th className="px-4 py-3.5">Concepto</th>
-              <th className="px-4 py-3.5 text-right">Cantidad · Precio</th>
-              <th className="py-3.5 pl-4 pr-6 text-right">Importe</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[#f3f4f3]">
-            {data.items.map((item, idx) => {
-              const meta = kindMeta(item);
-              const foreign = item.currency !== baseCurrency;
-              return (
-                <tr
-                  key={`${item.day}-${item.kind}-${item.symbol ?? 'cash'}-${idx}`}
-                  className="hover:bg-[#faf9f8] transition-colors"
-                >
-                  <td className="whitespace-nowrap py-4 pl-6 pr-4 text-xs font-medium text-[#5d605f] tabular-nums">
-                    {formatFullDate(item.day)}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-4">
-                    <span
-                      className={`inline-block rounded-full px-3 py-1 text-xs font-semibold ${meta.badgeClass}`}
-                    >
-                      {meta.label}
-                    </span>
-                  </td>
-                  <td className="max-w-md px-4 py-4">
-                    {item.symbol && (
-                      <span className="mr-2 font-bold text-[#303333]">
-                        {item.symbol}
+      <UpdatingArea updating={isPlaceholderData}>
+        {/* Desktop table */}
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="bg-[#faf9f8] text-xs font-semibold uppercase tracking-wider text-[#5d605f]">
+                <th className="py-3.5 pl-6 pr-4">Fecha</th>
+                <th className="px-4 py-3.5">Tipo</th>
+                <th className="px-4 py-3.5">Concepto</th>
+                <th className="px-4 py-3.5 text-right">Cantidad · Precio</th>
+                <th className="py-3.5 pl-4 pr-6 text-right">Importe</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#f3f4f3]">
+              {data.items.map((item, idx) => {
+                const meta = kindMeta(item);
+                const foreign = item.currency !== baseCurrency;
+                return (
+                  <tr
+                    key={`${item.day}-${item.kind}-${item.symbol ?? 'cash'}-${idx}`}
+                    className="hover:bg-[#faf9f8] transition-colors"
+                  >
+                    <td className="whitespace-nowrap py-4 pl-6 pr-4 text-xs font-medium text-[#5d605f] tabular-nums">
+                      {formatFullDate(item.day)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4">
+                      <span
+                        className={`inline-block rounded-full px-3 py-1 text-xs font-semibold ${meta.badgeClass}`}
+                      >
+                        {meta.label}
                       </span>
+                    </td>
+                    <td className="max-w-md px-4 py-4">
+                      {item.symbol && (
+                        <span className="mr-2 font-bold text-[#303333]">
+                          {item.symbol}
+                        </span>
+                      )}
+                      <span className="text-xs text-[#5d605f]">
+                        {item.description ?? '—'}
+                      </span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-4 text-right text-xs text-[#5d605f] tabular-nums">
+                      {item.quantity !== null && item.price !== null
+                        ? `${formatQuantity(item.quantity)} × ${formatMoney(item.price, item.currency)}`
+                        : '—'}
+                    </td>
+                    <td className="whitespace-nowrap py-4 pl-4 pr-6 text-right tabular-nums">
+                      <p
+                        className={`font-bold ${amountClass(item.amount_base)}`}
+                      >
+                        {formatMoney(item.amount_base, baseCurrency, {
+                          signed: true,
+                        })}
+                      </p>
+                      {foreign && (
+                        <p className="text-xs text-[#5d605f]">
+                          {formatMoney(item.amount, item.currency, {
+                            signed: true,
+                          })}
+                        </p>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Mobile list */}
+        <div className="divide-y divide-[#f3f4f3] md:hidden">
+          {data.items.map((item, idx) => {
+            const meta = kindMeta(item);
+            const foreign = item.currency !== baseCurrency;
+            return (
+              <div
+                key={`${item.day}-${item.kind}-${item.symbol ?? 'cash'}-${idx}`}
+                className="space-y-1.5 px-4 py-4"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
+                  >
+                    {meta.label}
+                  </span>
+                  <span className="text-xs text-[#5d605f] tabular-nums">
+                    {formatFullDate(item.day)}
+                  </span>
+                </div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    {item.symbol && (
+                      <p className="text-sm font-bold text-[#303333]">
+                        {item.symbol}
+                      </p>
                     )}
-                    <span className="text-xs text-[#5d605f]">
+                    <p className="truncate text-xs text-[#5d605f]">
                       {item.description ?? '—'}
-                    </span>
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-4 text-right text-xs text-[#5d605f] tabular-nums">
-                    {item.quantity !== null && item.price !== null
-                      ? `${formatQuantity(item.quantity)} × ${formatMoney(item.price, item.currency)}`
-                      : '—'}
-                  </td>
-                  <td className="whitespace-nowrap py-4 pl-4 pr-6 text-right tabular-nums">
-                    <p
-                      className={`font-bold ${amountClass(item.amount_base)}`}
-                    >
+                    </p>
+                    {item.quantity !== null && item.price !== null && (
+                      <p className="mt-0.5 text-xs text-[#5d605f] tabular-nums">
+                        {formatQuantity(item.quantity)} ×{' '}
+                        {formatMoney(item.price, item.currency)}
+                      </p>
+                    )}
+                  </div>
+                  <div className="shrink-0 text-right tabular-nums">
+                    <p className={`text-sm font-bold ${amountClass(item.amount_base)}`}>
                       {formatMoney(item.amount_base, baseCurrency, {
                         signed: true,
                       })}
                     </p>
                     {foreign && (
                       <p className="text-xs text-[#5d605f]">
-                        {formatMoney(item.amount, item.currency, {
-                          signed: true,
-                        })}
+                        {formatMoney(item.amount, item.currency, { signed: true })}
                       </p>
                     )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-
-      {/* Mobile list */}
-      <div className="divide-y divide-[#f3f4f3] md:hidden">
-        {data.items.map((item, idx) => {
-          const meta = kindMeta(item);
-          const foreign = item.currency !== baseCurrency;
-          return (
-            <div
-              key={`${item.day}-${item.kind}-${item.symbol ?? 'cash'}-${idx}`}
-              className="space-y-1.5 px-4 py-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${meta.badgeClass}`}
-                >
-                  {meta.label}
-                </span>
-                <span className="text-xs text-[#5d605f] tabular-nums">
-                  {formatFullDate(item.day)}
-                </span>
-              </div>
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  {item.symbol && (
-                    <p className="text-sm font-bold text-[#303333]">
-                      {item.symbol}
-                    </p>
-                  )}
-                  <p className="truncate text-xs text-[#5d605f]">
-                    {item.description ?? '—'}
-                  </p>
-                  {item.quantity !== null && item.price !== null && (
-                    <p className="mt-0.5 text-xs text-[#5d605f] tabular-nums">
-                      {formatQuantity(item.quantity)} ×{' '}
-                      {formatMoney(item.price, item.currency)}
-                    </p>
-                  )}
-                </div>
-                <div className="shrink-0 text-right tabular-nums">
-                  <p className={`text-sm font-bold ${amountClass(item.amount_base)}`}>
-                    {formatMoney(item.amount_base, baseCurrency, {
-                      signed: true,
-                    })}
-                  </p>
-                  {foreign && (
-                    <p className="text-xs text-[#5d605f]">
-                      {formatMoney(item.amount, item.currency, { signed: true })}
-                    </p>
-                  )}
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      </UpdatingArea>
 
       {data.total_pages > 1 && (
         <div className="border-t border-[#f3f4f3]">
           <Pagination
-            page={data.page}
+            page={page}
             totalPages={data.total_pages}
             total={data.total}
             pageSize={data.page_size}

@@ -25,12 +25,18 @@ import {
   Calendar,
   Info,
 } from 'lucide-react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useTransactions } from '@/hooks/useTransactions';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  useAcceptSuggestions,
+  useSetTransactionCategory,
+  useTransactions,
+} from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
-import { api, categoryApi } from '@/lib/api';
+import { queries } from '@/lib/queries';
+import { formatDate as formatWith, numberFormat } from '@/lib/format';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
+import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
 import type { Category } from '@/types/categories';
 
@@ -124,7 +130,7 @@ function renderCategoryIcon(icon: string | null, className: string) {
 // ─── Euro formatter ──────────────────────────────────────────────────────────
 
 function formatEuro(amount: string, currency: string): string {
-  return new Intl.NumberFormat('es-ES', {
+  return numberFormat({
     style: 'currency',
     currency,
     minimumFractionDigits: 2,
@@ -134,7 +140,7 @@ function formatEuro(amount: string, currency: string): string {
 
 function formatDate(value: string | null): string {
   if (!value) return '—';
-  return new Date(value + 'T00:00:00').toLocaleDateString('es-ES', {
+  return formatWith(new Date(value + 'T00:00:00'), {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -197,34 +203,28 @@ interface CategoryModalProps {
   transaction: Transaction;
   categories: Category[];
   onClose: () => void;
-  onSaved: (txn: Transaction) => void;
+  onSaved: () => void;
 }
 
 function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryModalProps) {
-  const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string | null>(
     transaction.category_id ?? transaction.suggested_category_id ?? null,
   );
   const overlayRef = useRef<HTMLDivElement>(null);
 
-  const mutation = useMutation({
-    mutationFn: (categoryId: string | null) => {
-      if (categoryId === null) {
-        // Clearing the category: direct PATCH on the transaction (no active-learning event)
-        return api.patch<Transaction>(`/transactions/${transaction.id}`, { category_id: null });
-      }
-      // Setting a category: goes through the active-learning endpoint which logs
-      // a CategoryCorrection and upserts the merchant mapping.
-      // Cast to Transaction so onSaved receives a compatible type; the list is
-      // refreshed via invalidateQueries so the exact shape doesn't matter here.
-      return categoryApi.correctTransactionCategory(transaction.id, categoryId) as unknown as Promise<Transaction>;
-    },
-    onSuccess: (updated) => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      onSaved(updated);
-      onClose();
-    },
-  });
+  const mutation = useSetTransactionCategory();
+
+  function handleSave() {
+    mutation.mutate(
+      { transactionId: transaction.id, categoryId: selected },
+      {
+        onSuccess: () => {
+          onSaved();
+          onClose();
+        },
+      },
+    );
+  }
 
   function handleOverlayClick(e: React.MouseEvent) {
     if (e.target === overlayRef.current) onClose();
@@ -314,7 +314,7 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
             Cancelar
           </button>
           <button
-            onClick={() => mutation.mutate(selected)}
+            onClick={handleSave}
             disabled={mutation.isPending}
             className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 transition-all"
           >
@@ -585,9 +585,16 @@ interface PaginationProps {
   total: number;
   pageSize: number;
   onPage: (p: number) => void;
+  /** The user is about to open a page. */
+  onIntent: (p: number) => void;
 }
 
-function Pagination({ page, totalPages, total, pageSize, onPage }: PaginationProps) {
+function Pagination({ page, totalPages, total, pageSize, onPage, onIntent }: PaginationProps) {
+  const intent = (p: number) => ({
+    onPointerEnter: () => onIntent(p),
+    onFocus: () => onIntent(p),
+  });
+
   const from = (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, total);
 
@@ -618,6 +625,7 @@ function Pagination({ page, totalPages, total, pageSize, onPage }: PaginationPro
       <div className="flex items-center gap-1">
         <button
           onClick={() => onPage(Math.max(1, page - 1))}
+          {...intent(Math.max(1, page - 1))}
           disabled={page === 1}
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#f3f4f3] text-[#5d605f] hover:bg-[#f3f4f3] disabled:opacity-40 transition-colors"
         >
@@ -632,7 +640,8 @@ function Pagination({ page, totalPages, total, pageSize, onPage }: PaginationPro
           ) : (
             <button
               key={p}
-              onClick={() => onPage(p as number)}
+              onClick={() => onPage(p)}
+              {...intent(p)}
               className={`flex h-8 w-8 items-center justify-center rounded-lg text-sm font-medium transition-colors ${
                 page === p
                   ? 'bg-[#0060ad] text-white shadow-sm'
@@ -646,6 +655,7 @@ function Pagination({ page, totalPages, total, pageSize, onPage }: PaginationPro
 
         <button
           onClick={() => onPage(Math.min(totalPages, page + 1))}
+          {...intent(Math.min(totalPages, page + 1))}
           disabled={page === totalPages}
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#f3f4f3] text-[#5d605f] hover:bg-[#f3f4f3] disabled:opacity-40 transition-colors"
         >
@@ -716,19 +726,21 @@ export default function TransactionsPage() {
   const [toast, setToast] = useState<ToastState | null>(null);
 
   // ── Data ───────────────────────────────────────────────────────────────────
-  const { data, isLoading, isError, refetch } = useTransactions({
+  const { data, isLoading, isError, isPlaceholderData, refetch } = useTransactions({
+    ...appliedFilters,
     page,
     pageSize: PAGE_SIZE,
-    search: appliedFilters.search || undefined,
-    categoryId: appliedFilters.categoryId || undefined,
-    accountId: appliedFilters.accountId || undefined,
-    dateFrom: appliedFilters.dateFrom || undefined,
-    dateTo: appliedFilters.dateTo || undefined,
   });
+  const queryClient = useQueryClient();
+
+  function prefetchPage(nextPage: number) {
+    void queryClient.prefetchQuery(
+      queries.transactions({ ...appliedFilters, page: nextPage, pageSize: PAGE_SIZE }),
+    );
+  }
 
   const { data: categories } = useCategories();
   const { data: accounts } = useAccounts();
-  const queryClient = useQueryClient();
 
   const totalPages = data?.total_pages ?? 1;
   const visibleSuggestionIds =
@@ -736,22 +748,7 @@ export default function TransactionsPage() {
       .filter((txn) => !txn.category_id && txn.suggested_category_id)
       .map((txn) => txn.id) ?? [];
 
-  const acceptSuggestionsMutation = useMutation({
-    mutationFn: (transactionIds: string[]) => categoryApi.acceptSuggestions(transactionIds),
-    onSuccess: (summary) => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      setToast({
-        message: `${summary.accepted} sugerencias aceptadas`,
-        type: 'success',
-      });
-    },
-    onError: () => {
-      setToast({
-        message: 'No se pudieron aceptar las sugerencias',
-        type: 'error',
-      });
-    },
-  });
+  const acceptSuggestionsMutation = useAcceptSuggestions();
 
   // ── Handlers ───────────────────────────────────────────────────────────────
 
@@ -786,9 +783,25 @@ export default function TransactionsPage() {
     appliedFilters.dateFrom ||
     appliedFilters.dateTo;
 
-  function handleCategorySaved(updated: Transaction) {
+  function handleCategorySaved() {
     setToast({ message: 'Categoría actualizada', type: 'success' });
-    void updated; // query is already invalidated by mutation
+  }
+
+  function handleAcceptSuggestions() {
+    acceptSuggestionsMutation.mutate(visibleSuggestionIds, {
+      onSuccess: (summary) => {
+        setToast({
+          message: `${summary.accepted} sugerencias aceptadas`,
+          type: 'success',
+        });
+      },
+      onError: () => {
+        setToast({
+          message: 'No se pudieron aceptar las sugerencias',
+          type: 'error',
+        });
+      },
+    });
   }
 
   function handleToggleExpanded(txnId: string) {
@@ -969,7 +982,7 @@ export default function TransactionsPage() {
           </div>
         )}
 
-        {!isError && visibleSuggestionIds.length > 0 && (
+        {!isError && !isPlaceholderData && visibleSuggestionIds.length > 0 && (
           <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-[#0060ad]/25 bg-[#e8f0f8] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p className="text-sm font-bold text-[#303333]">
@@ -981,7 +994,7 @@ export default function TransactionsPage() {
             </div>
             <button
               type="button"
-              onClick={() => acceptSuggestionsMutation.mutate(visibleSuggestionIds)}
+              onClick={handleAcceptSuggestions}
               disabled={acceptSuggestionsMutation.isPending}
               className="rounded-xl bg-[#0060ad] px-4 py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
             >
@@ -995,7 +1008,7 @@ export default function TransactionsPage() {
         {/* ── Transaction table ────────────────────────────────────────────── */}
         {!isError && (
           <div className="overflow-hidden rounded-2xl bg-white shadow-card-md">
-            <div className="overflow-x-auto">
+            <UpdatingArea updating={isPlaceholderData} className="overflow-x-auto">
               <table className="w-full min-w-[760px] table-fixed">
                 <colgroup>
                   <col className="w-[14%]" />
@@ -1053,7 +1066,7 @@ export default function TransactionsPage() {
                   )}
                 </tbody>
               </table>
-            </div>
+            </UpdatingArea>
 
             {/* Pagination */}
             {!isLoading && data && data.total > 0 && (
@@ -1063,6 +1076,7 @@ export default function TransactionsPage() {
                 total={data.total}
                 pageSize={PAGE_SIZE}
                 onPage={setPage}
+                onIntent={prefetchPage}
               />
             )}
           </div>

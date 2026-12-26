@@ -3,6 +3,7 @@
 import { LazyNavChart } from '@/components/charts';
 import { useInvestmentOverview } from '@/hooks/useInvestments';
 import type { InvestmentPeriod } from '@/types/investments';
+import { UpdatingArea } from '@/components/features/UpdatingArea';
 import { InsightList } from './InsightList';
 import { MetricCard, type MetricTone } from './MetricCard';
 import { PeriodTabs } from './PeriodTabs';
@@ -22,7 +23,8 @@ function signTone(value: string | number | null): MetricTone {
 }
 
 export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
-  const { data, isLoading, isError, refetch } = useInvestmentOverview(period);
+  const { data, isLoading, isError, isPlaceholderData, refetch } =
+    useInvestmentOverview(period);
 
   if (isLoading) {
     return (
@@ -81,87 +83,91 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
           <PeriodTabs value={period} onChange={onPeriodChange} />
         </div>
 
-        <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-2">
-          <p className="text-3xl font-extrabold tracking-tight text-[#303333] tabular-nums sm:text-4xl">
-            {formatMoney(data.nav, data.base_currency)}
-          </p>
+        <UpdatingArea updating={isPlaceholderData}>
+          <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-2">
+            <p className="text-3xl font-extrabold tracking-tight text-[#303333] tabular-nums sm:text-4xl">
+              {formatMoney(data.nav, data.base_currency)}
+            </p>
 
-          {data.period_gain !== null && (
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold tabular-nums ${gainClass}`}
-            >
-              <span>
-                {formatMoney(data.period_gain, data.base_currency, { signed: true })}
-              </span>
-              {data.period_twr !== null && (
+            {data.period_gain !== null && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold tabular-nums ${gainClass}`}
+              >
                 <span>
-                  ({formatPercent(data.period_twr, { signed: true, decimals: 1 })})
+                  {formatMoney(data.period_gain, data.base_currency, { signed: true })}
                 </span>
-              )}
-            </span>
-          )}
-        </div>
+                {data.period_twr !== null && (
+                  <span>
+                    ({formatPercent(data.period_twr, { signed: true, decimals: 1 })})
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
 
-        <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5d605f] tabular-nums">
-          {data.day_change !== null && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5d605f] tabular-nums">
+            {data.day_change !== null && (
+              <span>
+                Último día:{' '}
+                <strong className={dayClass}>
+                  {formatMoney(data.day_change, data.base_currency, { signed: true })}
+                  {data.day_change_pct !== null &&
+                    ` (${formatPercent(data.day_change_pct, { signed: true, decimals: 2 })})`}
+                </strong>
+              </span>
+            )}
             <span>
-              Último día:{' '}
-              <strong className={dayClass}>
-                {formatMoney(data.day_change, data.base_currency, { signed: true })}
-                {data.day_change_pct !== null &&
-                  ` (${formatPercent(data.day_change_pct, { signed: true, decimals: 2 })})`}
+              Efectivo:{' '}
+              <strong className="text-[#303333]">
+                {formatMoney(data.cash, data.base_currency)}
               </strong>
             </span>
-          )}
-          <span>
-            Efectivo:{' '}
-            <strong className="text-[#303333]">
-              {formatMoney(data.cash, data.base_currency)}
-            </strong>
-          </span>
-        </div>
+          </div>
 
-        <div className="mt-6">
-          <LazyNavChart
-            series={data.series}
-            baseCurrency={data.base_currency}
+          <div className="mt-6">
+            <LazyNavChart
+              series={data.series}
+              baseCurrency={data.base_currency}
+            />
+          </div>
+        </UpdatingArea>
+      </section>
+
+      <UpdatingArea updating={isPlaceholderData}>
+        {/* 4 key figures */}
+        <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <MetricCard
+            label="Aportado"
+            value={formatMoney(data.net_contributions, data.base_currency)}
+            help={METRIC_HELP.net_contributions}
           />
-        </div>
-      </section>
-
-      {/* 4 key figures */}
-      <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <MetricCard
-          label="Aportado"
-          value={formatMoney(data.net_contributions, data.base_currency)}
-          help={METRIC_HELP.net_contributions}
-        />
-        <MetricCard
-          label="Ganancia del periodo"
-          value={
-            data.period_gain !== null
-              ? formatMoney(data.period_gain, data.base_currency, { signed: true })
-              : null
-          }
-          tone={gainTone}
-          subtext={`Latente: ${formatMoney(data.unrealized_pnl, data.base_currency, { signed: true })}`}
-          help={METRIC_HELP.period_gain}
-        />
-        <MetricCard
-          label="Dividendos 12m"
-          value={formatMoney(data.dividends_12m, data.base_currency)}
-          help={METRIC_HELP.dividends_12m}
-        />
-        <MetricCard
-          label="Costes 12m"
-          value={
-            data.costs_12m_pct !== null
-              ? formatPercent(data.costs_12m_pct, { decimals: 2 })
-              : null
-          }
-          help={METRIC_HELP.costs_12m}
-        />
-      </section>
+          <MetricCard
+            label="Ganancia del periodo"
+            value={
+              data.period_gain !== null
+                ? formatMoney(data.period_gain, data.base_currency, { signed: true })
+                : null
+            }
+            tone={gainTone}
+            subtext={`Latente: ${formatMoney(data.unrealized_pnl, data.base_currency, { signed: true })}`}
+            help={METRIC_HELP.period_gain}
+          />
+          <MetricCard
+            label="Dividendos 12m"
+            value={formatMoney(data.dividends_12m, data.base_currency)}
+            help={METRIC_HELP.dividends_12m}
+          />
+          <MetricCard
+            label="Costes 12m"
+            value={
+              data.costs_12m_pct !== null
+                ? formatPercent(data.costs_12m_pct, { decimals: 2 })
+                : null
+            }
+            help={METRIC_HELP.costs_12m}
+          />
+        </section>
+      </UpdatingArea>
 
       {/* Top 3 insights */}
       <section className="rounded-3xl bg-white p-6 shadow-card">

@@ -1,30 +1,25 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import dynamic from 'next/dynamic';
+import { useQueryClient } from '@tanstack/react-query';
 import PeriodSelector from '@/components/features/PeriodSelector';
 import DateNavigator from '@/components/features/DateNavigator';
-import SpendingDonutChart from '@/components/features/SpendingDonutChart';
-import IncomeDonutChart from '@/components/features/IncomeDonutChart';
-import IncomeExpensesLineChart from '@/components/features/IncomeExpensesLineChart';
-import BalanceEvolutionChart from '@/components/features/BalanceEvolutionChart';
 import ExportCSVButton from '@/components/features/ExportCSVButton';
+import { UpdatingArea } from '@/components/features/UpdatingArea';
 import {
-  useBalanceEvolution,
-  useCashflowSankey,
-  useIncomeByCategory,
-  useIncomeVsExpenses,
-  useSpendingByCategory,
-} from '@/hooks/useReports';
-import { useCategories } from '@/hooks/useCategories';
-import type { PeriodEnum, ViewPeriod } from '@/types/reports';
-
-// Sankey uses d3 — dynamic import avoids SSR bundle issues
-const CashflowSankeyChart = dynamic(
-  () => import('@/components/features/CashflowSankeyChart'),
-  { ssr: false },
-);
+  LazyBalanceEvolutionChart,
+  LazyCashflowSankeyChart,
+  LazyIncomeDonutChart,
+  LazyIncomeExpensesLineChart,
+  LazySpendingDonutChart,
+  preloadCharts,
+} from '@/components/charts';
+import { useNearViewport } from '@/hooks/useNearViewport';
+import { useCashflow, useReportsOverview } from '@/hooks/useReports';
+import { queries } from '@/lib/queries';
+import { DEFAULT_VIEW_PERIOD, reportParams } from '@/lib/report-period';
+import type { ViewPeriod } from '@/types/reports';
 
 // ---------------------------------------------------------------------------
 // Skeleton
@@ -131,9 +126,10 @@ function ErrorCard({ onRetry }: { onRetry: () => void }) {
 export default function ReportsClient() {
   const today = new Date();
   const router = useRouter();
+  const queryClient = useQueryClient();
 
   // ── User-selectable period (month | quarter | year) ──────────────────────
-  const [viewPeriod, setViewPeriod] = useState<ViewPeriod>('quarter');
+  const [viewPeriod, setViewPeriod] = useState<ViewPeriod>(DEFAULT_VIEW_PERIOD);
 
   // ── Navigation: which concrete date window we're viewing ─────────────────
   const [refDate, setRefDate] = useState<Date>(today);
@@ -141,26 +137,19 @@ export default function ReportsClient() {
   // ── Week drill-down: 1-4 (Semana N of the current month), null = full month
   const [weekFilter, setWeekFilter] = useState<number | null>(null);
 
-  // ── Derived API params ────────────────────────────────────────────────────
-  const apiPeriod: PeriodEnum = weekFilter !== null ? 'week' : viewPeriod;
-
-  const apiDateStr = useMemo(() => {
-    const y = refDate.getFullYear();
-    const m = String(refDate.getMonth() + 1).padStart(2, '0');
-    if (weekFilter !== null) {
-      const d = String((weekFilter - 1) * 7 + 1).padStart(2, '0');
-      return `${y}-${m}-${d}`;
-    }
-    return `${y}-${m}-01`;
-  }, [refDate, weekFilter]);
+  const { period: apiPeriod, date: apiDateStr } = reportParams(viewPeriod, refDate, weekFilter);
 
   // ── Queries ───────────────────────────────────────────────────────────────
-  const balanceQuery = useBalanceEvolution(apiPeriod, apiDateStr);
-  const spendingQuery = useSpendingByCategory(apiPeriod, apiDateStr);
-  const incomeQuery = useIncomeByCategory(apiPeriod, apiDateStr);
-  const incomeExpensesQuery = useIncomeVsExpenses(apiPeriod, apiDateStr);
-  const sankeyQuery = useCashflowSankey(apiPeriod, apiDateStr);
-  const { data: allCategories } = useCategories();
+  const overviewQuery = useReportsOverview(apiPeriod, apiDateStr);
+  const overview = overviewQuery.data;
+  const updating = overviewQuery.isPlaceholderData;
+
+  // The cash flow is at the bottom of the page: ask for it when the user gets near.
+  const [cashflowRef, nearCashflow] = useNearViewport<HTMLDivElement>();
+  const cashflowQuery = useCashflow(apiPeriod, apiDateStr, nearCashflow);
+
+  // Download the charts code while the data is on its way, not after it.
+  useEffect(preloadCharts, []);
 
   // ── Navigation handlers ───────────────────────────────────────────────────
   function navigate(direction: -1 | 1) {
@@ -188,28 +177,52 @@ export default function ReportsClient() {
     setWeekFilter(week);
   }
 
+  // ── What the cards show ───────────────────────────────────────────────────
+  // The figures and the period they belong to change together, once the answer is here.
+  const selection = useMemo(
+    () => ({ viewPeriod, refDate, weekFilter }),
+    [viewPeriod, refDate, weekFilter],
+  );
+  const [loaded, setLoaded] = useState({ overview, selection });
+  if (!updating && (loaded.overview !== overview || loaded.selection !== selection)) {
+    setLoaded({ overview, selection });
+  }
+  // Drawing the charts is what costs most here: it waits until the page, or the button
+  // that was clicked, has been painted. That is why it starts without any report, even
+  // when they are already in memory.
+  const shown = useDeferredValue(loaded, { overview: undefined, selection });
+  const { overview: reports, selection: charted } = shown;
+
   // ── Category click → navigate to /transactions with filters ─────────────
-  function handleCategoryClick(categoryName: string) {
-    const { dateFrom, dateTo } = getDateRange(viewPeriod, refDate, weekFilter);
+  const handleCategoryClick = useCallback(async (categoryName: string) => {
+    const { dateFrom, dateTo } = getDateRange(
+      charted.viewPeriod,
+      charted.refDate,
+      charted.weekFilter,
+    );
     const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
 
     if (categoryName === 'Sin categoría' || categoryName === 'Sin categoria') {
       params.set('category_id', 'uncategorized');
     } else {
-      const cat = allCategories?.find(
+      const categories = await queryClient
+        .ensureQueryData(queries.categories())
+        .catch(() => []);
+      const cat = categories.find(
         (c) => c.name.toLowerCase() === categoryName.toLowerCase(),
       );
       if (cat) params.set('category_id', cat.id);
     }
 
     router.push(`/transactions?${params.toString()}`);
-  }
+  }, [charted, queryClient, router]);
 
   // ── Dynamic subtitles ─────────────────────────────────────────────────────
-  const donutTitle = donutSubtitle(viewPeriod, refDate, weekFilter);
-  const incomeTitle = incomeSubtitle(viewPeriod, refDate, weekFilter);
-  const lineTitle = lineSubtitle(viewPeriod, refDate, weekFilter);
-  const pLabel = periodLabel(viewPeriod, refDate, weekFilter);
+  const period = [charted.viewPeriod, charted.refDate, charted.weekFilter] as const;
+  const donutTitle = donutSubtitle(...period);
+  const incomeTitle = incomeSubtitle(...period);
+  const lineTitle = lineSubtitle(...period);
+  const pLabel = periodLabel(...period);
 
   return (
     <div className="space-y-6">
@@ -249,13 +262,15 @@ export default function ReportsClient() {
           </div>
         </div>
 
-        {balanceQuery.isLoading ? (
+        {overviewQuery.isError ? (
+          <ErrorCard onRetry={() => overviewQuery.refetch()} />
+        ) : reports ? (
+          <UpdatingArea updating={updating}>
+            <LazyBalanceEvolutionChart data={reports.balance} />
+          </UpdatingArea>
+        ) : (
           <CardSkeleton height="h-80" />
-        ) : balanceQuery.isError ? (
-          <ErrorCard onRetry={() => balanceQuery.refetch()} />
-        ) : balanceQuery.data ? (
-          <BalanceEvolutionChart data={balanceQuery.data} />
-        ) : null}
+        )}
       </div>
 
       {/* ── Two-column grid: Spending donut + Income donut ───────────── */}
@@ -273,18 +288,20 @@ export default function ReportsClient() {
             </span>
           </div>
 
-          {spendingQuery.isLoading ? (
+          {overviewQuery.isError ? (
+            <ErrorCard onRetry={() => overviewQuery.refetch()} />
+          ) : reports ? (
+            <UpdatingArea updating={updating}>
+              <LazySpendingDonutChart
+                totalSpending={reports.spending.total_spending}
+                categories={reports.spending.categories}
+                periodLabel={donutTitle}
+                onCategoryClick={handleCategoryClick}
+              />
+            </UpdatingArea>
+          ) : (
             <CardSkeleton />
-          ) : spendingQuery.isError ? (
-            <ErrorCard onRetry={() => spendingQuery.refetch()} />
-          ) : spendingQuery.data ? (
-            <SpendingDonutChart
-              totalSpending={spendingQuery.data.total_spending}
-              categories={spendingQuery.data.categories}
-              periodLabel={donutTitle}
-              onCategoryClick={handleCategoryClick}
-            />
-          ) : null}
+          )}
         </div>
 
         {/* Ingreso por Categoría */}
@@ -299,17 +316,19 @@ export default function ReportsClient() {
             </span>
           </div>
 
-          {incomeQuery.isLoading ? (
+          {overviewQuery.isError ? (
+            <ErrorCard onRetry={() => overviewQuery.refetch()} />
+          ) : reports ? (
+            <UpdatingArea updating={updating}>
+              <LazyIncomeDonutChart
+                totalIncome={reports.income.total_income}
+                categories={reports.income.categories}
+                periodLabel={incomeTitle}
+              />
+            </UpdatingArea>
+          ) : (
             <CardSkeleton />
-          ) : incomeQuery.isError ? (
-            <ErrorCard onRetry={() => incomeQuery.refetch()} />
-          ) : incomeQuery.data ? (
-            <IncomeDonutChart
-              totalIncome={incomeQuery.data.total_income}
-              categories={incomeQuery.data.categories}
-              periodLabel={incomeTitle}
-            />
-          ) : null}
+          )}
         </div>
       </div>
 
@@ -332,17 +351,19 @@ export default function ReportsClient() {
           </div>
         </div>
 
-        {incomeExpensesQuery.isLoading ? (
+        {overviewQuery.isError ? (
+          <ErrorCard onRetry={() => overviewQuery.refetch()} />
+        ) : reports ? (
+          <UpdatingArea updating={updating}>
+            <LazyIncomeExpensesLineChart dataPoints={reports.income_vs_expenses.data_points} />
+          </UpdatingArea>
+        ) : (
           <CardSkeleton />
-        ) : incomeExpensesQuery.isError ? (
-          <ErrorCard onRetry={() => incomeExpensesQuery.refetch()} />
-        ) : incomeExpensesQuery.data ? (
-          <IncomeExpensesLineChart dataPoints={incomeExpensesQuery.data.data_points} />
-        ) : null}
+        )}
       </div>
 
       {/* ── Sankey: full width ──────────────────────────────────────────── */}
-      <div className="rounded-xl bg-white p-6 shadow-sm">
+      <div ref={cashflowRef} className="rounded-xl bg-white p-6 shadow-sm">
         <div className="mb-4">
           <h2 className="text-lg font-semibold text-gray-900">Flujo de Caja</h2>
           <p className="text-sm text-gray-500">
@@ -350,12 +371,14 @@ export default function ReportsClient() {
           </p>
         </div>
 
-        {sankeyQuery.isLoading ? (
+        {cashflowQuery.isPending ? (
           <CardSkeleton height="h-[420px]" />
-        ) : sankeyQuery.isError ? (
-          <ErrorCard onRetry={() => sankeyQuery.refetch()} />
-        ) : sankeyQuery.data ? (
-          <CashflowSankeyChart data={sankeyQuery.data} />
+        ) : cashflowQuery.isError ? (
+          <ErrorCard onRetry={() => cashflowQuery.refetch()} />
+        ) : cashflowQuery.data ? (
+          <UpdatingArea updating={cashflowQuery.isPlaceholderData}>
+            <LazyCashflowSankeyChart data={cashflowQuery.data} />
+          </UpdatingArea>
         ) : null}
       </div>
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { SankeyResponse } from '@/types/reports';
+import type { CashflowResponse } from '@/types/reports';
 
 const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 
@@ -119,53 +119,59 @@ interface TransformedGraph {
   links: { source: string; target: string; value: number }[];
 }
 
-function buildGraph(data: SankeyResponse): TransformedGraph | null {
-  if (!data.nodes.length || !data.links.length) return null;
+interface FlowItem {
+  id: string;
+  label: string;
+  value: number;
+}
 
-  // Tally income source totals and expense category totals from backend links
-  const incomeTotals = new Map<string, number>();
-  const expenseTotals = new Map<string, number>();
+const sum = (items: { value: number }[]) => items.reduce((total, item) => total + item.value, 0);
 
-  for (const lk of data.links) {
-    const v = parseFloat(lk.value);
-    incomeTotals.set(lk.source, (incomeTotals.get(lk.source) ?? 0) + v);
-    expenseTotals.set(lk.target, (expenseTotals.get(lk.target) ?? 0) + v);
-  }
+/** Keep the items that `isMain` accepts and merge the rest into one. */
+function mergeSmall(
+  items: FlowItem[],
+  isMain: (item: FlowItem, index: number) => boolean,
+  rest: Omit<FlowItem, 'value'>,
+): FlowItem[] {
+  const main = items.filter(isMain);
+  const restValue = sum(items) - sum(main);
+  return restValue > 0.01 ? [...main, { ...rest, value: restValue }] : main;
+}
 
-  const labelOf = (id: string) => data.nodes.find((n) => n.id === id)?.label ?? id;
+function buildGraph(data: CashflowResponse): TransformedGraph | null {
+  // There is a flow only if money came in and went out.
+  if (!data.income.length || !data.expenses.length) return null;
 
-  const totalIncome = [...incomeTotals.values()].reduce((a, b) => a + b, 0);
-  const totalExpenses = [...expenseTotals.values()].reduce((a, b) => a + b, 0);
+  // Both lists arrive with the largest item first.
+  const income = data.income.map(({ label, amount }) => ({
+    id: `income_${label}`,
+    label,
+    value: parseFloat(amount),
+  }));
+  const spent = data.expenses.map(({ label, amount }) => ({
+    id: `cat_${label}`,
+    label,
+    value: parseFloat(amount),
+  }));
+  const totalIncome = sum(income);
+  const totalSpent = sum(spent);
 
-  // ── Income sources: keep top MAX_INCOME above threshold, merge rest ──────
-  const sortedIncome = [...incomeTotals.entries()].sort((a, b) => b[1] - a[1]);
-  const mainIncome: { id: string; label: string; value: number }[] = [];
-  let otherIncome = 0;
-  for (const [id, v] of sortedIncome) {
-    if (mainIncome.length < MAX_INCOME && v / totalIncome >= MIN_INCOME_PCT) {
-      mainIncome.push({ id, label: labelOf(id), value: v });
-    } else {
-      otherIncome += v;
-    }
-  }
-  if (otherIncome > 0.01) {
-    mainIncome.push({ id: 'income_otros', label: 'Otros ingresos', value: otherIncome });
-  }
+  // The chart shows how the income is shared out among the categories.
+  const expenses = spent.map((item) => ({
+    ...item,
+    value: (totalIncome * item.value) / totalSpent,
+  }));
 
-  // ── Expense categories: merge small ones ─────────────────────────────────
-  const sortedExpense = [...expenseTotals.entries()].sort((a, b) => b[1] - a[1]);
-  const mainExpense: { id: string; label: string; value: number }[] = [];
-  let otherExpense = 0;
-  for (const [id, v] of sortedExpense) {
-    if (v / totalExpenses >= MIN_EXPENSE_PCT) {
-      mainExpense.push({ id, label: labelOf(id), value: v });
-    } else {
-      otherExpense += v;
-    }
-  }
-  if (otherExpense > 0.01) {
-    mainExpense.push({ id: 'cat_otros', label: 'Otros gastos', value: otherExpense });
-  }
+  const mainIncome = mergeSmall(
+    income,
+    (item, index) => index < MAX_INCOME && item.value / totalIncome >= MIN_INCOME_PCT,
+    { id: 'income_otros', label: 'Otros ingresos' },
+  );
+  const mainExpense = mergeSmall(
+    expenses,
+    (item) => item.value / totalIncome >= MIN_EXPENSE_PCT,
+    { id: 'cat_otros', label: 'Otros gastos' },
+  );
 
   const centerLabel = `Flujo de caja`;
 
@@ -221,7 +227,7 @@ function ribbonPath(link: LayoutLink): string {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 interface Props {
-  data: SankeyResponse;
+  data: CashflowResponse;
 }
 
 const LABEL_GAP = 10;
@@ -305,7 +311,7 @@ export default function CashflowSankeyChart({ data }: Props) {
     });
   }, [graph, svgWidth, HEIGHT]);
 
-  if (!data.nodes.length) {
+  if (!graph) {
     return (
       <div className="flex h-64 flex-col items-center justify-center gap-2 text-gray-400">
         <svg

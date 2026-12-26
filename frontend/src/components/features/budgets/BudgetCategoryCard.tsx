@@ -5,6 +5,7 @@ import {
   ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, HelpCircle,
 } from 'lucide-react';
 import type { Budget } from '@/types/budget';
+import { numberFormat } from '@/lib/format';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -32,7 +33,7 @@ const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
 
 function formatEur(value: string | number): string {
   const num = typeof value === 'string' ? parseFloat(value) : value;
-  return new Intl.NumberFormat('es-ES', {
+  return numberFormat({
     style: 'currency',
     currency: 'EUR',
     minimumFractionDigits: 2,

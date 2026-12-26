@@ -1,6 +1,7 @@
 'use client';
 
 import type { Budget } from '@/types/budget';
+import { numberFormat } from '@/lib/format';
 
 const DONUT_COLORS: Record<string, string> = {
   'shopping-cart': '#16a34a',
@@ -15,7 +16,7 @@ const DONUT_COLORS: Record<string, string> = {
 const DEFAULT_COLOR = '#94a3b8';
 
 function formatEur(value: number): string {
-  return new Intl.NumberFormat('es-ES', {
+  return numberFormat({
     style: 'currency',
     currency: 'EUR',
     minimumFractionDigits: 2,

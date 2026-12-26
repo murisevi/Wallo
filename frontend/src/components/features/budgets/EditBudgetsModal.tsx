@@ -5,8 +5,8 @@ import { X, Trash2 } from 'lucide-react';
 import {
   ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, HelpCircle,
 } from 'lucide-react';
-import { useUpdateBudget, useDeleteBudget } from '@/hooks/useBudgets';
-import type { Budget, BudgetUpdate } from '@/types/budget';
+import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
+import type { Budget } from '@/types/budget';
 
 const ICON_MAP: Record<string, React.ElementType> = {
   'shopping-cart': ShoppingCart,
@@ -36,7 +36,7 @@ interface EditBudgetsModalProps {
 }
 
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
-  const updateMutation = useUpdateBudget();
+  const updateMutation = useUpdateBudgets();
   const deleteMutation = useDeleteBudget();
 
   const [limits, setLimits] = useState<Record<string, string>>(
@@ -49,16 +49,13 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
     const updates = budgets
       .map((b) => {
         const parsed = parseFloat((limits[b.id] ?? '').replace(',', '.'));
-        return { id: b.id, value: parsed };
+        return { id: b.id, value: parsed, saved: parseFloat(b.amount_limit) };
       })
-      .filter((u) => !isNaN(u.value) && u.value > 0);
+      .filter((u) => u.value > 0 && u.value !== u.saved)
+      .map((u) => ({ id: u.id, data: { amount_limit: u.value } }));
 
     try {
-      await Promise.all(
-        updates.map(({ id, value }) =>
-          updateMutation.mutateAsync({ id, data: { amount_limit: value } as BudgetUpdate }),
-        ),
-      );
+      if (updates.length > 0) await updateMutation.mutateAsync(updates);
       onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al guardar cambios.');

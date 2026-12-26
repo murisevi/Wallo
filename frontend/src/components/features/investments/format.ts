@@ -1,6 +1,8 @@
 // frontend/src/components/features/investments/format.ts
 // Spanish formatting helpers for investments numbers, dates and section names.
 
+import { formatDate, numberFormat } from '@/lib/format';
+
 const MINUS = '\u2212';
 
 const SECTION_LABELS: Record<string, string> = {
@@ -27,7 +29,7 @@ export function formatMoney(
 
   const decimals = options?.decimals ?? 2;
   const abs = Math.abs(num);
-  const formatted = new Intl.NumberFormat('es-ES', {
+  const formatted = numberFormat({
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(abs);
@@ -48,7 +50,7 @@ export function formatPercent(
   const decimals = options?.decimals ?? 1;
   const pct = fraction * 100;
   const abs = Math.abs(pct);
-  const formatted = new Intl.NumberFormat('es-ES', {
+  const formatted = numberFormat({
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(abs);
@@ -66,7 +68,7 @@ export function formatNumber(
   const num = typeof value === 'string' ? Number.parseFloat(value) : value;
   if (!Number.isFinite(num)) return 'Faltan datos';
   const abs = Math.abs(num);
-  const formatted = new Intl.NumberFormat('es-ES', {
+  const formatted = numberFormat({
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(abs);
@@ -80,7 +82,7 @@ export function formatPoints(
   const decimals = options?.decimals ?? 1;
   const pts = fraction * 100;
   const abs = Math.abs(pts);
-  const formatted = new Intl.NumberFormat('es-ES', {
+  const formatted = numberFormat({
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   }).format(abs);
@@ -105,20 +107,20 @@ export function formatFullDate(isoDate: string | null | undefined): string {
 export function formatShortDateLabel(isoDate: string): string {
   const date = new Date(`${isoDate}T00:00:00`);
   if (Number.isNaN(date.getTime())) return isoDate;
-  return date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+  return formatDate(date, { day: 'numeric', month: 'short' });
 }
 
 export function formatMonthYear(isoMonth: string): string {
   const date = new Date(`${isoMonth}T00:00:00`);
   if (Number.isNaN(date.getTime())) return isoMonth;
-  return date.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
+  return formatDate(date, { month: 'short', year: '2-digit' });
 }
 
 export function formatQuantity(value: string | null): string {
   if (value === null) return '—';
   const num = Number.parseFloat(value);
   if (!Number.isFinite(num)) return value;
-  return new Intl.NumberFormat('es-ES', {
+  return numberFormat({
     minimumFractionDigits: 0,
     maximumFractionDigits: 4,
   }).format(num);

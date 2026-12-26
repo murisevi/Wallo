@@ -1,60 +1,107 @@
-/**
- * Lazy-loaded chart exports via next/dynamic.
- * All charts are SSR-disabled to avoid hydration issues with canvas/SVG libraries.
- * Each shows a pulse skeleton while the JS chunk loads.
- */
-import dynamic from 'next/dynamic';
+'use client';
 
-function ChartSkeleton({ height = 'h-64' }: { height?: string }) {
-  return <div className={`${height} w-full animate-pulse rounded-lg bg-gray-200`} />;
+/**
+ * Every chart, loaded on demand: a pulse skeleton holds its place while the code arrives.
+ *
+ * React.lazy (and next/dynamic with it) is not used on purpose: it suspends each time a
+ * chart mounts, and React then keeps the skeleton for at least 300 ms, even with the code
+ * already in memory. These render at once from the second chart on.
+ */
+import { memo, useEffect, useState, type ComponentType } from 'react';
+
+type Loader<Module> = { current: Module | null; load: () => Promise<Module> };
+
+function createLoader<Module>(importModule: () => Promise<Module>): Loader<Module> {
+  const loader: Loader<Module> = {
+    current: null,
+    load: async () => {
+      loader.current ??= await importModule();
+      return loader.current;
+    },
+  };
+  return loader;
 }
 
-export const LazySpendingDonutChart = dynamic(
-  () => import('@/components/features/SpendingDonutChart'),
-  { loading: () => <ChartSkeleton />, ssr: false },
-);
+// All the Recharts charts share this import, so that they share one chunk.
+const rechartsCharts = createLoader(() => import('./recharts-charts'));
+const sankeyChart = createLoader(() => import('@/components/features/CashflowSankeyChart'));
 
-export const LazyIncomeDonutChart = dynamic(
-  () => import('@/components/features/IncomeDonutChart'),
-  { loading: () => <ChartSkeleton />, ssr: false },
-);
+/** Start to download the charts code, to have it by the time the data arrives. */
+export function preloadCharts(): void {
+  // If it fails, the chart itself asks for the code again.
+  rechartsCharts.load().catch(() => undefined);
+}
 
-export const LazyIncomeExpensesLineChart = dynamic(
-  () => import('@/components/features/IncomeExpensesLineChart'),
-  { loading: () => <ChartSkeleton height="h-72" />, ssr: false },
-);
+function lazyChart<Module, Props extends object>(
+  loader: Loader<Module>,
+  pick: (module: Module) => ComponentType<Props>,
+  skeletonHeight: string,
+) {
+  function LazyChart(props: Props) {
+    // In a function: React would call a component given as is, taking it for an updater.
+    const [Chart, setChart] = useState(() => (loader.current ? pick(loader.current) : null));
+    const [error, setError] = useState<unknown>(null);
 
-export const LazyBalanceEvolutionChart = dynamic(
-  () => import('@/components/features/BalanceEvolutionChart'),
-  { loading: () => <ChartSkeleton height="h-80" />, ssr: false },
-);
+    useEffect(() => {
+      if (!Chart) loader.load().then((module) => setChart(() => pick(module)), setError);
+    }, [Chart]);
 
-export const LazyCashflowSankeyChart = dynamic(
-  () => import('@/components/features/CashflowSankeyChart'),
-  { loading: () => <ChartSkeleton height="h-[420px]" />, ssr: false },
-);
+    // To the error page of the section, which offers to try again.
+    if (error) throw error;
+    if (!Chart) {
+      return (
+        <div className={`${skeletonHeight} w-full animate-pulse rounded-lg bg-gray-200`} />
+      );
+    }
+    return <Chart {...props} />;
+  }
+  // Drawing a chart is expensive: only when its own data changes.
+  return memo(LazyChart);
+}
 
-export const LazyNavChart = dynamic(
-  () => import('@/components/features/investments/NavChart'),
-  { loading: () => <ChartSkeleton height="h-72" />, ssr: false },
+export const LazySpendingDonutChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.SpendingDonutChart,
+  'h-72',
 );
-
-export const LazyPerformanceChart = dynamic(
-  () => import('@/components/features/investments/PerformanceChart'),
-  { loading: () => <ChartSkeleton height="h-72" />, ssr: false },
+export const LazyIncomeDonutChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.IncomeDonutChart,
+  'h-72',
 );
-
-export const LazyDrawdownChart = dynamic(
-  () => import('@/components/features/investments/DrawdownChart'),
-  { loading: () => <ChartSkeleton height="h-52" />, ssr: false },
+export const LazyIncomeExpensesLineChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.IncomeExpensesLineChart,
+  'h-72',
 );
-
-export const LazyAllocationChart = dynamic(
-  () => import('@/components/features/investments/AllocationChart'),
-  { loading: () => <ChartSkeleton height="h-60" />, ssr: false },
+export const LazyBalanceEvolutionChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.BalanceEvolutionChart,
+  'h-80',
 );
-
-export const LazyDividendsChart = dynamic(
-  () => import('@/components/features/investments/DividendsChart'),
-  { loading: () => <ChartSkeleton height="h-60" />, ssr: false },
+export const LazyCashflowSankeyChart = lazyChart(
+  sankeyChart,
+  (module) => module.default,
+  'h-[420px]',
+);
+export const LazyNavChart = lazyChart(rechartsCharts, (charts) => charts.NavChart, 'h-72');
+export const LazyPerformanceChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.PerformanceChart,
+  'h-72',
+);
+export const LazyDrawdownChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.DrawdownChart,
+  'h-52',
+);
+export const LazyAllocationChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.AllocationChart,
+  'h-60',
+);
+export const LazyDividendsChart = lazyChart(
+  rechartsCharts,
+  (charts) => charts.DividendsChart,
+  'h-60',
 );

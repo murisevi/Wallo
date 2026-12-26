@@ -11,6 +11,7 @@ import { BudgetSummaryCard } from '@/components/features/budgets/BudgetSummaryCa
 import { BudgetCategoryCard } from '@/components/features/budgets/BudgetCategoryCard';
 import { CopyBudgetBanner } from '@/components/features/budgets/CopyBudgetBanner';
 import { NewBudgetModal } from '@/components/features/budgets/NewBudgetModal';
+import { UpdatingArea } from '@/components/features/UpdatingArea';
 import { EditBudgetsModal } from '@/components/features/budgets/EditBudgetsModal';
 
 const MONTH_NAMES = [
@@ -41,11 +42,12 @@ export default function BudgetsPage() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [dismissedCopy, setDismissedCopy] = useState(false);
 
-  const { data, isLoading, isError, refetch } = useBudgetSummary(month, year);
+  const { data, isLoading, isError, isPlaceholderData, refetch } = useBudgetSummary(month, year);
 
   // Find the most recent previous month with budgets (up to 6 months back)
-  const currentIsEmpty = !isLoading && !isError && (data?.budgets.length ?? 0) === 0;
-  const { data: copySource } = useCopySource(month, year);
+  const currentIsEmpty =
+    !isLoading && !isError && !isPlaceholderData && (data?.budgets.length ?? 0) === 0;
+  const { data: copySource } = useCopySource(month, year, currentIsEmpty);
 
   const showCopyBanner = currentIsEmpty && !dismissedCopy && !!copySource;
 
@@ -130,52 +132,54 @@ export default function BudgetsPage() {
 
       {/* Content */}
       {!isLoading && !isError && data && (
-        <>
-          {/* Resumen global */}
-          {data.budgets.length > 0 && <BudgetSummaryCard data={data} />}
+        <UpdatingArea updating={isPlaceholderData}>
+          <div className="space-y-6">
+            {/* Resumen global */}
+            {data.budgets.length > 0 && <BudgetSummaryCard data={data} />}
 
-          {/* Banner copiar mes anterior */}
-          {showCopyBanner && copySource && (
-            <CopyBudgetBanner
-              month={month}
-              copySource={copySource}
-              isCopying={copyMutation.isPending}
-              onCopy={handleCopy}
-              onDismiss={() => setDismissedCopy(true)}
-            />
-          )}
-          {copyError && (
-            <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
-              {copyError}
-            </p>
-          )}
-
-          {/* Lista de categorías */}
-          <div>
-            <h2 className="mb-3 text-base font-extrabold text-[#303333]">Categorías</h2>
-
-            {data.budgets.length === 0 && !showCopyBanner ? (
-              <div className="rounded-2xl bg-white px-6 py-14 text-center shadow-card">
-                <p className="text-sm text-[#5d605f]">
-                  No tienes presupuestos para este mes.
-                </p>
-                <button
-                  onClick={() => setShowNewModal(true)}
-                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all"
-                >
-                  <Plus size={14} />
-                  Crear tu primer presupuesto
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {data.budgets.map((b) => (
-                  <BudgetCategoryCard key={b.id} budget={b} />
-                ))}
-              </div>
+            {/* Banner copiar mes anterior */}
+            {showCopyBanner && copySource && (
+              <CopyBudgetBanner
+                month={month}
+                copySource={copySource}
+                isCopying={copyMutation.isPending}
+                onCopy={handleCopy}
+                onDismiss={() => setDismissedCopy(true)}
+              />
             )}
+            {copyError && (
+              <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
+                {copyError}
+              </p>
+            )}
+
+            {/* Lista de categorías */}
+            <div>
+              <h2 className="mb-3 text-base font-extrabold text-[#303333]">Categorías</h2>
+
+              {data.budgets.length === 0 && !showCopyBanner ? (
+                <div className="rounded-2xl bg-white px-6 py-14 text-center shadow-card">
+                  <p className="text-sm text-[#5d605f]">
+                    No tienes presupuestos para este mes.
+                  </p>
+                  <button
+                    onClick={() => setShowNewModal(true)}
+                    className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all"
+                  >
+                    <Plus size={14} />
+                    Crear tu primer presupuesto
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {data.budgets.map((b) => (
+                    <BudgetCategoryCard key={b.id} budget={b} />
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </>
+        </UpdatingArea>
       )}
 
       {/* FABs */}
@@ -205,7 +209,7 @@ export default function BudgetsPage() {
           onClose={() => setShowNewModal(false)}
         />
       )}
-      {showEditModal && data && (
+      {showEditModal && data && !isPlaceholderData && (
         <EditBudgetsModal
           budgets={data.budgets}
           onClose={() => setShowEditModal(false)}

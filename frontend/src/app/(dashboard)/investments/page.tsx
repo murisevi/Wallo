@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import dynamic from 'next/dynamic';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   Loader2,
@@ -16,11 +18,11 @@ import {
   useUpdateConnection,
 } from '@/hooks/useInvestments';
 import { ApiError } from '@/lib/api';
+import { queries } from '@/lib/queries';
+import { preloadCharts } from '@/components/charts';
 import { ActivityTab } from '@/components/features/investments/ActivityTab';
-import { ConnectWizard } from '@/components/features/investments/ConnectWizard';
 import { ConnectionStatus } from '@/components/features/investments/ConnectionStatus';
 import { IncomeTab } from '@/components/features/investments/IncomeTab';
-import { ManageConnectionDialog } from '@/components/features/investments/ManageConnectionDialog';
 import { OverviewTab } from '@/components/features/investments/OverviewTab';
 import { PerformanceTab } from '@/components/features/investments/PerformanceTab';
 import { PortfolioTab } from '@/components/features/investments/PortfolioTab';
@@ -33,6 +35,18 @@ import type {
   InvestmentPeriod,
 } from '@/types/investments';
 import InvestmentsLoading from './loading';
+
+// Most visits need neither of them.
+const ConnectWizard = dynamic(
+  () =>
+    import('@/components/features/investments/ConnectWizard').then((m) => m.ConnectWizard),
+  { loading: () => <InvestmentsLoading /> },
+);
+const ManageConnectionDialog = dynamic(() =>
+  import('@/components/features/investments/ManageConnectionDialog').then(
+    (m) => m.ManageConnectionDialog,
+  ),
+);
 
 type InvestmentsTab = 'overview' | 'performance' | 'portfolio' | 'income' | 'activity';
 
@@ -272,6 +286,7 @@ export default function InvestmentsPage() {
   } = useInvestmentConnection();
   const syncInvestments = useSyncInvestments();
 
+  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<InvestmentsTab>('overview');
   const [period, setPeriod] = useState<InvestmentPeriod>('1y');
   const [showManageDialog, setShowManageDialog] = useState(false);
@@ -291,6 +306,23 @@ export default function InvestmentsPage() {
       syncInvestments.mutate();
     }
   }, [needsSync, syncInvestments]);
+
+  const hasData = Boolean(connection?.last_report_date);
+  useEffect(() => {
+    // Download the charts code while the figures are on their way, not after them.
+    if (hasData) preloadCharts();
+  }, [hasData]);
+
+  function prefetchTab(tab: InvestmentsTab) {
+    const options = {
+      overview: () => queryClient.prefetchQuery(queries.investmentOverview(period)),
+      performance: () => queryClient.prefetchQuery(queries.investmentPerformance(period)),
+      portfolio: () => queryClient.prefetchQuery(queries.investmentPortfolio()),
+      income: () => queryClient.prefetchQuery(queries.investmentCashflows()),
+      activity: () => queryClient.prefetchQuery(queries.investmentActivity(1, 20)),
+    };
+    void options[tab]();
+  }
 
   function handleManualSync() {
     setSyncError(null);
@@ -418,6 +450,8 @@ export default function InvestmentsPage() {
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
+              onPointerEnter={() => prefetchTab(tab.id)}
+              onFocus={() => prefetchTab(tab.id)}
               className={`shrink-0 whitespace-nowrap rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
                 active
                   ? 'bg-[#0060ad] text-white'

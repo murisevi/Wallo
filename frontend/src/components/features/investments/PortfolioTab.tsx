@@ -3,11 +3,7 @@
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { LazyAllocationChart } from '@/components/charts';
-import {
-  useInvestmentAllocation,
-  useInvestmentOverview,
-  useInvestmentPositions,
-} from '@/hooks/useInvestments';
+import { useInvestmentPortfolio } from '@/hooks/useInvestments';
 import { MetricCard } from './MetricCard';
 import { PositionsTable } from './PositionsTable';
 import { formatMoney, formatNumber, formatPercent } from './format';
@@ -28,13 +24,9 @@ interface PortfolioTabProps {
 export function PortfolioTab({ emptySections }: PortfolioTabProps) {
   const [dimension, setDimension] = useState<AllocationDimension>('asset');
 
-  const allocationQuery = useInvestmentAllocation();
-  const positionsQuery = useInvestmentPositions();
-  const overviewQuery = useInvestmentOverview('1y');
+  const { data, isLoading, isError, refetch } = useInvestmentPortfolio();
 
-  const baseCurrency = overviewQuery.data?.base_currency ?? 'EUR';
-
-  if (allocationQuery.isLoading || positionsQuery.isLoading) {
+  if (isLoading) {
     return (
       <div className="space-y-6">
         <div className="h-72 animate-pulse rounded-3xl bg-white shadow-card" />
@@ -43,12 +35,7 @@ export function PortfolioTab({ emptySections }: PortfolioTabProps) {
     );
   }
 
-  if (
-    allocationQuery.isError ||
-    positionsQuery.isError ||
-    !allocationQuery.data ||
-    !positionsQuery.data
-  ) {
+  if (isError || !data) {
     return (
       <div className="rounded-3xl bg-white p-8 text-center shadow-card">
         <p className="text-sm text-red-600">
@@ -56,10 +43,7 @@ export function PortfolioTab({ emptySections }: PortfolioTabProps) {
         </p>
         <button
           type="button"
-          onClick={() => {
-            void allocationQuery.refetch();
-            void positionsQuery.refetch();
-          }}
+          onClick={() => void refetch()}
           className="mt-3 rounded-full bg-[#f3f4f3] px-4 py-2 text-xs font-medium text-[#303333]"
         >
           Reintentar
@@ -68,8 +52,7 @@ export function PortfolioTab({ emptySections }: PortfolioTabProps) {
     );
   }
 
-  const allocation = allocationQuery.data;
-  const positions = positionsQuery.data;
+  const { allocation, positions, base_currency: baseCurrency } = data;
   const borrowedCash = Number.parseFloat(allocation.borrowed_cash);
 
   const activeSlices =

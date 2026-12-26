@@ -11,6 +11,7 @@ import { GoalProgressBar } from './GoalProgressBar';
 import { ContributionPanel } from './ContributionPanel';
 import { ContributionHistory } from './ContributionHistory';
 import type { SavingsGoal } from '@/types/goals';
+import { formatDate } from '@/lib/format';
 
 const GOAL_ICONS: Record<string, LucideIcon> = {
   'piggy-bank': PiggyBank, wallet: Wallet, home: Home, car: Car, plane: Plane,
@@ -108,7 +109,7 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
           {goal.estimated_completion_date && (
             <span className="text-[#9ca3af]">
               Estimado:{' '}
-              {new Date(goal.estimated_completion_date).toLocaleDateString('es-ES', {
+              {formatDate(new Date(goal.estimated_completion_date), {
                 day: 'numeric', month: 'short', year: 'numeric',
               })}
             </span>

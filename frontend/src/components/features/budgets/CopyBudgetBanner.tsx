@@ -2,6 +2,7 @@
 
 import { Copy, X } from 'lucide-react';
 import type { CopySource } from '@/types/budget';
+import { numberFormat } from '@/lib/format';
 
 const MONTH_NAMES = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -10,7 +11,7 @@ const MONTH_NAMES = [
 
 function formatEur(value: string | number): string {
   const num = typeof value === 'string' ? parseFloat(value) : value;
-  return new Intl.NumberFormat('es-ES', {
+  return numberFormat({
     style: 'currency',
     currency: 'EUR',
     minimumFractionDigits: 2,

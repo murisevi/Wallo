@@ -2,10 +2,12 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { useQueryClient } from '@tanstack/react-query';
 import { RefreshCw, PlusCircle, Calendar, TrendingDown, TrendingUp, CheckCircle, XCircle, X, CreditCard } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
+import { useSyncBanks } from '@/hooks/useConnections';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
+import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { TransactionRow } from '@/components/features/TransactionRow';
 import { GoalProgressBar } from '@/components/features/goals/GoalProgressBar';
 import {
@@ -13,8 +15,12 @@ import {
   formatMoney,
   formatPercent,
 } from '@/components/features/investments/format';
-import { api, recurringApi } from '@/lib/api';
+import { formatDate, numberFormat } from '@/lib/format';
 import type { RecurringCharge } from '@/types';
+
+function currencyFormat(currency: string): Intl.NumberFormat {
+  return numberFormat({ style: 'currency', currency });
+}
 
 // ---------------------------------------------------------------------------
 // Skeletons
@@ -52,33 +58,23 @@ function SkeletonRow() {
 export default function DashboardPage() {
   const { user } = useAuth();
   const { data, isLoading, isError, refetch, isFetching } = useDashboard();
-  const queryClient = useQueryClient();
-  const [isSyncing, setIsSyncing] = useState(false);
+  const syncBanks = useSyncBanks();
+  const { confirm, dismiss, setInstallment } = useRecurringChargeActions();
   const [installmentTarget, setInstallmentTarget] = useState<string | null>(null);
   const [installmentInput, setInstallmentInput] = useState('');
 
-  async function handleConfirm(id: string) {
-    await recurringApi.confirm(id);
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-  }
-
-  async function handleDismiss(id: string) {
-    await recurringApi.dismiss(id);
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-  }
-
-  async function handleDeny(id: string) {
-    await recurringApi.dismiss(id);
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-  }
-
-  async function handleSetInstallment(id: string) {
+  function handleSetInstallment(id: string) {
     const total = parseInt(installmentInput, 10);
     if (!total || total < 1) return;
-    await recurringApi.setInstallment(id, total);
-    setInstallmentTarget(null);
-    setInstallmentInput('');
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    setInstallment.mutate(
+      { id, total },
+      {
+        onSuccess: () => {
+          setInstallmentTarget(null);
+          setInstallmentInput('');
+        },
+      },
+    );
   }
 
   const firstName = user?.name?.split(' ')[0] ?? '';
@@ -91,53 +87,23 @@ export default function DashboardPage() {
 
   const availableBalance =
     data?.available_balance != null
-      ? new Intl.NumberFormat('es-ES', {
-          style: 'currency',
-          currency: userCurrency,
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        }).format(parseFloat(data.available_balance))
+      ? currencyFormat(userCurrency).format(parseFloat(data.available_balance))
       : '—';
   const connectedBalance =
     data?.total_balance != null
-      ? new Intl.NumberFormat('es-ES', {
-          style: 'currency',
-          currency: userCurrency,
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        }).format(parseFloat(data.total_balance))
+      ? currencyFormat(userCurrency).format(parseFloat(data.total_balance))
       : '—';
   const reservedForGoals =
     data?.reserved_for_goals != null
-      ? new Intl.NumberFormat('es-ES', {
-          style: 'currency',
-          currency: userCurrency,
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        }).format(parseFloat(data.reserved_for_goals))
+      ? currencyFormat(userCurrency).format(parseFloat(data.reserved_for_goals))
       : '—';
   const netWorth =
     data?.net_worth != null
       ? formatMoney(data.net_worth, userCurrency)
       : '—';
 
-  async function handleSync() {
-    setIsSyncing(true);
-    try {
-      await api.post<void>('/banking/sync');
-    } catch {
-      // Sync may partially succeed — still refetch
-    } finally {
-      setIsSyncing(false);
-    }
-    // Invalidating already refetches the mounted dashboard; an extra refetch()
-    // would cancel that request and send a second one.
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-    queryClient.invalidateQueries({ queryKey: ['transactions'] });
-  }
-
   // ── Loading ──────────────────────────────────────────────────────────────
-  if (isLoading) {
+  if (isLoading || !user) {
     return (
       <div className="space-y-8">
         <div>
@@ -160,7 +126,7 @@ export default function DashboardPage() {
   }
 
   // ── Error ────────────────────────────────────────────────────────────────
-  if (isError) {
+  if (isError && !data) {
     return (
       <div className="rounded-2xl bg-white px-8 py-12 text-center shadow-card-md">
         <p className="text-sm font-medium text-red-600">
@@ -190,12 +156,12 @@ export default function DashboardPage() {
         </div>
         {hasAccounts && (
           <button
-            onClick={handleSync}
-            disabled={isSyncing || isFetching}
+            onClick={() => syncBanks.mutate()}
+            disabled={syncBanks.isPending || isFetching}
             title="Actualizar saldos desde el banco"
             className="mt-1 flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] disabled:opacity-40 transition-colors"
           >
-            <RefreshCw size={13} className={isSyncing || isFetching ? 'animate-spin' : ''} />
+            <RefreshCw size={13} className={syncBanks.isPending || isFetching ? 'animate-spin' : ''} />
             Actualizar
           </button>
         )}
@@ -378,7 +344,7 @@ export default function DashboardPage() {
                           )}
                         </div>
                         <p className="mt-0.5 text-xs text-[#5d605f]">
-                          {new Date(charge.next_predicted_date).toLocaleDateString('es-ES', {
+                          {formatDate(new Date(charge.next_predicted_date), {
                             day: 'numeric',
                             month: 'short',
                           })}
@@ -398,10 +364,7 @@ export default function DashboardPage() {
                           )}
                       </div>
                       <span className="shrink-0 text-sm font-bold tabular-nums text-[#303333]">
-                        {new Intl.NumberFormat('es-ES', {
-                          style: 'currency',
-                          currency: charge.currency,
-                        }).format(parseFloat(charge.amount))}
+                        {currencyFormat(charge.currency).format(parseFloat(charge.amount))}
                       </span>
                     </div>
 
@@ -440,14 +403,14 @@ export default function DashboardPage() {
                         {charge.status === 'possible' && (
                           <>
                             <button
-                              onClick={() => handleConfirm(charge.id)}
+                              onClick={() => confirm.mutate(charge.id)}
                               className="flex items-center gap-1 rounded-lg bg-green-50 px-2 py-1 text-xs font-semibold text-green-700 hover:bg-green-100 transition-colors"
                             >
                               <CheckCircle size={11} />
                               Confirmar
                             </button>
                             <button
-                              onClick={() => handleDeny(charge.id)}
+                              onClick={() => dismiss.mutate(charge.id)}
                               className="flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-100 transition-colors"
                             >
                               <XCircle size={11} />
@@ -458,7 +421,7 @@ export default function DashboardPage() {
                         {charge.status === 'confirmed' && (
                           <>
                             <button
-                              onClick={() => handleDismiss(charge.id)}
+                              onClick={() => dismiss.mutate(charge.id)}
                               className="flex items-center gap-1 rounded-lg bg-[#f3f4f3] px-2 py-1 text-xs font-semibold text-[#5d605f] hover:bg-[#edeeed] transition-colors"
                             >
                               <X size={11} />
@@ -504,17 +467,15 @@ export default function DashboardPage() {
               <GoalProgressBar percentage={data.active_goal.percentage} height="h-2" />
             </div>
             <div className="mt-1.5 text-xs text-[#9ca3af]">
-              {new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(
-                parseFloat(data.active_goal.current_amount),
-              )}{' '}
+              {currencyFormat('EUR').format(parseFloat(data.active_goal.current_amount))}{' '}
               /{' '}
-              {new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(
-                parseFloat(data.active_goal.target_amount),
-              )}
+              {currencyFormat('EUR').format(parseFloat(data.active_goal.target_amount))}
             </div>
           </Link>
         </section>
       )}
+
+      <BankConnectedToast />
     </div>
   );
 }

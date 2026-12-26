@@ -2,10 +2,11 @@
 
 import { BudgetDonutChart } from './BudgetDonutChart';
 import type { BudgetSummary } from '@/types/budget';
+import { numberFormat } from '@/lib/format';
 
 function formatEur(value: string | number): string {
   const num = typeof value === 'string' ? parseFloat(value) : value;
-  return new Intl.NumberFormat('es-ES', {
+  return numberFormat({
     style: 'currency',
     currency: 'EUR',
     minimumFractionDigits: 2,

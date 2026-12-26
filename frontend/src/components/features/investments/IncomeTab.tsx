@@ -2,11 +2,7 @@
 
 import { Calendar } from 'lucide-react';
 import { LazyDividendsChart } from '@/components/charts';
-import {
-  useInvestmentCosts,
-  useInvestmentIncome,
-  useInvestmentOverview,
-} from '@/hooks/useInvestments';
+import { useInvestmentCashflows } from '@/hooks/useInvestments';
 import { MetricCard } from './MetricCard';
 import {
   formatFullDate,
@@ -21,13 +17,9 @@ interface IncomeTabProps {
 }
 
 export function IncomeTab({ emptySections }: IncomeTabProps) {
-  const incomeQuery = useInvestmentIncome();
-  const costsQuery = useInvestmentCosts();
-  const overviewQuery = useInvestmentOverview('1y');
+  const { data, isLoading, isError, refetch } = useInvestmentCashflows();
 
-  const baseCurrency = overviewQuery.data?.base_currency ?? 'EUR';
-
-  if (incomeQuery.isLoading || costsQuery.isLoading) {
+  if (isLoading) {
     return (
       <div className="space-y-6">
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -40,12 +32,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
     );
   }
 
-  if (
-    incomeQuery.isError ||
-    costsQuery.isError ||
-    !incomeQuery.data ||
-    !costsQuery.data
-  ) {
+  if (isError || !data) {
     return (
       <div className="rounded-3xl bg-white p-8 text-center shadow-card">
         <p className="text-sm text-red-600">
@@ -53,10 +40,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
         </p>
         <button
           type="button"
-          onClick={() => {
-            void incomeQuery.refetch();
-            void costsQuery.refetch();
-          }}
+          onClick={() => void refetch()}
           className="mt-3 rounded-full bg-[#f3f4f3] px-4 py-2 text-xs font-medium text-[#303333]"
         >
           Reintentar
@@ -65,8 +49,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
     );
   }
 
-  const income = incomeQuery.data;
-  const costs = costsQuery.data;
+  const { income, costs, base_currency: baseCurrency } = data;
 
   const hasAnyDividends = income.monthly.some(
     (m) => Number.parseFloat(m.gross) > 0,

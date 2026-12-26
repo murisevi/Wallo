@@ -1,6 +1,7 @@
 import { CreditCard, TrendingUp } from 'lucide-react';
 import type { Transaction } from '@/types';
 import { CategoryBadge } from './CategoryBadge';
+import { formatDate, numberFormat } from '@/lib/format';
 
 interface TransactionRowProps {
   transaction: Transaction;
@@ -10,7 +11,7 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
   const isCredit = transaction.credit_debit_indicator === 'CRDT';
   const absAmount = Math.abs(parseFloat(transaction.amount));
 
-  const formattedAmount = new Intl.NumberFormat('es-ES', {
+  const formattedAmount = numberFormat({
     style: 'currency',
     currency: transaction.currency,
     minimumFractionDigits: 2,
@@ -22,7 +23,7 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
     transaction.debtor_name ??
     'Transacción';
 
-  const formattedDate = new Date(transaction.date + 'T00:00:00').toLocaleDateString('es-ES', {
+  const formattedDate = formatDate(new Date(transaction.date + 'T00:00:00'), {
     day: 'numeric',
     month: 'short',
   });
