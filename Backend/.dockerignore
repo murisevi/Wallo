@@ -1,7 +1,21 @@
+# Claves privadas: compose las monta en /app/keys, nunca deben ir en la imagen
+keys/
+**/*.pem
+**/.env
+**/.env.*
+
+# Entornos, cachés y cobertura (**/ = a cualquier profundidad)
 .venv/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-__pycache__/
-*.pyc
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/__pycache__/
+**/*.py[cod]
 .coverage
+.coverage.*
+htmlcov/
+
+# Documentación
+**/*.md
+
+# data/models/ NO se excluye: el contenedor necesita el modelo entrenado

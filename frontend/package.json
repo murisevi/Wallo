@@ -6,7 +6,9 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
+    "typecheck": "next typegen && tsc --noEmit --incremental false",
+    "typecheck:fast": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/tsconfig.tsbuildinfo"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.96.1",
