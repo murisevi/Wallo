@@ -8,14 +8,21 @@ Provides a thin wrapper around redis.asyncio so that:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
+import uuid
 from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+# Longest a request waits for Redis to confirm a deletion, in seconds.
+INVALIDATE_TIMEOUT = 1.0
 
 
 async def cached_response(
@@ -43,8 +50,11 @@ async def cached_response(
                 logger.debug("Cache HIT  key=%s", key)
                 return json.loads(raw)  # type: ignore[return-value]
         except Exception as exc:
+            # Type only: connection errors can include the Redis URL or credentials.
             logger.warning(
-                "Redis GET failed (key=%s): %s — falling back to DB", key, exc
+                "Redis GET failed (key=%s): %s — falling back to DB",
+                key,
+                type(exc).__name__,
             )
 
     result = await fetch_fn()
@@ -54,9 +64,39 @@ async def cached_response(
             await redis.setex(key, ttl, json.dumps(result, default=str))
             logger.debug("Cache SET  key=%s  ttl=%ds", key, ttl)
         except Exception as exc:
-            logger.warning("Redis SET failed (key=%s): %s", key, exc)
+            logger.warning("Redis SET failed (key=%s): %s", key, type(exc).__name__)
 
     return result
+
+
+async def invalidate_key(redis: Any | None, key: str) -> None:
+    """Delete one known cache key. Call it only after committing the change.
+
+    Never raises nor blocks for long: if Redis is unavailable or does not answer
+    in time, the entry simply lives until its TTL expires.
+    """
+    if redis is None:
+        return
+    try:
+        await asyncio.wait_for(redis.delete(key), timeout=INVALIDATE_TIMEOUT)
+        logger.debug("Cache invalidated key=%s", key)
+    except Exception as exc:
+        # Type only: connection errors can include the Redis URL or credentials.
+        logger.warning("Redis DEL failed (key=%s): %s", key, type(exc).__name__)
+
+
+async def commit_and_invalidate_dashboard(
+    db: AsyncSession, redis: Any | None, user_id: uuid.UUID
+) -> None:
+    """Commit the request's changes, then drop the user's cached dashboard.
+
+    ``get_db`` commits only after the response has been sent. Deleting the key
+    before that commit would let the next GET /dashboard cache the old data
+    again. If the commit fails, the error propagates, ``get_db`` rolls back and
+    the cache is left alone.
+    """
+    await db.commit()
+    await invalidate_key(redis, f"dashboard:{user_id}")
 
 
 async def invalidate_cache(redis: Any | None, pattern: str) -> None:
@@ -76,4 +116,6 @@ async def invalidate_cache(redis: Any | None, pattern: str) -> None:
                 break
         logger.debug("Cache invalidated pattern=%s", pattern)
     except Exception as exc:
-        logger.warning("Redis invalidate failed (pattern=%s): %s", pattern, exc)
+        logger.warning(
+            "Redis invalidate failed (pattern=%s): %s", pattern, type(exc).__name__
+        )

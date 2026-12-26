@@ -9,6 +9,10 @@ from app.database import engine
 
 logger = logging.getLogger(__name__)
 
+# Longest wait, in seconds, for Redis to accept a connection or answer a command.
+REDIS_CONNECT_TIMEOUT = 1.0
+REDIS_SOCKET_TIMEOUT = 1.0
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -49,12 +53,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             settings.redis_url,
             encoding="utf-8",
             decode_responses=True,
+            socket_connect_timeout=REDIS_CONNECT_TIMEOUT,
+            socket_timeout=REDIS_SOCKET_TIMEOUT,
         )
         await redis_client.ping()
         app.state.redis = redis_client
-        logger.info("Redis cache connected (%s)", settings.redis_url)
+        logger.info("Redis cache connected")
     except Exception as exc:
-        logger.warning("Redis unavailable — cache disabled: %s", exc)
+        # Type only: the message can include the Redis URL or credentials.
+        logger.warning("Redis unavailable — cache disabled: %s", type(exc).__name__)
         app.state.redis = None
 
     yield

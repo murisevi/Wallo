@@ -6,7 +6,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 
-from app.dependencies import CurrentUser, DbSession
+from app.core.cache import commit_and_invalidate_dashboard
+from app.dependencies import CurrentUser, DbSession, RedisClient
 from app.goals.schemas import (
     ContributionCreate,
     ContributionResponse,
@@ -49,9 +50,12 @@ async def list_goals_endpoint(
 async def create_goal_endpoint(
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
     data: GoalCreate,
 ) -> GoalResponse:
-    return await create_goal(db=db, user_id=current_user.id, data=data)
+    goal = await create_goal(db=db, user_id=current_user.id, data=data)
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return goal
 
 
 @router.get("/{goal_id}", response_model=GoalResponse)
@@ -67,10 +71,13 @@ async def get_goal_endpoint(
 async def update_goal_endpoint(
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
     goal_id: uuid.UUID,
     data: GoalUpdate,
 ) -> GoalResponse:
-    return await update_goal(db=db, goal_id=goal_id, user_id=current_user.id, data=data)
+    goal = await update_goal(db=db, goal_id=goal_id, user_id=current_user.id, data=data)
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return goal
 
 
 @router.delete(
@@ -79,25 +86,30 @@ async def update_goal_endpoint(
 async def delete_goal_endpoint(
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
     goal_id: uuid.UUID,
 ) -> None:
     await delete_goal(db=db, goal_id=goal_id, user_id=current_user.id)
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
 
 
 @router.post("/{goal_id}/contributions", response_model=GoalResponse)
 async def add_contribution_endpoint(
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
     goal_id: uuid.UUID,
     data: ContributionCreate,
 ) -> GoalResponse:
-    return await add_contribution(
+    goal = await add_contribution(
         db=db,
         goal_id=goal_id,
         user_id=current_user.id,
         user_currency=current_user.currency,
         data=data,
     )
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return goal
 
 
 @router.get("/{goal_id}/contributions", response_model=list[ContributionResponse])

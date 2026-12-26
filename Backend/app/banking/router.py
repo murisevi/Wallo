@@ -19,7 +19,8 @@ from app.banking.schemas import (
     ConnectBankResponse,
 )
 from app.banking.service import BankingService
-from app.dependencies import CurrentUser, DbSession
+from app.core.cache import commit_and_invalidate_dashboard
+from app.dependencies import CurrentUser, DbSession, RedisClient
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +219,8 @@ async def bank_callback(
     body: CallbackRequest,
     current_user: CurrentUser,
     svc: BankingSvc,
+    db: DbSession,
+    redis: RedisClient,
 ) -> list[BankAccountResponse]:
     """Complete bank connection after OAuth redirect.
 
@@ -225,7 +228,7 @@ async def bank_callback(
     store the accounts, and fetch initial balances.
     """
     try:
-        return await svc.complete_connection(
+        accounts = await svc.complete_connection(
             user_id=current_user.id,
             code=body.code,
         )
@@ -241,6 +244,8 @@ async def bank_callback(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return accounts
 
 
 @router.get("/accounts", response_model=list[BankAccountResponse])
@@ -257,6 +262,8 @@ async def sync_all(
     request: Request,
     current_user: CurrentUser,
     svc: BankingSvc,
+    db: DbSession,
+    redis: RedisClient,
 ) -> None:
     """Refresh balances and transactions for all connected accounts.
 
@@ -274,6 +281,7 @@ async def sync_all(
         psu_ip=psu_ip or None,
         psu_user_agent=psu_user_agent or None,
     )
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
@@ -281,9 +289,12 @@ async def disconnect_bank(
     connection_id: uuid.UUID,
     current_user: CurrentUser,
     svc: BankingSvc,
+    db: DbSession,
+    redis: RedisClient,
 ) -> None:
     """Disconnect a bank — deletes the connection and all its accounts."""
     await svc.disconnect_bank(
         user_id=current_user.id,
         connection_id=connection_id,
     )
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)

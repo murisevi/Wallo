@@ -6,7 +6,7 @@ import uuid
 
 from fastapi import APIRouter, status
 
-from app.core.cache import invalidate_cache
+from app.core.cache import commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
 from app.recurring_charges import service as svc
 from app.recurring_charges.schemas import (
@@ -36,7 +36,7 @@ async def confirm_charge(
 ) -> RecurringChargeResponse:
     """Manually confirm a possible recurring charge."""
     charge = await svc.confirm(db, current_user.id, charge_id)
-    await invalidate_cache(redis, f"dashboard:{current_user.id}")
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
     return charge
 
 
@@ -54,7 +54,7 @@ async def dismiss_charge(
     """Dismiss a recurring charge (user has unsubscribed).
     The charge will not reappear after future syncs."""
     await svc.dismiss(db, current_user.id, charge_id)
-    await invalidate_cache(redis, f"dashboard:{current_user.id}")
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
 
 
 @router.patch("/{charge_id}/installment", response_model=RecurringChargeResponse)
@@ -69,7 +69,7 @@ async def set_installment(
     charge = await svc.set_installment(
         db, current_user.id, charge_id, data.installment_total
     )
-    await invalidate_cache(redis, f"dashboard:{current_user.id}")
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
     return charge
 
 
@@ -86,4 +86,4 @@ async def delete_charge(
 ) -> None:
     """Permanently delete a recurring charge (deny - not a real recurring payment)."""
     await svc.delete(db, current_user.id, charge_id)
-    await invalidate_cache(redis, f"dashboard:{current_user.id}")
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
