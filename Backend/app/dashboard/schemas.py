@@ -5,6 +5,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict
 
 from app.goals.schemas import GoalResponse
+from app.investments.schemas import InvestmentSummary as InvestmentSummary
 from app.recurring_charges.schemas import RecurringChargeResponse
 from app.transactions.schemas import TransactionResponse
 
@@ -31,3 +32,5 @@ class DashboardResponse(BaseModel):
     last_synced_at: datetime | None
     upcoming_charges: list[RecurringChargeResponse] = []
     active_goal: GoalResponse | None = None
+    investments: InvestmentSummary | None = None
+    net_worth: Decimal

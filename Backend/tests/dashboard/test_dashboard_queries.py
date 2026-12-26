@@ -177,7 +177,7 @@ async def test_session_is_never_used_concurrently(
 
 
 async def test_dashboard_round_trips(engine: AsyncEngine, db: AsyncSession) -> None:
-    """Accounts, transactions, charges, goal + reserve, contributions."""
+    """Accounts, transactions, charges, goal + reserve, contributions, investments."""
     user_id = await seed_user(db)
 
     with record_queries(engine) as without_goal:
@@ -197,8 +197,8 @@ async def test_dashboard_round_trips(engine: AsyncEngine, db: AsyncSession) -> N
         for sql in with_goals.statements
         if sql.lstrip().upper().startswith("SELECT")
     ]
-    assert len(without_selects) == 4
-    assert len(with_selects) == 5
+    assert len(without_selects) == 5
+    assert len(with_selects) == 6
     assert any("SAVEPOINT" in sql.upper() for sql in with_goals.statements)
 
 

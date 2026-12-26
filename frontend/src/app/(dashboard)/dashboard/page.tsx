@@ -3,11 +3,16 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, PlusCircle, Calendar, TrendingDown, CheckCircle, XCircle, X, CreditCard } from 'lucide-react';
+import { RefreshCw, PlusCircle, Calendar, TrendingDown, TrendingUp, CheckCircle, XCircle, X, CreditCard } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
 import { TransactionRow } from '@/components/features/TransactionRow';
 import { GoalProgressBar } from '@/components/features/goals/GoalProgressBar';
+import {
+  formatDayMonth,
+  formatMoney,
+  formatPercent,
+} from '@/components/features/investments/format';
 import { api, recurringApi } from '@/lib/api';
 import type { RecurringCharge } from '@/types';
 
@@ -79,12 +84,16 @@ export default function DashboardPage() {
   const firstName = user?.name?.split(' ')[0] ?? '';
   const accountCount = data?.accounts.length ?? 0;
   const hasAccounts = accountCount > 0;
+  const userCurrency = data?.currency ?? user?.currency ?? 'EUR';
+  const investments = data?.investments ?? null;
+  const sameCurrencyInvestments =
+    investments !== null && investments.currency === userCurrency;
 
   const availableBalance =
     data?.available_balance != null
       ? new Intl.NumberFormat('es-ES', {
           style: 'currency',
-          currency: user?.currency ?? 'EUR',
+          currency: userCurrency,
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         }).format(parseFloat(data.available_balance))
@@ -93,7 +102,7 @@ export default function DashboardPage() {
     data?.total_balance != null
       ? new Intl.NumberFormat('es-ES', {
           style: 'currency',
-          currency: user?.currency ?? 'EUR',
+          currency: userCurrency,
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         }).format(parseFloat(data.total_balance))
@@ -102,10 +111,14 @@ export default function DashboardPage() {
     data?.reserved_for_goals != null
       ? new Intl.NumberFormat('es-ES', {
           style: 'currency',
-          currency: user?.currency ?? 'EUR',
+          currency: userCurrency,
           minimumFractionDigits: 2,
           maximumFractionDigits: 2,
         }).format(parseFloat(data.reserved_for_goals))
+      : '—';
+  const netWorth =
+    data?.net_worth != null
+      ? formatMoney(data.net_worth, userCurrency)
       : '—';
 
   async function handleSync() {
@@ -215,7 +228,68 @@ export default function DashboardPage() {
             {connectedBalance} conectados · {reservedForGoals} reservados en objetivos
           </p>
         )}
+        {investments && (
+          <p className="relative mt-2 text-sm font-semibold text-[#1a3a2a] tabular-nums">
+            Patrimonio neto: {netWorth}
+            {!sameCurrencyInvestments && (
+              <span className="ml-1.5 text-xs font-normal text-[#5d605f]">
+                (sin inversiones en {investments.currency})
+              </span>
+            )}
+          </p>
+        )}
       </div>
+
+      {/* Investments summary card (shown even without bank accounts) */}
+      {investments && (
+        <Link
+          href="/investments"
+          className="block rounded-2xl bg-white p-6 shadow-card-md hover:shadow-card-hover transition-shadow"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#e8f0f8] text-[#0060ad]">
+                <TrendingUp size={20} />
+              </div>
+              <div>
+                <p className="text-base font-bold text-[#303333]">Inversiones</p>
+                <p className="text-xs text-[#5d605f]">
+                  Datos a cierre de {formatDayMonth(investments.report_date)}
+                </p>
+              </div>
+            </div>
+
+            <div className="text-right tabular-nums">
+              <p className="text-xl font-extrabold text-[#303333]">
+                {formatMoney(investments.value, investments.currency)}
+              </p>
+              {investments.day_change !== null && (
+                <p
+                  className={`mt-0.5 text-xs font-semibold ${
+                    parseFloat(investments.day_change) > 0
+                      ? 'text-[#216c36]'
+                      : parseFloat(investments.day_change) < 0
+                        ? 'text-red-600'
+                        : 'text-[#5d605f]'
+                  }`}
+                >
+                  {formatMoney(investments.day_change, investments.currency, {
+                    signed: true,
+                  })}
+                  {investments.day_change_pct !== null &&
+                    ` (${formatPercent(investments.day_change_pct, { signed: true, decimals: 2 })})`}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {!sameCurrencyInvestments && (
+            <p className="mt-3 text-xs text-[#5d605f]">
+              En {investments.currency}: se muestra por separado y no se suma al patrimonio neto en {userCurrency}.
+            </p>
+          )}
+        </Link>
+      )}
 
       {/* No accounts — empty state */}
       {!hasAccounts && (

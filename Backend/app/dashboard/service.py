@@ -16,8 +16,9 @@ from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
 from app.core.cache import cached_response, invalidate_key
-from app.dashboard.schemas import AccountSummary, DashboardResponse
+from app.dashboard.schemas import AccountSummary, DashboardResponse, InvestmentSummary
 from app.goals.service import get_active_goal_and_reserved_with_status
+from app.investments.portfolio import get_dashboard_summary
 from app.recurring_charges.service import get_upcoming as get_upcoming_charges
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
@@ -149,8 +150,24 @@ class DashboardService:
             (
                 active_goal,
                 reserved_for_goals,
-                degraded,
+                goal_degraded,
             ) = await get_active_goal_and_reserved_with_status(self._db, user_id)
+            degraded = goal_degraded
+
+            investments: InvestmentSummary | None = None
+            try:
+                async with self._db.begin_nested():
+                    investments = await get_dashboard_summary(self._db, user_id)
+            except Exception as exc:
+                # Type only: driver messages can include query parameters.
+                logger.warning(
+                    "Investments omitted from dashboard: %s", type(exc).__name__
+                )
+                degraded = True
+
+            net_worth = total_balance
+            if investments is not None and investments.currency == user_currency:
+                net_worth += investments.value
 
             response = DashboardResponse(
                 total_balance=total_balance,
@@ -162,6 +179,8 @@ class DashboardService:
                 last_synced_at=last_synced_at,
                 upcoming_charges=upcoming_charges,
                 active_goal=active_goal,
+                investments=investments,
+                net_worth=net_worth,
             )
             # Return as dict so cached_response can serialise it to JSON
             return response.model_dump(mode="json")

@@ -110,6 +110,17 @@ export interface RecurringCharge {
   installment_paid: number | null;
 }
 
+export interface InvestmentSummary {
+  /** Decimal serialised as string */
+  value: string;
+  currency: string;
+  /** Decimal serialised as string */
+  day_change: string | null;
+  day_change_pct: number | null;
+  /** ISO date string */
+  report_date: string;
+}
+
 export interface Dashboard {
   /** Decimal serialised as string */
   total_balance: string;
@@ -123,6 +134,9 @@ export interface Dashboard {
   last_synced_at: string | null;
   upcoming_charges: RecurringCharge[];
   active_goal: SavingsGoal | null;
+  investments: InvestmentSummary | null;
+  /** Decimal serialised as string */
+  net_worth: string;
 }
 
 export interface BankInstitution {
