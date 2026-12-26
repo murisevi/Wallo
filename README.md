@@ -2,9 +2,10 @@
 
 Wallo is a personal finance web application developed as a Final Degree Project
 (TFG). It lets users create an account, connect bank accounts through
-PSD2/Open Banking with Enable Banking, synchronize balances and transactions,
-categorize transactions, manage budgets, detect recurring charges, view
-reports, and virtually allocate money to savings goals.
+PSD2/Open Banking with Enable Banking, import Interactive Brokers investment
+portfolios in read-only mode via Flex Web Service, synchronize balances and
+transactions, categorize transactions, manage budgets, detect recurring
+charges, view reports, and virtually allocate money to savings goals.
 
 ## Stack
 
@@ -15,6 +16,7 @@ reports, and virtually allocate money to savings goals.
 | Database | PostgreSQL 16 |
 | Cache | Redis 7, optional but included in Docker |
 | Open Banking | Enable Banking |
+| Investments | Interactive Brokers Flex Web Service (`ibflex`), Tiingo (optional benchmark) |
 | Local development/deployment | Docker Compose, nginx, pgAdmin |
 
 ## Requirements
@@ -82,6 +84,69 @@ https://localhost:3000/banking/callback
 The nginx container uses HTTPS with a self-signed certificate for localhost. The
 browser will show a security warning the first time; accept it only for local
 development.
+
+## Configure Investments (Interactive Brokers)
+
+The **Inversiones** section (`/investments`) imports your Interactive Brokers
+portfolio in **read-only mode** via the Flex Web Service (daily close data, no
+trading or money-movement permissions). It computes time-weighted and
+money-weighted returns (TWR/MWR), risk metrics (volatility, Sharpe, Sortino,
+Calmar, VaR 95 %, drawdowns), benchmark comparison against MSCI World (`URTH`
+via Tiingo), asset/currency/country allocation, dividends and costs, activity
+history, rule-based insights, and unified net worth on the main dashboard.
+
+### 1. Generate the encryption key
+
+Flex tokens are stored encrypted with Fernet. Generate a key and set
+`INVESTMENTS_ENCRYPTION_KEY` in `.env`:
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+### 2. Create the Flex Query and token in Client Portal
+
+1. Sign in to Interactive Brokers **Client Portal** and open **Performance &
+   Reports → Flex Queries** (*Rendimiento e informes → Consultas Flex*).
+2. Under **Flex Web Service Configuration** (gear icon), enable the service and
+   click **Generate A New Token** with 1-year expiry and an empty IP field.
+   Store the token securely and note its expiration date.
+3. Create an **Activity Flex Query** named `Wallo` with format **XML**, period
+   **Last 365 Calendar Days**, date format `yyyyMMdd`, time format `HHmmss`,
+   date/time separator `;`, **Include Currency Rates: Yes**, **Display Account
+   Alias in Place of Account ID: No**, and **Breakout by Day: No**. Select:
+   - **Account Information**: Account ID, Account Alias, Currency, Account
+     Type, Date Opened (exclude personal fields such as name or email).
+   - **Net Asset Value (NAV) Summary in Base**: Select All.
+   - **Change in NAV**: Select All (includes TWR).
+   - **Open Positions**: Summary + Select All.
+   - **Trades**: Execution + Select All.
+   - **Cash Transactions**: Detail (all types) + Select All.
+   - **Transfers**: Select All.
+   - **Open Dividend Accruals**: Select All.
+4. Save each section, save the query, copy the **Query ID** from the `(i)` icon,
+   and enter the token and Query ID in `/investments`.
+
+You can verify a query from the terminal without storing or printing sensitive
+data:
+
+```bash
+cd Backend
+python -m scripts.check_flex_query
+```
+
+### 3. Demo mode (sandbox)
+
+To develop or demonstrate the section without connecting a real Interactive
+Brokers account, set:
+
+```env
+IBKR_FLEX_ENVIRONMENT=sandbox
+```
+
+In `sandbox` mode, Wallo generates a deterministic multi-year portfolio and
+matching benchmark locally without making external requests (any numeric token
+of 10–64 digits and numeric Query ID are accepted).
 
 ## Recommended Docker Setup
 
@@ -294,6 +359,12 @@ findings, so run `make lint-backend` and `make format-check` locally.
 | `ENABLE_BANKING_REDIRECT_URL` | URL where Enable Banking returns the `code`. |
 | `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend. |
 | `CORS_ORIGINS` | Origins allowed by FastAPI, separated by commas. |
+| `INVESTMENTS_ENCRYPTION_KEY` | Fernet key used to encrypt stored IBKR Flex tokens. Required to connect a broker. |
+| `IBKR_FLEX_ENVIRONMENT` | `production` for real IBKR accounts, or `sandbox` for the deterministic demo portfolio. |
+| `IBKR_BACKFILL_MAX_YEARS` | Maximum years of historical Flex statements to backfill (default `5`). |
+| `TIINGO_API_TOKEN` | Optional Tiingo API token for adjusted benchmark closes; omitted hides benchmark comparison. |
+| `INVESTMENTS_BENCHMARK_SYMBOL` | Benchmark ETF ticker (default `URTH`, MSCI World). |
+| `INVESTMENTS_RISK_FREE_RATE` | Annual risk-free rate fraction used in Sharpe/Sortino/alpha (default `0.02`). |
 
 ## Troubleshooting
 
