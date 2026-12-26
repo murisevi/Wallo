@@ -9,6 +9,10 @@ from app.database import engine
 
 logger = logging.getLogger(__name__)
 
+# At INFO, httpx logs full URLs, and the IBKR ones contain the user's token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 # Longest wait, in seconds, for Redis to accept a connection or answer a command.
 REDIS_CONNECT_TIMEOUT = 1.0
 REDIS_SOCKET_TIMEOUT = 1.0
@@ -22,6 +26,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.categories.seed import seed_default_categories
     from app.config import settings
     from app.database import AsyncSessionLocal
+    from app.investments.benchmark import build_benchmark_provider
+    from app.investments.service import build_flex_client
 
     settings.check_enable_banking()
 
@@ -39,6 +45,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             settings.enable_banking_private_key_path,
         )
         app.state.eb_client = None
+
+    app.state.flex_client = build_flex_client()
+    app.state.benchmark_provider = build_benchmark_provider()
 
     # Seed system categories (idempotent — no-op if already present)
     async with AsyncSessionLocal() as db:
@@ -73,6 +82,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Shutdown
     if getattr(app.state, "eb_client", None) is not None:
         await app.state.eb_client.close()
+    await app.state.flex_client.close()
+    if app.state.benchmark_provider is not None:
+        await app.state.benchmark_provider.close()
     if getattr(app.state, "redis", None) is not None:
         await app.state.redis.aclose()
     await engine.dispose()
@@ -101,6 +113,7 @@ from app.budgets.router import router as budgets_router  # noqa: E402
 from app.categories.router import router as categories_router  # noqa: E402
 from app.dashboard.router import router as dashboard_router  # noqa: E402
 from app.goals.router import router as goals_router  # noqa: E402
+from app.investments.router import router as investments_router  # noqa: E402
 from app.recurring_charges.router import (  # noqa: E402
     router as recurring_charges_router,
 )
@@ -116,6 +129,7 @@ app.include_router(categories_router, prefix="/api/v1")
 app.include_router(reports_router, prefix="/api/v1")
 app.include_router(recurring_charges_router, prefix="/api/v1")
 app.include_router(goals_router, prefix="/api/v1")
+app.include_router(investments_router, prefix="/api/v1")
 
 
 @app.get("/health", tags=["meta"])
