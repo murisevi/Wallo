@@ -32,6 +32,7 @@ const navLinks: {
   },
   { href: '/budgets', label: 'Presupuestos' },
   { href: '/goals', label: 'Objetivos' },
+  { href: '/investments', label: 'Inversiones' },
   { href: '/reports', label: 'Informes' },
   { href: '/settings', label: 'Configuración' },
 ];
@@ -112,7 +113,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         </div>
 
         {/* Mobile nav */}
-        <div className="flex sm:hidden border-t border-[#f3f4f3] px-4">
+        <div className="flex sm:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4">
           {navLinks.map(({ href, label, prefetch }) => {
             const isActive = pathname === href || pathname.startsWith(href + '/');
             return (
@@ -120,7 +121,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
                 key={href}
                 href={href}
                 prefetchConfig={prefetch}
-                className={`flex-1 py-2 text-center text-xs font-medium transition-colors ${
+                className={`shrink-0 whitespace-nowrap px-3 py-2 text-center text-xs font-medium transition-colors ${
                   isActive ? 'text-[#0060ad] border-b-2 border-[#0060ad]' : 'text-[#5d605f]'
                 }`}
               >

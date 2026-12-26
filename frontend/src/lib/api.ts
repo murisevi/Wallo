@@ -9,6 +9,20 @@ import type {
   GoalUpdate,
   SavingsGoal,
 } from '@/types/goals';
+import type {
+  ActivityPage,
+  AllocationResponse,
+  CostsResponse,
+  IncomeResponse,
+  Insight,
+  InvestmentConnectionCreate,
+  InvestmentConnectionResponse,
+  InvestmentConnectionUpdate,
+  InvestmentPeriod,
+  OverviewResponse,
+  PerformanceResponse,
+  PositionResponse,
+} from '@/types/investments';
 import type { RecurringCharge } from '@/types';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1';
@@ -56,7 +70,16 @@ async function request<T>(
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, (body as { detail?: string }).detail ?? res.statusText);
+    const detail = (body as { detail?: unknown }).detail;
+    const message =
+      typeof detail === 'string'
+        ? detail
+        : Array.isArray(detail) &&
+            detail.length > 0 &&
+            typeof (detail[0] as { msg?: unknown })?.msg === 'string'
+          ? String((detail[0] as { msg: string }).msg)
+          : res.statusText;
+    throw new ApiError(res.status, message);
   }
 
   if (res.status === 204) return undefined as T;
@@ -238,6 +261,66 @@ export const goalsApi = {
 
   getContributions(id: string): Promise<GoalContribution[]> {
     return api.get<GoalContribution[]>(`/goals/${id}/contributions`);
+  },
+};
+
+// ─── Investments endpoints ───────────────────────────────────────────────────
+
+export const investmentsApi = {
+  getConnection(): Promise<InvestmentConnectionResponse | null> {
+    return api.get<InvestmentConnectionResponse | null>('/investments/connection');
+  },
+
+  connect(data: InvestmentConnectionCreate): Promise<InvestmentConnectionResponse> {
+    return api.post<InvestmentConnectionResponse>('/investments/connection', data);
+  },
+
+  updateConnection(
+    data: InvestmentConnectionUpdate,
+  ): Promise<InvestmentConnectionResponse> {
+    return api.patch<InvestmentConnectionResponse>('/investments/connection', data);
+  },
+
+  disconnect(): Promise<void> {
+    return api.delete<void>('/investments/connection');
+  },
+
+  sync(): Promise<InvestmentConnectionResponse> {
+    return api.post<InvestmentConnectionResponse>('/investments/sync');
+  },
+
+  getOverview(period: InvestmentPeriod = '1y'): Promise<OverviewResponse> {
+    return api.get<OverviewResponse>(`/investments/overview?period=${period}`);
+  },
+
+  getPerformance(period: InvestmentPeriod = '1y'): Promise<PerformanceResponse> {
+    return api.get<PerformanceResponse>(`/investments/performance?period=${period}`);
+  },
+
+  getPositions(): Promise<PositionResponse[]> {
+    return api.get<PositionResponse[]>('/investments/positions');
+  },
+
+  getAllocation(): Promise<AllocationResponse> {
+    return api.get<AllocationResponse>('/investments/allocation');
+  },
+
+  getIncome(): Promise<IncomeResponse> {
+    return api.get<IncomeResponse>('/investments/income');
+  },
+
+  getCosts(): Promise<CostsResponse> {
+    return api.get<CostsResponse>('/investments/costs');
+  },
+
+  getActivity(page = 1, pageSize = 20): Promise<ActivityPage> {
+    return api.get<ActivityPage>(
+      `/investments/activity?page=${page}&page_size=${pageSize}`,
+    );
+  },
+
+  getInsights(): Promise<Insight[]> {
+    return api.get<Insight[]>('/investments/insights');
   },
 };
 
