@@ -1,12 +1,13 @@
 'use client';
 
-import { useState, useEffect, Suspense } from 'react';
+import { useState, useEffect } from 'react';
 import { Building2, ChevronDown, Loader2, Plus, X, Check } from 'lucide-react';
 import Image from 'next/image';
-import { useSearchParams } from 'next/navigation';
 import { useAuth } from '@/providers/auth-provider';
 import { useProfile, useUpdateProfile } from '@/hooks/useProfile';
-import { useConnections, useDisconnectBank } from '@/hooks/useConnections';
+import { useConnections, useDisconnectBank, useInstitutions } from '@/hooks/useConnections';
+import { BankConnectedToast } from '@/components/features/BankConnectedToast';
+import { Toast } from '@/components/features/Toast';
 import { api } from '@/lib/api';
 import type { BankInstitution } from '@/types';
 import type { BankConnection } from '@/types/settings';
@@ -29,30 +30,6 @@ function isSynced(iso: string | null): boolean {
   return Date.now() - new Date(iso).getTime() < 3_600_000; // < 1h
 }
 
-// ─── Toast ──────────────────────────────────────────────────────────────────
-
-interface ToastProps {
-  message: string;
-  type: 'success' | 'error';
-  onClose: () => void;
-}
-
-function Toast({ message, type, onClose }: ToastProps) {
-  return (
-    <div
-      className={`fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-2xl px-5 py-3.5 text-sm font-medium shadow-lg transition-all ${
-        type === 'success' ? 'bg-[#1a3a1a] text-white' : 'bg-red-600 text-white'
-      }`}
-    >
-      {type === 'success' ? <Check size={15} /> : <X size={15} />}
-      {message}
-      <button onClick={onClose} className="ml-1 opacity-70 hover:opacity-100">
-        <X size={13} />
-      </button>
-    </div>
-  );
-}
-
 // ─── Section card ────────────────────────────────────────────────────────────
 
 function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
@@ -70,16 +47,7 @@ function AddBankModal({ onClose }: { onClose: () => void }) {
   const [search, setSearch] = useState('');
   const [connecting, setConnecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [institutions, setInstitutions] = useState<BankInstitution[] | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    api
-      .get<BankInstitution[]>('/banking/institutions?country=es')
-      .then((data) => setInstitutions(data))
-      .catch(() => setInstitutions([]))
-      .finally(() => setLoading(false));
-  }, []);
+  const { data: institutions, isLoading: loading } = useInstitutions();
 
   const filtered = (institutions ?? []).filter((b) =>
     b.name.toLowerCase().includes(search.toLowerCase()),
@@ -211,9 +179,9 @@ function DisconnectModal({
 
 // ─── Skeleton ────────────────────────────────────────────────────────────────
 
-function SkeletonSection() {
+function SkeletonSection({ className = '' }: { className?: string }) {
   return (
-    <div className="rounded-2xl bg-white p-6 shadow-card">
+    <div className={`rounded-2xl bg-white p-6 shadow-card ${className}`}>
       <div className="mb-5 h-4 w-36 animate-pulse rounded-full bg-gray-100" />
       <div className="space-y-3">
         <div className="h-10 w-full animate-pulse rounded-xl bg-gray-100" />
@@ -225,9 +193,8 @@ function SkeletonSection() {
 
 // ─── Main Page ───────────────────────────────────────────────────────────────
 
-function SettingsContent() {
+export default function SettingsPage() {
   const { logout } = useAuth();
-  const searchParams = useSearchParams();
 
   // Profile
   const { data: profile, isLoading: profileLoading } = useProfile();
@@ -259,14 +226,6 @@ function SettingsContent() {
     setToast({ message, type });
     setTimeout(() => setToast(null), 3500);
   }
-
-  // Show success toast when returning from OAuth callback
-  useEffect(() => {
-    if (searchParams.get('connected') === '1') {
-      showToast('Banco conectado correctamente', 'success');
-    }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   async function handleSaveProfile() {
     setSaving(true);
@@ -307,7 +266,7 @@ function SettingsContent() {
 
       {/* ── 1. Perfil Personal ─────────────────────────────────────────────── */}
       {profileLoading ? (
-        <SkeletonSection />
+        <SkeletonSection className="min-h-[366px] sm:min-h-[288px]" />
       ) : (
         <SectionCard title="Perfil Personal">
           <div className="space-y-4">
@@ -458,18 +417,12 @@ function SettingsContent() {
         />
       )}
 
+      <BankConnectedToast />
+
       {/* ── Toast ───────────────────────────────────────────────────────────── */}
       {toast && (
         <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />
       )}
     </div>
-  );
-}
-
-export default function SettingsPage() {
-  return (
-    <Suspense fallback={null}>
-      <SettingsContent />
-    </Suspense>
   );
 }

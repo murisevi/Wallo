@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/providers/auth-provider';
-import { ApiError } from '@/lib/api';
+import { ApiError, NetworkError } from '@/lib/api';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -19,7 +19,9 @@ export default function LoginPage() {
     try {
       await login(email, password);
     } catch (err) {
-      if (err instanceof ApiError) {
+      if (err instanceof ApiError && err.status === 401) {
+        setError('El correo o la contraseña no son correctos.');
+      } else if (err instanceof ApiError || err instanceof NetworkError) {
         setError(err.message);
       } else {
         setError('Ha ocurrido un error inesperado');

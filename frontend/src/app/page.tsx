@@ -5,14 +5,13 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth-provider';
 
 export default function Home() {
-  const { isLoading, isAuthenticated } = useAuth();
+  const { status } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
-    if (!isLoading) {
-      router.replace(isAuthenticated ? '/dashboard' : '/login');
-    }
-  }, [isLoading, isAuthenticated, router]);
+    if (status === 'checking') return;
+    router.replace(status === 'anonymous' ? '/login' : '/dashboard');
+  }, [status, router]);
 
   return (
     <div className="flex min-h-full flex-1 items-center justify-center">

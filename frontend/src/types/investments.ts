@@ -121,6 +121,7 @@ export interface BenchmarkComparison {
 }
 
 export interface PerformanceResponse {
+  base_currency: string;
   period_from: string;
   period_to: string;
   twr: number | null;
@@ -178,6 +179,12 @@ export interface AllocationResponse {
   by_country: AllocationSlice[];
   concentration: Concentration | null;
   borrowed_cash: string;
+}
+
+export interface PortfolioResponse {
+  base_currency: string;
+  positions: PositionResponse[];
+  allocation: AllocationResponse;
 }
 
 // ── Income, Costs & Activity ─────────────────────────────────────────────────
@@ -247,6 +254,12 @@ export interface CostsResponse {
   monthly: MonthlyCost[];
 }
 
+export interface CashflowsResponse {
+  base_currency: string;
+  income: IncomeResponse;
+  costs: CostsResponse;
+}
+
 export interface ActivityItem {
   kind: string;
   day: string;
@@ -260,6 +273,7 @@ export interface ActivityItem {
 }
 
 export interface ActivityPage {
+  base_currency: string;
   items: ActivityItem[];
   total: number;
   page: number;

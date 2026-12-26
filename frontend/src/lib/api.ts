@@ -11,9 +11,7 @@ import type {
 } from '@/types/goals';
 import type {
   ActivityPage,
-  AllocationResponse,
-  CostsResponse,
-  IncomeResponse,
+  CashflowsResponse,
   Insight,
   InvestmentConnectionCreate,
   InvestmentConnectionResponse,
@@ -21,126 +19,176 @@ import type {
   InvestmentPeriod,
   OverviewResponse,
   PerformanceResponse,
-  PositionResponse,
+  PortfolioResponse,
 } from '@/types/investments';
-import type { RecurringCharge } from '@/types';
+import type { RecurringCharge, RegisterResponse, TokenResponse, User } from '@/types';
+import { clearToken, getToken } from '@/lib/auth';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1';
 
+/** Dispatched on `window` when the server rejects the token of the current session. */
+export const UNAUTHORIZED_EVENT = 'wallo:unauthorized';
+
+/** The server answered with an error. */
 class ApiError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
     this.name = 'ApiError';
+    this.status = status;
   }
+}
+
+/** The server did not answer: it says nothing about the session. */
+class NetworkError extends Error {
+  constructor() {
+    super('No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.');
+    this.name = 'NetworkError';
+  }
+}
+
+/** The answer arrived after logging out or changing user, so it must not be used. */
+class SessionChangedError extends Error {
+  constructor() {
+    super('La sesión ha cambiado.');
+    this.name = 'SessionChangedError';
+  }
+}
+
+interface RequestOptions {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  signal?: AbortSignal;
+  /** Login and register: they send no token, and their 401 does not end a session. */
+  anonymous?: boolean;
+}
+
+function errorMessage(body: unknown, fallback: string): string {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const msg = (detail[0] as { msg?: unknown } | undefined)?.msg;
+    if (typeof msg === 'string') return msg;
+  }
+  return fallback;
 }
 
 async function request<T>(
   path: string,
-  options: RequestInit = {},
+  { method, body, signal, anonymous = false }: RequestOptions,
+  read: (res: Response) => Promise<T>,
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) ?? {}),
+  const token = anonymous ? null : getToken();
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+
+  const assertSameSession = () => {
+    if (!anonymous && getToken() !== token) throw new SessionChangedError();
   };
 
-  // Attach JWT if available (client-side only)
-  if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('access_token');
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+  let res: Response;
+  try {
+    res = await fetch(`${BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new NetworkError();
   }
-
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
-
-  if (res.status === 401) {
-    // Clear the stored token and notify auth listeners (e.g. to redirect to /login)
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('access_token');
-      window.dispatchEvent(new CustomEvent('wallo:unauthorized'));
-    }
-    throw new ApiError(401, 'Unauthorized');
-  }
+  assertSameSession();
 
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
-    const detail = (body as { detail?: unknown }).detail;
-    const message =
-      typeof detail === 'string'
-        ? detail
-        : Array.isArray(detail) &&
-            detail.length > 0 &&
-            typeof (detail[0] as { msg?: unknown })?.msg === 'string'
-          ? String((detail[0] as { msg: string }).msg)
-          : res.statusText;
-    throw new ApiError(res.status, message);
+    if (res.status === 401 && !anonymous) {
+      // Only the first of several 401 answers gets here: the token is already gone
+      // for the rest, so the session ends once.
+      clearToken();
+      window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
+      throw new ApiError(401, 'Unauthorized');
+    }
+    throw new ApiError(
+      res.status,
+      errorMessage(await res.json().catch(() => null), res.statusText),
+    );
   }
 
-  if (res.status === 204) return undefined as T;
+  const data = await read(res);
+  assertSameSession();
+  return data;
+}
 
-  return res.json() as Promise<T>;
+function readJson<T>(res: Response): Promise<T> {
+  return res.status === 204 ? Promise.resolve(undefined as T) : res.json();
+}
+
+/** `signal` cancels the request when the query that asked for it is no longer needed. */
+interface GetOptions {
+  signal?: AbortSignal;
 }
 
 export const api = {
-  get<T>(path: string): Promise<T> {
-    return request<T>(path, { method: 'GET' });
+  get<T>(path: string, { signal }: GetOptions = {}): Promise<T> {
+    return request<T>(path, { method: 'GET', signal }, readJson);
   },
 
   post<T>(path: string, body?: unknown): Promise<T> {
-    return request<T>(path, {
-      method: 'POST',
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    return request<T>(path, { method: 'POST', body }, readJson);
   },
 
   put<T>(path: string, body?: unknown): Promise<T> {
-    return request<T>(path, {
-      method: 'PUT',
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    return request<T>(path, { method: 'PUT', body }, readJson);
   },
 
   patch<T>(path: string, body?: unknown): Promise<T> {
-    return request<T>(path, {
-      method: 'PATCH',
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    return request<T>(path, { method: 'PATCH', body }, readJson);
   },
 
   delete<T>(path: string): Promise<T> {
-    return request<T>(path, { method: 'DELETE' });
+    return request<T>(path, { method: 'DELETE' }, readJson);
   },
 
-  async getBlob(path: string): Promise<Blob> {
-    const headers: Record<string, string> = {};
-    if (typeof window !== 'undefined') {
-      const token = localStorage.getItem('access_token');
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-    }
-    const res = await fetch(`${BASE_URL}${path}`, { method: 'GET', headers });
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}));
-      throw new ApiError(res.status, (body as { detail?: string }).detail ?? res.statusText);
-    }
-    return res.blob();
+  getBlob(path: string): Promise<Blob> {
+    return request(path, { method: 'GET' }, (res) => res.blob());
+  },
+};
+
+// ─── Auth endpoints ──────────────────────────────────────────────────────────
+
+export const authApi = {
+  login(email: string, password: string): Promise<TokenResponse> {
+    return request<TokenResponse>(
+      '/auth/login',
+      { method: 'POST', body: { email, password }, anonymous: true },
+      readJson,
+    );
+  },
+
+  register(data: { email: string; name: string; password: string }): Promise<RegisterResponse> {
+    return request<RegisterResponse>(
+      '/auth/register',
+      { method: 'POST', body: data, anonymous: true },
+      readJson,
+    );
+  },
+
+  me(): Promise<User> {
+    return api.get<User>('/auth/me');
   },
 };
 
 // ─── Budget endpoints ────────────────────────────────────────────────────────
 
 export const budgetApi = {
-  getCategories(): Promise<Category[]> {
-    return api.get<Category[]>('/budgets/categories');
+  getCategories(options?: GetOptions): Promise<Category[]> {
+    return api.get<Category[]>('/budgets/categories', options);
   },
 
-  getSummary(month: number, year: number): Promise<BudgetSummary> {
-    return api.get<BudgetSummary>(`/budgets/?month=${month}&year=${year}`);
+  getSummary(month: number, year: number, options?: GetOptions): Promise<BudgetSummary> {
+    return api.get<BudgetSummary>(`/budgets/?month=${month}&year=${year}`, options);
   },
 
   createBudget(data: BudgetCreate): Promise<Budget> {
@@ -155,8 +203,8 @@ export const budgetApi = {
     return api.delete<void>(`/budgets/${id}`);
   },
 
-  getCopySource(month: number, year: number): Promise<CopySource> {
-    return api.get<CopySource>(`/budgets/copy-source?month=${month}&year=${year}`);
+  getCopySource(month: number, year: number, options?: GetOptions): Promise<CopySource> {
+    return api.get<CopySource>(`/budgets/copy-source?month=${month}&year=${year}`, options);
   },
 
   copyPrevious(month: number, year: number): Promise<BudgetSummary> {
@@ -168,8 +216,8 @@ export const budgetApi = {
 
 export const categoryApi = {
   /** List all system categories + the authenticated user's custom ones. */
-  getCategories(): Promise<Category[]> {
-    return api.get<Category[]>('/categories/');
+  getCategories(options?: GetOptions): Promise<Category[]> {
+    return api.get<Category[]>('/categories/', options);
   },
 
   /** Create a custom category owned by the current user. */
@@ -208,8 +256,8 @@ export const categoryApi = {
 // ─── Recurring charges endpoints ─────────────────────────────────────────────
 
 export const recurringApi = {
-  list(): Promise<RecurringCharge[]> {
-    return api.get<RecurringCharge[]>('/recurring-charges/');
+  list(options?: GetOptions): Promise<RecurringCharge[]> {
+    return api.get<RecurringCharge[]>('/recurring-charges/', options);
   },
 
   confirm(id: string): Promise<RecurringCharge> {
@@ -234,13 +282,13 @@ export const recurringApi = {
 // ─── Goals endpoints ─────────────────────────────────────────────────────────
 
 export const goalsApi = {
-  list(status?: GoalStatus | 'all'): Promise<GoalSummary> {
+  list(status?: GoalStatus | 'all', options?: GetOptions): Promise<GoalSummary> {
     const qs = status && status !== 'all' ? `?status=${status}` : '';
-    return api.get<GoalSummary>(`/goals/${qs}`);
+    return api.get<GoalSummary>(`/goals/${qs}`, options);
   },
 
-  get(id: string): Promise<SavingsGoal> {
-    return api.get<SavingsGoal>(`/goals/${id}`);
+  get(id: string, options?: GetOptions): Promise<SavingsGoal> {
+    return api.get<SavingsGoal>(`/goals/${id}`, options);
   },
 
   create(data: GoalCreate): Promise<SavingsGoal> {
@@ -259,16 +307,16 @@ export const goalsApi = {
     return api.post<SavingsGoal>(`/goals/${id}/contributions`, data);
   },
 
-  getContributions(id: string): Promise<GoalContribution[]> {
-    return api.get<GoalContribution[]>(`/goals/${id}/contributions`);
+  getContributions(id: string, options?: GetOptions): Promise<GoalContribution[]> {
+    return api.get<GoalContribution[]>(`/goals/${id}/contributions`, options);
   },
 };
 
 // ─── Investments endpoints ───────────────────────────────────────────────────
 
 export const investmentsApi = {
-  getConnection(): Promise<InvestmentConnectionResponse | null> {
-    return api.get<InvestmentConnectionResponse | null>('/investments/connection');
+  getConnection(options?: GetOptions): Promise<InvestmentConnectionResponse | null> {
+    return api.get<InvestmentConnectionResponse | null>('/investments/connection', options);
   },
 
   connect(data: InvestmentConnectionCreate): Promise<InvestmentConnectionResponse> {
@@ -289,39 +337,32 @@ export const investmentsApi = {
     return api.post<InvestmentConnectionResponse>('/investments/sync');
   },
 
-  getOverview(period: InvestmentPeriod = '1y'): Promise<OverviewResponse> {
-    return api.get<OverviewResponse>(`/investments/overview?period=${period}`);
+  getOverview(period: InvestmentPeriod = '1y', options?: GetOptions): Promise<OverviewResponse> {
+    return api.get<OverviewResponse>(`/investments/overview?period=${period}`, options);
   },
 
-  getPerformance(period: InvestmentPeriod = '1y'): Promise<PerformanceResponse> {
-    return api.get<PerformanceResponse>(`/investments/performance?period=${period}`);
+  getPerformance(period: InvestmentPeriod = '1y', options?: GetOptions): Promise<PerformanceResponse> {
+    return api.get<PerformanceResponse>(`/investments/performance?period=${period}`, options);
   },
 
-  getPositions(): Promise<PositionResponse[]> {
-    return api.get<PositionResponse[]>('/investments/positions');
+  getPortfolio(options?: GetOptions): Promise<PortfolioResponse> {
+    return api.get<PortfolioResponse>('/investments/portfolio', options);
   },
 
-  getAllocation(): Promise<AllocationResponse> {
-    return api.get<AllocationResponse>('/investments/allocation');
+  getCashflows(options?: GetOptions): Promise<CashflowsResponse> {
+    return api.get<CashflowsResponse>('/investments/cashflows', options);
   },
 
-  getIncome(): Promise<IncomeResponse> {
-    return api.get<IncomeResponse>('/investments/income');
-  },
-
-  getCosts(): Promise<CostsResponse> {
-    return api.get<CostsResponse>('/investments/costs');
-  },
-
-  getActivity(page = 1, pageSize = 20): Promise<ActivityPage> {
+  getActivity(page = 1, pageSize = 20, options?: GetOptions): Promise<ActivityPage> {
     return api.get<ActivityPage>(
       `/investments/activity?page=${page}&page_size=${pageSize}`,
+      options,
     );
   },
 
-  getInsights(): Promise<Insight[]> {
-    return api.get<Insight[]>('/investments/insights');
+  getInsights(options?: GetOptions): Promise<Insight[]> {
+    return api.get<Insight[]>('/investments/insights', options);
   },
 };
 
-export { ApiError };
+export { ApiError, NetworkError, SessionChangedError };

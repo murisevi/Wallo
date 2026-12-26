@@ -4,23 +4,29 @@
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { investmentsApi } from '@/lib/api';
+import { invalidateInvestments } from '@/lib/invalidation';
+import { queries } from '@/lib/queries';
 import type {
   InvestmentConnectionCreate,
   InvestmentConnectionUpdate,
   InvestmentPeriod,
 } from '@/types/investments';
 
-const STALE_TIME_MS = 60_000;
 const SYNC_POLL_MS = 3_000;
+/** The user has nothing else to look at until the first report arrives. */
+const FIRST_SYNC_POLL_MS = 1_500;
+
+const connectionKey = queries.investmentConnection().queryKey;
 
 export function useInvestmentConnection() {
   const queryClient = useQueryClient();
 
   const query = useQuery({
-    queryKey: ['investments', 'connection'],
-    queryFn: () => investmentsApi.getConnection(),
-    refetchInterval: (q) =>
-      q.state.data?.sync_status === 'running' ? SYNC_POLL_MS : false,
+    ...queries.investmentConnection(),
+    refetchInterval: ({ state: { data } }) => {
+      if (data?.sync_status !== 'running') return false;
+      return data.last_report_date ? SYNC_POLL_MS : FIRST_SYNC_POLL_MS;
+    },
   });
 
   const prevSyncStatus = useRef<string | undefined>(undefined);
@@ -28,8 +34,7 @@ export function useInvestmentConnection() {
   useEffect(() => {
     const current = query.data?.sync_status;
     if (prevSyncStatus.current === 'running' && current === 'idle') {
-      queryClient.invalidateQueries({ queryKey: ['investments'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      void invalidateInvestments(queryClient);
     }
     prevSyncStatus.current = current;
   }, [query.data?.sync_status, queryClient]);
@@ -42,9 +47,8 @@ export function useConnectBroker() {
   return useMutation({
     mutationFn: (data: InvestmentConnectionCreate) => investmentsApi.connect(data),
     onSuccess: (connection) => {
-      queryClient.setQueryData(['investments', 'connection'], connection);
-      queryClient.invalidateQueries({ queryKey: ['investments'] });
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.setQueryData(connectionKey, connection);
+      void invalidateInvestments(queryClient);
     },
   });
 }
@@ -55,8 +59,10 @@ export function useUpdateConnection() {
     mutationFn: (data: InvestmentConnectionUpdate) =>
       investmentsApi.updateConnection(data),
     onSuccess: (connection) => {
-      queryClient.setQueryData(['investments', 'connection'], connection);
-      queryClient.invalidateQueries({ queryKey: ['investments', 'insights'] });
+      queryClient.setQueryData(connectionKey, connection);
+      void queryClient.invalidateQueries({
+        queryKey: queries.investmentInsights().queryKey,
+      });
     },
   });
 }
@@ -67,8 +73,8 @@ export function useDisconnectBroker() {
     mutationFn: () => investmentsApi.disconnect(),
     onSuccess: () => {
       queryClient.removeQueries({ queryKey: ['investments'] });
-      queryClient.setQueryData(['investments', 'connection'], null);
-      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+      queryClient.setQueryData(connectionKey, null);
+      void queryClient.invalidateQueries({ queryKey: queries.dashboard().queryKey });
     },
   });
 }
@@ -78,79 +84,31 @@ export function useSyncInvestments() {
   return useMutation({
     mutationFn: () => investmentsApi.sync(),
     onSuccess: (connection) => {
-      queryClient.setQueryData(['investments', 'connection'], connection);
+      queryClient.setQueryData(connectionKey, connection);
     },
   });
 }
 
-export function useInvestmentOverview(period: InvestmentPeriod, enabled = true) {
-  return useQuery({
-    queryKey: ['investments', 'overview', period],
-    queryFn: () => investmentsApi.getOverview(period),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
+export function useInvestmentOverview(period: InvestmentPeriod) {
+  return useQuery(queries.investmentOverview(period));
 }
 
-export function useInvestmentPerformance(period: InvestmentPeriod, enabled = true) {
-  return useQuery({
-    queryKey: ['investments', 'performance', period],
-    queryFn: () => investmentsApi.getPerformance(period),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
+export function useInvestmentPerformance(period: InvestmentPeriod) {
+  return useQuery(queries.investmentPerformance(period));
 }
 
-export function useInvestmentPositions(enabled = true) {
-  return useQuery({
-    queryKey: ['investments', 'positions'],
-    queryFn: () => investmentsApi.getPositions(),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
+export function useInvestmentPortfolio() {
+  return useQuery(queries.investmentPortfolio());
 }
 
-export function useInvestmentAllocation(enabled = true) {
-  return useQuery({
-    queryKey: ['investments', 'allocation'],
-    queryFn: () => investmentsApi.getAllocation(),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
+export function useInvestmentCashflows() {
+  return useQuery(queries.investmentCashflows());
 }
 
-export function useInvestmentIncome(enabled = true) {
-  return useQuery({
-    queryKey: ['investments', 'income'],
-    queryFn: () => investmentsApi.getIncome(),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
+export function useInvestmentActivity(page: number, pageSize = 20) {
+  return useQuery(queries.investmentActivity(page, pageSize));
 }
 
-export function useInvestmentCosts(enabled = true) {
-  return useQuery({
-    queryKey: ['investments', 'costs'],
-    queryFn: () => investmentsApi.getCosts(),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
-}
-
-export function useInvestmentActivity(page: number, enabled = true, pageSize = 20) {
-  return useQuery({
-    queryKey: ['investments', 'activity', page, pageSize],
-    queryFn: () => investmentsApi.getActivity(page, pageSize),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
-}
-
-export function useInvestmentInsights(enabled = true) {
-  return useQuery({
-    queryKey: ['investments', 'insights'],
-    queryFn: () => investmentsApi.getInsights(),
-    enabled,
-    staleTime: STALE_TIME_MS,
-  });
+export function useInvestmentInsights() {
+  return useQuery(queries.investmentInsights());
 }

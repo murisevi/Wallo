@@ -2,41 +2,45 @@
 
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, type PointerEvent, type ReactNode } from 'react';
+import { prefetchSection } from '@/lib/prefetch';
 
-interface PrefetchConfig {
-  queryKey: string[];
-  queryFn: () => Promise<unknown>;
-}
+/** Shorter hovers are the pointer passing over the menu, not an intention to click. */
+const HOVER_INTENT_MS = 60;
 
 interface NavLinkWithPrefetchProps {
   href: string;
   className?: string;
-  prefetchConfig?: PrefetchConfig[];
   children: ReactNode;
 }
 
 export default function NavLinkWithPrefetch({
   href,
   className,
-  prefetchConfig,
   children,
 }: NavLinkWithPrefetchProps) {
   const queryClient = useQueryClient();
+  const hoverTimer = useRef<number | undefined>(undefined);
 
-  function handleMouseEnter() {
-    if (!prefetchConfig?.length) return;
-    for (const config of prefetchConfig) {
-      queryClient.prefetchQuery({
-        queryKey: config.queryKey,
-        queryFn: config.queryFn,
-        staleTime: 1000 * 60, // only prefetch if data is older than 1 min
-      });
-    }
+  const prefetch = () => prefetchSection(queryClient, href);
+  const cancelHover = () => window.clearTimeout(hoverTimer.current);
+
+  useEffect(() => cancelHover, []);
+
+  function handlePointerEnter(event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return;
+    hoverTimer.current = window.setTimeout(prefetch, HOVER_INTENT_MS);
   }
 
   return (
-    <Link href={href} className={className} onMouseEnter={handleMouseEnter}>
+    <Link
+      href={href}
+      className={className}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={cancelHover}
+      onPointerDown={prefetch}
+      onFocus={prefetch}
+    >
       {children}
     </Link>
   );

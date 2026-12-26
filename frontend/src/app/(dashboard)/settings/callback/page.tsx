@@ -1,46 +1,16 @@
 ﻿'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { CheckCircle, Loader2, XCircle } from 'lucide-react';
 import Link from 'next/link';
-import { useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { useBankCallback } from '@/hooks/useBankCallback';
+
+const settingsDestination = () => '/settings?connected=1';
 
 function CallbackContent() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const code = searchParams.get('code');
-
-  const [status, setStatus] = useState<'loading' | 'success' | 'error'>(
-    code ? 'loading' : 'error',
-  );
-  const [errorMsg, setErrorMsg] = useState<string | null>(
-    code ? null : 'No se recibió el código de autorización del banco.',
-  );
-  const called = useRef(false);
-
-  useEffect(() => {
-    if (!code || called.current) return;
-    called.current = true;
-
-    api
-      .post('/banking/callback', { code })
-      .then(() => {
-        queryClient.invalidateQueries({ queryKey: ['connections'] });
-        queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-        queryClient.invalidateQueries({ queryKey: ['accounts'] });
-        setStatus('success');
-        setTimeout(() => router.replace('/settings?connected=1'), 1800);
-      })
-      .catch((err: unknown) => {
-        setStatus('error');
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Error al completar la conexión bancaria.',
-        );
-      });
-  }, [code, router, queryClient]);
+  const code = useSearchParams().get('code');
+  const { status, errorMsg } = useBankCallback(code, settingsDestination);
 
   if (status === 'loading') {
     return (

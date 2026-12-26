@@ -1,0 +1,219 @@
+/**
+ * Every query of the app: its key, its request and how long its answer stays fresh.
+ * Hooks and prefetching share these options, so that both use the same cache entry.
+ */
+import { keepPreviousData, queryOptions } from '@tanstack/react-query';
+import {
+  api,
+  budgetApi,
+  categoryApi,
+  goalsApi,
+  investmentsApi,
+  recurringApi,
+} from '@/lib/api';
+import type { AccountSummary, BankInstitution, Dashboard, TransactionList } from '@/types';
+import type { GoalStatus } from '@/types/goals';
+import type { InvestmentPeriod } from '@/types/investments';
+import type { CashflowResponse, PeriodEnum, ReportsOverviewResponse } from '@/types/reports';
+import type { BankConnection, UserProfile } from '@/types/settings';
+
+const MINUTE_MS = 60_000;
+
+export interface TransactionFilters {
+  page?: number;
+  pageSize?: number;
+  accountId?: string;
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  categoryId?: string; // UUID or "uncategorized"
+}
+
+function transactionParams(filters: TransactionFilters): string {
+  const { page = 1, pageSize = 20, accountId, search, dateFrom, dateTo, categoryId } = filters;
+  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+  if (accountId) params.set('account_id', accountId);
+  if (search) params.set('search', search);
+  if (dateFrom) params.set('date_from', dateFrom);
+  if (dateTo) params.set('date_to', dateTo);
+  if (categoryId) params.set('category_id', categoryId);
+  return params.toString();
+}
+
+export const queries = {
+  // ─── Accounts and transactions ─────────────────────────────────────────────
+
+  dashboard: () =>
+    queryOptions({
+      queryKey: ['dashboard'],
+      queryFn: ({ signal }) => api.get<Dashboard>('/dashboard/', { signal }),
+    }),
+
+  accounts: () =>
+    queryOptions({
+      queryKey: ['accounts'],
+      queryFn: ({ signal }) => api.get<AccountSummary[]>('/banking/accounts', { signal }),
+      staleTime: 5 * MINUTE_MS,
+    }),
+
+  transactions: (filters: TransactionFilters = {}) => {
+    const params = transactionParams(filters);
+    return queryOptions({
+      queryKey: ['transactions', params],
+      queryFn: ({ signal }) => api.get<TransactionList>(`/transactions/?${params}`, { signal }),
+      staleTime: MINUTE_MS,
+      placeholderData: keepPreviousData,
+    });
+  },
+
+  categories: () =>
+    queryOptions({
+      queryKey: ['categories'],
+      queryFn: ({ signal }) => categoryApi.getCategories({ signal }),
+      staleTime: 10 * MINUTE_MS,
+    }),
+
+  recurringCharges: () =>
+    queryOptions({
+      queryKey: ['recurring-charges'],
+      queryFn: ({ signal }) => recurringApi.list({ signal }),
+    }),
+
+  // ─── Budgets and goals ─────────────────────────────────────────────────────
+
+  budgets: (month: number, year: number) =>
+    queryOptions({
+      queryKey: ['budgets', month, year],
+      queryFn: ({ signal }) => budgetApi.getSummary(month, year, { signal }),
+      placeholderData: keepPreviousData,
+    }),
+
+  budgetCategories: () =>
+    queryOptions({
+      queryKey: ['budget-categories'],
+      queryFn: ({ signal }) => budgetApi.getCategories({ signal }),
+      staleTime: 5 * MINUTE_MS,
+    }),
+
+  budgetCopySource: (month: number, year: number) =>
+    queryOptions({
+      queryKey: ['budget-copy-source', month, year],
+      queryFn: ({ signal }) => budgetApi.getCopySource(month, year, { signal }),
+    }),
+
+  goals: (status: GoalStatus | 'all' = 'all') =>
+    queryOptions({
+      queryKey: ['goals', status],
+      queryFn: ({ signal }) => goalsApi.list(status, { signal }),
+      staleTime: MINUTE_MS,
+    }),
+
+  goal: (id: string) =>
+    queryOptions({
+      queryKey: ['goals', id],
+      queryFn: ({ signal }) => goalsApi.get(id, { signal }),
+      staleTime: MINUTE_MS,
+    }),
+
+  goalContributions: (id: string) =>
+    queryOptions({
+      queryKey: ['goals', id, 'contributions'],
+      queryFn: ({ signal }) => goalsApi.getContributions(id, { signal }),
+      staleTime: MINUTE_MS,
+    }),
+
+  // ─── Reports ───────────────────────────────────────────────────────────────
+
+  reportsOverview: (period: PeriodEnum, date: string) =>
+    queryOptions({
+      queryKey: ['reports', 'overview', period, date],
+      queryFn: ({ signal }) =>
+        api.get<ReportsOverviewResponse>(`/reports/overview?period=${period}&date=${date}`, {
+          signal,
+        }),
+      placeholderData: keepPreviousData,
+    }),
+
+  cashflow: (period: PeriodEnum, date: string) =>
+    queryOptions({
+      queryKey: ['reports', 'cashflow', period, date],
+      queryFn: ({ signal }) =>
+        api.get<CashflowResponse>(`/reports/cashflow?period=${period}&date=${date}`, { signal }),
+      placeholderData: keepPreviousData,
+    }),
+
+  // ─── Settings ──────────────────────────────────────────────────────────────
+
+  profile: () =>
+    queryOptions({
+      queryKey: ['profile'],
+      queryFn: ({ signal }) => api.get<UserProfile>('/auth/profile', { signal }),
+    }),
+
+  connections: () =>
+    queryOptions({
+      queryKey: ['connections'],
+      queryFn: ({ signal }) => api.get<BankConnection[]>('/banking/connections', { signal }),
+    }),
+
+  institutions: (country: string) =>
+    queryOptions({
+      queryKey: ['institutions', country],
+      queryFn: ({ signal }) =>
+        api.get<BankInstitution[]>(`/banking/institutions?country=${country}`, { signal }),
+      staleTime: 5 * MINUTE_MS,
+    }),
+
+  // ─── Investments ───────────────────────────────────────────────────────────
+
+  investmentConnection: () =>
+    queryOptions({
+      queryKey: ['investments', 'connection'],
+      queryFn: ({ signal }) => investmentsApi.getConnection({ signal }),
+    }),
+
+  investmentOverview: (period: InvestmentPeriod) =>
+    queryOptions({
+      queryKey: ['investments', 'overview', period],
+      queryFn: ({ signal }) => investmentsApi.getOverview(period, { signal }),
+      staleTime: MINUTE_MS,
+      placeholderData: keepPreviousData,
+    }),
+
+  investmentPerformance: (period: InvestmentPeriod) =>
+    queryOptions({
+      queryKey: ['investments', 'performance', period],
+      queryFn: ({ signal }) => investmentsApi.getPerformance(period, { signal }),
+      staleTime: MINUTE_MS,
+      placeholderData: keepPreviousData,
+    }),
+
+  investmentPortfolio: () =>
+    queryOptions({
+      queryKey: ['investments', 'portfolio'],
+      queryFn: ({ signal }) => investmentsApi.getPortfolio({ signal }),
+      staleTime: MINUTE_MS,
+    }),
+
+  investmentCashflows: () =>
+    queryOptions({
+      queryKey: ['investments', 'cashflows'],
+      queryFn: ({ signal }) => investmentsApi.getCashflows({ signal }),
+      staleTime: MINUTE_MS,
+    }),
+
+  investmentActivity: (page: number, pageSize: number) =>
+    queryOptions({
+      queryKey: ['investments', 'activity', page, pageSize],
+      queryFn: ({ signal }) => investmentsApi.getActivity(page, pageSize, { signal }),
+      staleTime: MINUTE_MS,
+      placeholderData: keepPreviousData,
+    }),
+
+  investmentInsights: () =>
+    queryOptions({
+      queryKey: ['investments', 'insights'],
+      queryFn: ({ signal }) => investmentsApi.getInsights({ signal }),
+      staleTime: MINUTE_MS,
+    }),
+};

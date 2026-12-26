@@ -38,21 +38,16 @@ export interface IncomeVsExpensesResponse {
   data_points: TimeDataPoint[];
 }
 
-export interface SankeyNode {
-  id: string;
+export interface CashflowItem {
   label: string;
-}
-
-export interface SankeyLink {
-  source: string;
-  target: string;
   /** Decimal serialised as string */
-  value: string;
+  amount: string;
 }
 
-export interface SankeyResponse {
-  nodes: SankeyNode[];
-  links: SankeyLink[];
+/** Income by payer and expenses by category, each with the largest first. */
+export interface CashflowResponse {
+  income: CashflowItem[];
+  expenses: CashflowItem[];
 }
 
 export interface BalanceEvolutionPoint {
@@ -80,4 +75,12 @@ export interface IncomeByCategoryResponse {
   /** Decimal serialised as string */
   total_income: string;
   categories: CategorySpending[];
+}
+
+/** The reports of one period that share a request. */
+export interface ReportsOverviewResponse {
+  spending: SpendingByCategoryResponse;
+  income: IncomeByCategoryResponse;
+  income_vs_expenses: IncomeVsExpensesResponse;
+  balance: BalanceEvolutionResponse;
 }

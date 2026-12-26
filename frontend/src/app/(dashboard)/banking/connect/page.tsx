@@ -1,9 +1,9 @@
 ﻿'use client';
 
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { Search, Building2, Loader2 } from 'lucide-react';
 import Image from 'next/image';
+import { useInstitutions } from '@/hooks/useConnections';
 import { api } from '@/lib/api';
 import type { BankInstitution } from '@/types';
 
@@ -18,12 +18,7 @@ export default function ConnectBankPage() {
     isError,
     error,
     refetch,
-  } = useQuery({
-    queryKey: ['institutions'],
-    queryFn: () => api.get<BankInstitution[]>('/banking/institutions?country=es'),
-    staleTime: 0,   // always fetch fresh — list changes when backend reconnects
-    retry: 1,
-  });
+  } = useInstitutions();
 
   const filtered = (institutions ?? []).filter((bank) =>
     bank.name.toLowerCase().includes(search.toLowerCase()),

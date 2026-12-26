@@ -1,46 +1,22 @@
 ﻿'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { CheckCircle, Loader2, XCircle } from 'lucide-react';
 import Link from 'next/link';
-import { api } from '@/lib/api';
+import { useBankCallback } from '@/hooks/useBankCallback';
+
+/** Back to the page that started the connection (e.g. /settings), or to the dashboard. */
+function returnDestination(): string {
+  const returnTo = sessionStorage.getItem('wallo:banking_return_to') ?? '/dashboard';
+  sessionStorage.removeItem('wallo:banking_return_to');
+  return `${returnTo}?connected=1`;
+}
 
 // useSearchParams must be inside a Suspense boundary in Next.js 14.
 function CallbackContent() {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const code = searchParams.get('code');
-
-  const [status, setStatus] = useState<'loading' | 'success' | 'error'>(
-    code ? 'loading' : 'error',
-  );
-  const [errorMsg, setErrorMsg] = useState<string | null>(
-    code ? null : 'No se recibió el código de autorización del banco.',
-  );
-  const called = useRef(false);
-
-  useEffect(() => {
-    if (!code || called.current) return;
-    called.current = true;
-
-    api
-      .post('/banking/callback', { code })
-      .then(() => {
-        setStatus('success');
-        // Check if the connect flow was initiated from a specific page (e.g. /settings)
-        const returnTo = sessionStorage.getItem('wallo:banking_return_to') ?? '/dashboard';
-        sessionStorage.removeItem('wallo:banking_return_to');
-        const destination = returnTo === '/settings' ? '/settings?connected=1' : returnTo;
-        setTimeout(() => router.replace(destination), 1800);
-      })
-      .catch((err: unknown) => {
-        setStatus('error');
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Error al completar la conexión bancaria.',
-        );
-      });
-  }, [code, router]);
+  const code = useSearchParams().get('code');
+  const { status, errorMsg } = useBankCallback(code, returnDestination);
 
   if (status === 'loading') {
     return (

@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint --cache --cache-strategy content --cache-location node_modules/.cache/eslint/",
+    "test": "node --experimental-strip-types --no-warnings --import ./tests/setup.mjs --test --test-force-exit --test-timeout=20000 \"tests/**/*.test.ts\"",
     "typecheck": "next typegen && tsc --noEmit --incremental false",
     "typecheck:fast": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/tsconfig.tsbuildinfo"
   },

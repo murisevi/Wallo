@@ -17,6 +17,13 @@ export interface User {
 export interface TokenResponse {
   access_token: string;
   token_type: string;
+  user: User;
+}
+
+/** The new account, already logged in. */
+export interface RegisterResponse extends User {
+  access_token: string;
+  token_type: string;
 }
 
 export interface AccountSummary {

@@ -2,34 +2,13 @@
 
 import { useEffect, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { LogOut } from 'lucide-react';
+import { LogOut, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
-import { api } from '@/lib/api';
-import type { Dashboard, TransactionList } from '@/types';
 
-const navLinks: {
-  href: string;
-  label: string;
-  prefetch?: { queryKey: string[]; queryFn: () => Promise<unknown> }[];
-}[] = [
-  {
-    href: '/dashboard',
-    label: 'Dashboard',
-    prefetch: [
-      { queryKey: ['dashboard'], queryFn: () => api.get<Dashboard>('/dashboard/') },
-    ],
-  },
-  {
-    href: '/transactions',
-    label: 'Transacciones',
-    prefetch: [
-      {
-        queryKey: ['transactions', 'page:1', 'pageSize:20'],
-        queryFn: () => api.get<TransactionList>('/transactions/?page=1&page_size=20'),
-      },
-    ],
-  },
+const navLinks = [
+  { href: '/dashboard', label: 'Dashboard' },
+  { href: '/transactions', label: 'Transacciones' },
   { href: '/budgets', label: 'Presupuestos' },
   { href: '/goals', label: 'Objetivos' },
   { href: '/investments', label: 'Inversiones' },
@@ -38,17 +17,15 @@ const navLinks: {
 ];
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
-  const { user, isLoading, isAuthenticated, logout } = useAuth();
+  const { user, status, logout, retry } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
-    if (!isLoading && !isAuthenticated) {
-      router.replace('/login');
-    }
-  }, [isLoading, isAuthenticated, router]);
+    if (status === 'anonymous') router.replace('/login');
+  }, [status, router]);
 
-  if (isLoading) {
+  if (status === 'checking') {
     return (
       <div className="flex min-h-full items-center justify-center">
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#e8f0f8] border-t-[#0060ad]" />
@@ -56,7 +33,31 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!isAuthenticated) return null;
+  if (status === 'anonymous') return null;
+
+  // The session may be fine, so keep it and let the user try again.
+  if (status === 'unreachable') {
+    return (
+      <div className="flex min-h-full flex-1 items-center justify-center px-4 py-16">
+        <div className="w-full max-w-sm rounded-3xl bg-white px-8 py-12 text-center shadow-card-lg">
+          <h1 className="text-base font-bold text-[#303333]">No se pudo conectar con Wallo</h1>
+          <p className="mt-2 text-sm text-[#5d605f]">
+            Tu sesión sigue abierta. Comprueba tu conexión e inténtalo de nuevo.
+          </p>
+          <button
+            onClick={retry}
+            className="mt-6 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all"
+          >
+            <RefreshCw size={14} />
+            Reintentar
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // While the server confirms the session, the page can already ask for its own data:
+  // without a valid token it gets nothing but a 401, which leads to /login.
 
   const initials = user?.name
     ? user.name
@@ -65,7 +66,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         .slice(0, 2)
         .join('')
         .toUpperCase()
-    : '?';
+    : '';
 
   return (
     <div className="flex min-h-full flex-col">
@@ -76,13 +77,12 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-8">
             <span className="text-xl font-extrabold tracking-tight text-[#0060ad]">Wallo</span>
             <nav className="hidden sm:flex items-center gap-1">
-              {navLinks.map(({ href, label, prefetch }) => {
+              {navLinks.map(({ href, label }) => {
                 const isActive = pathname === href || pathname.startsWith(href + '/');
                 return (
                   <NavLinkWithPrefetch
                     key={href}
                     href={href}
-                    prefetchConfig={prefetch}
                     className={`relative px-3 py-4 text-sm font-medium transition-colors ${
                       isActive
                         ? 'text-[#0060ad] after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-[#0060ad] after:rounded-t-full'
@@ -114,13 +114,12 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
         {/* Mobile nav */}
         <div className="flex sm:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4">
-          {navLinks.map(({ href, label, prefetch }) => {
+          {navLinks.map(({ href, label }) => {
             const isActive = pathname === href || pathname.startsWith(href + '/');
             return (
               <NavLinkWithPrefetch
                 key={href}
                 href={href}
-                prefetchConfig={prefetch}
                 className={`shrink-0 whitespace-nowrap px-3 py-2 text-center text-xs font-medium transition-colors ${
                   isActive ? 'text-[#0060ad] border-b-2 border-[#0060ad]' : 'text-[#5d605f]'
                 }`}

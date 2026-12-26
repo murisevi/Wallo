@@ -2,43 +2,35 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { recurringApi } from '@/lib/api';
+import { invalidateAfter } from '@/lib/invalidation';
+import { queries } from '@/lib/queries';
 
 export function useRecurringCharges() {
-  return useQuery({
-    queryKey: ['recurring-charges'],
-    queryFn: () => recurringApi.list(),
-    staleTime: 1000 * 60 * 2,
-  });
+  return useQuery(queries.recurringCharges());
 }
 
 export function useRecurringChargeActions() {
   const queryClient = useQueryClient();
 
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: ['dashboard'] });
-    queryClient.invalidateQueries({ queryKey: ['recurring-charges'] });
+  const onSuccess = () => {
+    void invalidateAfter(queryClient, 'recurringCharges');
   };
 
   const confirm = useMutation({
     mutationFn: (id: string) => recurringApi.confirm(id),
-    onSuccess: invalidate,
+    onSuccess,
   });
 
   const dismiss = useMutation({
     mutationFn: (id: string) => recurringApi.dismiss(id),
-    onSuccess: invalidate,
+    onSuccess,
   });
 
   const setInstallment = useMutation({
     mutationFn: ({ id, total }: { id: string; total: number }) =>
       recurringApi.setInstallment(id, total),
-    onSuccess: invalidate,
+    onSuccess,
   });
 
-  const deny = useMutation({
-    mutationFn: (id: string) => recurringApi.dismiss(id),
-    onSuccess: invalidate,
-  });
-
-  return { confirm, dismiss, setInstallment, deny };
+  return { confirm, dismiss, setInstallment };
 }
