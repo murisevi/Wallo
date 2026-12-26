@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock, create_autospec
 
 import pytest
 from httpx import AsyncClient
 
+from app.banking.client import EnableBankingClient
 from app.banking.router import get_eb_client, get_eb_client_or_none
 from app.main import app
 
@@ -67,12 +68,16 @@ MOCK_BALANCES = [
 
 
 def make_mock_eb_client() -> MagicMock:
-    """Return a MagicMock whose async methods return sandbox-like data."""
-    mock = MagicMock()
-    mock.list_aspsps = AsyncMock(return_value=MOCK_ASPSPS)
-    mock.start_authorization = AsyncMock(return_value=MOCK_AUTH_RESPONSE)
-    mock.create_session = AsyncMock(return_value=MOCK_SESSION_RESPONSE)
-    mock.get_account_balances = AsyncMock(return_value=MOCK_BALANCES)
+    """Return a mock client with the real signatures and sandbox-like data.
+
+    The service swallows sync errors, so a method missing here would go unnoticed.
+    """
+    mock = create_autospec(EnableBankingClient, instance=True)
+    mock.list_aspsps.return_value = MOCK_ASPSPS
+    mock.start_authorization.return_value = MOCK_AUTH_RESPONSE
+    mock.create_session.return_value = MOCK_SESSION_RESPONSE
+    mock.get_account_balances.return_value = MOCK_BALANCES
+    mock.get_all_transactions.return_value = []
     return mock
 
 
@@ -130,9 +135,8 @@ async def test_list_institutions_default_country(
     resp = await client.get("/api/v1/banking/institutions")
     assert resp.status_code == 200
     data = resp.json()
-    assert isinstance(data, list)
-    assert len(data) == 2
-    assert data[0]["name"] == "Mock Bank"
+    # Banks from the API first, then the supplementary Spanish bank it lacks
+    assert [bank["name"] for bank in data] == ["Mock Bank", "BBVA", "Banco Santander"]
     # Verify the client was called with uppercase country code
     override_eb_client.list_aspsps.assert_called_once_with("ES")
 
@@ -142,9 +146,26 @@ async def test_list_institutions_custom_country(
     client: AsyncClient,
     override_eb_client: MagicMock,
 ) -> None:
+    override_eb_client.list_aspsps.return_value = [
+        {"name": "Banco Portugal", "country": "PT"}
+    ]
     resp = await client.get("/api/v1/banking/institutions?country=pt")
     assert resp.status_code == 200
+    # The supplementary bank is Spanish, so it must not appear here
+    assert [bank["name"] for bank in resp.json()] == ["Banco Portugal"]
     override_eb_client.list_aspsps.assert_called_once_with("PT")
+
+
+@pytest.mark.asyncio
+async def test_list_institutions_does_not_repeat_supplementary_bank(
+    client: AsyncClient,
+    override_eb_client: MagicMock,
+) -> None:
+    override_eb_client.list_aspsps.return_value = [
+        {"name": "BANCO SANTANDER", "country": "ES"}
+    ]
+    resp = await client.get("/api/v1/banking/institutions?country=es")
+    assert [bank["name"] for bank in resp.json()] == ["BANCO SANTANDER"]
 
 
 @pytest.mark.asyncio
@@ -244,7 +265,12 @@ async def test_callback_completes_connection(
     assert acc["balance_type"] == "ITAV"
 
     override_eb_client.create_session.assert_called_once_with("oauth-code-xyz")
-    override_eb_client.get_account_balances.assert_called_once_with("acc-uid-001")
+    # The callback does not forward PSU headers, unlike POST /sync
+    override_eb_client.get_account_balances.assert_called_once_with(
+        "acc-uid-001", psu_ip=None, psu_user_agent=None
+    )
+    override_eb_client.get_all_transactions.assert_awaited_once()
+    assert override_eb_client.get_all_transactions.call_args.args == ("acc-uid-001",)
 
 
 @pytest.mark.asyncio
@@ -323,19 +349,36 @@ async def test_sync_balances_updates_accounts(
     )
 
     # Update the mock to return a new balance
-    override_eb_client.get_account_balances = AsyncMock(
-        return_value=[
-            {
-                "balance_type": "ITAV",
-                "amount": Decimal("2500.00"),
-                "currency": "EUR",
-                "reference_date": None,
-            }
-        ]
-    )
+    override_eb_client.get_account_balances.reset_mock()
+    override_eb_client.get_all_transactions.reset_mock()
+    override_eb_client.get_account_balances.return_value = [
+        {
+            "balance_type": "ITAV",
+            "amount": Decimal("2500.00"),
+            "currency": "EUR",
+            "reference_date": None,
+        }
+    ]
 
-    resp = await client.post("/api/v1/banking/sync", headers=headers)
+    resp = await client.post(
+        "/api/v1/banking/sync",
+        headers={
+            **headers,
+            "X-Forwarded-For": "203.0.113.7, 10.0.0.1",
+            "User-Agent": "test-browser",
+        },
+    )
     assert resp.status_code == 204
+
+    # A user-triggered sync forwards the PSU headers in both fetches; without
+    # them Enable Banking applies its limit of 4 fetches per day
+    for fetch in (
+        override_eb_client.get_account_balances,
+        override_eb_client.get_all_transactions,
+    ):
+        fetch.assert_awaited_once_with(
+            "acc-uid-001", psu_ip="203.0.113.7", psu_user_agent="test-browser"
+        )
 
     # Verify updated balance is reflected
     resp = await client.get("/api/v1/banking/accounts", headers=headers)
@@ -367,19 +410,28 @@ async def test_disconnect_bank(client: AsyncClient, override_eb_client) -> None:
     # Accounts exist
     resp = await client.get("/api/v1/banking/accounts", headers=headers)
     assert len(resp.json()) == 1
-    resp.json()[0]["id"]  # referenced later in comments
 
-    # Find the connection_id via the account — we need to query it separately.
-    # POST /connect returns authorization_id; for the delete we need connection id.
-    # Re-use the connect endpoint to get the authorization_id, then look up via DB.
-    # For this test we can delete via the list endpoint workaround:
-    # We'll just confirm the 404 path when we use a random UUID.
-    fake_id = str(uuid.uuid4())
+    # An unknown id is rejected and leaves the connection alone
     resp = await client.delete(
-        f"/api/v1/banking/connections/{fake_id}",
+        f"/api/v1/banking/connections/{uuid.uuid4()}",
         headers=headers,
     )
     assert resp.status_code == 404
+
+    # Same flow as the settings page: list the connections, delete by id
+    resp = await client.get("/api/v1/banking/connections", headers=headers)
+    (connection,) = resp.json()
+    assert connection["status"] == "active"
+    assert connection["accounts_count"] == 1
+    resp = await client.delete(
+        f"/api/v1/banking/connections/{connection['id']}",
+        headers=headers,
+    )
+    assert resp.status_code == 204
+
+    for path in ("connections", "accounts"):
+        resp = await client.get(f"/api/v1/banking/{path}", headers=headers)
+        assert resp.json() == []
 
 
 @pytest.mark.asyncio
@@ -394,43 +446,14 @@ async def test_disconnect_bank_requires_auth(client: AsyncClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_balance_priority_itav_over_clbd(
-    client: AsyncClient, override_eb_client
-) -> None:
-    """ITAV should be selected even when CLBD appears first in the list."""
-    override_eb_client.get_account_balances = AsyncMock(
-        return_value=[
-            {"balance_type": "CLBD", "amount": Decimal("500.00"), "currency": "EUR"},
-            {"balance_type": "ITAV", "amount": Decimal("750.00"), "currency": "EUR"},
-        ]
-    )
-    token = await register_and_login(client)
-    headers = auth(token)
-    await client.post(
-        "/api/v1/banking/connect",
-        json={"bank_name": "Mock Bank", "bank_country": "ES"},
-        headers=headers,
-    )
-    resp = await client.post(
-        "/api/v1/banking/callback",
-        json={"code": "code-priority"},
-        headers=headers,
-    )
-    assert resp.json()[0]["balance_amount"] == "750.00"
-    assert resp.json()[0]["balance_type"] == "ITAV"
-
-
-@pytest.mark.asyncio
 async def test_balance_priority_xpcd_over_clbd(
     client: AsyncClient, override_eb_client
 ) -> None:
     """XPCD should win when ITAV is absent."""
-    override_eb_client.get_account_balances = AsyncMock(
-        return_value=[
-            {"balance_type": "CLBD", "amount": Decimal("400.00"), "currency": "EUR"},
-            {"balance_type": "XPCD", "amount": Decimal("420.00"), "currency": "EUR"},
-        ]
-    )
+    override_eb_client.get_account_balances.return_value = [
+        {"balance_type": "CLBD", "amount": Decimal("400.00"), "currency": "EUR"},
+        {"balance_type": "XPCD", "amount": Decimal("420.00"), "currency": "EUR"},
+    ]
     token = await register_and_login(client)
     headers = auth(token)
     await client.post(
@@ -453,8 +476,8 @@ async def test_balance_fetch_failure_does_not_abort_connection(
     """If balance fetch fails, the account is still created (balance = null)."""
     from app.banking.exceptions import EnableBankingAPIError
 
-    override_eb_client.get_account_balances = AsyncMock(
-        side_effect=EnableBankingAPIError(503, "Service Unavailable")
+    override_eb_client.get_account_balances.side_effect = EnableBankingAPIError(
+        503, "Service Unavailable"
     )
     token = await register_and_login(client)
     headers = auth(token)

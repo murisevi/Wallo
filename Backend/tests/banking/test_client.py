@@ -1,6 +1,8 @@
 """Tests for EnableBankingClient using mocked HTTP responses."""
 
+from collections.abc import AsyncGenerator, Generator
 from decimal import Decimal
+from functools import partial
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -14,10 +16,9 @@ from app.banking.exceptions import (
 )
 
 
-@pytest.fixture
-def mock_key(tmp_path):
-    """Create a fake PEM key file for testing (not used for real signing)."""
-    # Generate a real RSA key so PyJWT can sign with it
+@pytest.fixture(scope="module")
+def mock_key(tmp_path_factory):
+    """Create a throwaway RSA key so PyJWT can sign (read-only, so shared)."""
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -27,19 +28,54 @@ def mock_key(tmp_path):
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.NoEncryption(),
     )
-    key_file = tmp_path / "test.pem"
+    key_file = tmp_path_factory.mktemp("keys") / "test.pem"
     key_file.write_bytes(pem)
     return str(key_file)
 
 
+def _refuse_network(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"Unexpected HTTP request: {request.method} {request.url}")
+
+
 @pytest.fixture
-def client(mock_key):
-    """Create an EnableBankingClient with mocked config."""
-    with patch("app.banking.client.settings") as mock_settings:
+async def client(mock_key) -> AsyncGenerator[EnableBankingClient, None]:
+    """Create an EnableBankingClient with mocked config and no network access.
+
+    The explicit transport also avoids loading the TLS certificates for every
+    test, which is by far the slowest part of building the client.
+    """
+    offline_http = partial(
+        httpx.AsyncClient, transport=httpx.MockTransport(_refuse_network)
+    )
+    with (
+        patch("app.banking.client.settings") as mock_settings,
+        patch("app.banking.client.httpx.AsyncClient", new=offline_http),
+    ):
         mock_settings.enable_banking_app_id = "test-app-id"
         mock_settings.enable_banking_private_key_path = mock_key
         c = EnableBankingClient()
-    return c
+    async with c:
+        yield c
+
+
+@pytest.fixture
+def timeline(client) -> Generator[MagicMock, None, None]:
+    """Record HTTP requests and retry waits, in order, without really waiting."""
+    recorder = MagicMock()
+    recorder.request = AsyncMock()
+    recorder.sleep = AsyncMock()
+    client._http.request = recorder.request
+    with patch("app.banking.client.asyncio.sleep", new=recorder.sleep):
+        yield recorder
+
+
+def _steps(timeline: MagicMock) -> list[object]:
+    """Return "request" for each request and the seconds of each wait, in order."""
+    return [
+        entry.args[0] if entry[0] == "sleep" else "request"
+        for entry in timeline.mock_calls
+        if entry[0] in ("request", "sleep")
+    ]
 
 
 def _mock_response(
@@ -264,31 +300,43 @@ async def test_auth_error_raises(client):
 
 
 @pytest.mark.asyncio
-async def test_rate_limit_retries_then_raises(client):
-    resp_429 = _mock_response(
+async def test_rate_limit_retries_then_raises(client, timeline):
+    # 7 differs from both the default (5) and the 5xx backoff (1, 2)
+    timeline.request.return_value = _mock_response(
         429,
         text="Too many requests",
-        headers={"retry-after": "1"},
+        headers={"retry-after": "7"},
     )
-    client._http.request = AsyncMock(return_value=resp_429)
 
     with pytest.raises(EnableBankingRateLimitError) as exc_info:
         await client.list_aspsps("ES")
 
-    assert exc_info.value.retry_after == 1
-    assert client._http.request.call_count == 3  # MAX_RETRIES
+    assert exc_info.value.retry_after == 7
+    # MAX_RETRIES requests, waiting Retry-After between them but not at the end
+    assert _steps(timeline) == ["request", 7, "request", 7, "request"]
 
 
 @pytest.mark.asyncio
-async def test_server_error_retries_then_raises(client):
-    resp_500 = _mock_response(500, text="Internal Server Error")
-    client._http.request = AsyncMock(return_value=resp_500)
+async def test_server_error_retries_then_raises(client, timeline):
+    timeline.request.return_value = _mock_response(500, text="Internal Server Error")
 
     with pytest.raises(EnableBankingAPIError) as exc_info:
         await client.list_aspsps("ES")
 
     assert exc_info.value.status_code == 500
-    assert client._http.request.call_count == 3
+    # Exponential backoff between attempts, none after the last one
+    assert _steps(timeline) == ["request", 1.0, "request", 2.0, "request"]
+
+
+@pytest.mark.asyncio
+async def test_server_error_recovers_on_retry(client, timeline):
+    timeline.request.side_effect = [
+        _mock_response(503, text="Service Unavailable"),
+        _mock_response(200, {"aspsps": [{"name": "BBVA", "country": "ES"}]}),
+    ]
+
+    assert await client.list_aspsps("ES") == [{"name": "BBVA", "country": "ES"}]
+    assert _steps(timeline) == ["request", 1.0, "request"]
 
 
 @pytest.mark.asyncio
@@ -306,7 +354,7 @@ async def test_client_error_no_retry(client):
 # ── JWT generation ───────────────────────────────────────────────────────────
 
 
-def test_jwt_generation(client):
+async def test_jwt_generation(client):
     """Verify the JWT can be generated and has correct headers."""
     import jwt as pyjwt
 

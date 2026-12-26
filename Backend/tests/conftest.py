@@ -1,8 +1,12 @@
-import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Iterator
+from functools import cache, partial
+from pathlib import Path
+from typing import Any
 
+import bcrypt
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.database import Base
@@ -13,6 +17,9 @@ from app.main import app
 # For full integration tests, point at a real PostgreSQL test database.
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
+# These tests exercise real authentication, so they keep the production bcrypt cost.
+AUTH_TESTS_DIR = Path(__file__).parent / "auth"
+
 engine_test = create_async_engine(TEST_DATABASE_URL, echo=False)
 TestSessionLocal = async_sessionmaker(
     bind=engine_test,
@@ -21,20 +28,45 @@ TestSessionLocal = async_sessionmaker(
 )
 
 
-@pytest.fixture(scope="session")
-def event_loop():
-    loop = asyncio.new_event_loop()
-    yield loop
-    loop.close()
+@cache
+def _schema_script() -> str:
+    """Return the DDL of every model, generated once per test run."""
+    template = create_engine("sqlite://")
+    with template.begin() as conn:
+        Base.metadata.create_all(conn)
+        statements = conn.scalars(
+            text("SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid")
+        ).all()
+    template.dispose()
+    return ";\n".join(statements) + ";"
+
+
+@event.listens_for(engine_test.sync_engine, "connect")
+def _create_schema(dbapi_connection: Any, _record: Any) -> None:
+    """Create the tables on connect, so tests without database access pay nothing."""
+    script = _schema_script()
+    dbapi_connection.run_async(lambda conn: conn.executescript(script))
 
 
 @pytest.fixture(autouse=True)
-async def setup_db():
-    async with engine_test.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+async def setup_db() -> AsyncGenerator[None, None]:
+    """Give each test its own empty database.
+
+    The in-memory database lives as long as its single connection. Dropping that
+    connection discards all data, and keeps its asyncio lock from leaking into the
+    next test, which runs on a different event loop.
+    """
     yield
-    async with engine_test.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+    await engine_test.dispose()
+
+
+@pytest.fixture(autouse=True)
+def fast_password_hashing(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Use bcrypt's minimum cost where a user is only a means to get a token."""
+    with pytest.MonkeyPatch.context() as patch:
+        if AUTH_TESTS_DIR not in request.path.parents:
+            patch.setattr(bcrypt, "gensalt", partial(bcrypt.gensalt, rounds=4))
+        yield
 
 
 async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
