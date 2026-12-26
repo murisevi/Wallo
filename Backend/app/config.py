@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -37,6 +38,18 @@ class Settings(BaseSettings):
 
     # ── Redis (optional for MVP) ──────────────────────────────────────────────
     redis_url: str = "redis://localhost:6379/0"
+
+    # ── Investments (Interactive Brokers) ─────────────────────────────────────
+    # Fernet key that encrypts the users' Flex tokens. Connecting needs it.
+    investments_encryption_key: str = ""
+    # "sandbox" serves a synthetic portfolio and never contacts IBKR.
+    ibkr_flex_environment: Literal["production", "sandbox"] = "production"
+    ibkr_backfill_max_years: int = 5
+    # Optional: without it, the comparison with the benchmark is hidden.
+    tiingo_api_token: str = ""
+    investments_benchmark_symbol: str = "URTH"
+    # Annual rate, as a fraction, for the Sharpe and Sortino ratios.
+    investments_risk_free_rate: float = 0.02
 
     def check_enable_banking(self) -> None:
         """Log warnings if Enable Banking credentials look misconfigured."""
