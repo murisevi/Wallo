@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
+import threading
 import uuid
 
 from sqlalchemy import or_, select, update
@@ -47,35 +49,49 @@ BLOCKED_MERCHANT_KEYS: frozenset[str] = frozenset(
 )
 
 _categorizer: TransactionCategorizer | None = None
+_categorizer_lock = threading.Lock()
 
 
 def get_categorizer() -> TransactionCategorizer:
-    """Return the process-level ML categoriser, loading it from disk on first call."""
+    """Return the process-level ML categoriser, loading it from disk on first call.
+
+    The first call also imports scikit-learn (seconds, not milliseconds), so async
+    code must make it from a worker thread.
+    """
     global _categorizer
-    if _categorizer is None:
-        try:
-            _categorizer = TransactionCategorizer.load()
-        except FileNotFoundError:
-            logger.warning(
-                "No trained model found. Run scripts/train_base_model.py first. "
-                "Categorisation will be skipped until a model is available."
-            )
-            _categorizer = TransactionCategorizer()
-        except Exception as exc:
-            logger.warning(
-                "Could not load trained categorisation model (%s). "
-                "Categorisation will skip ML until the model is retrained.",
-                exc,
-            )
-            _categorizer = TransactionCategorizer()
-    return _categorizer
+    categorizer = _categorizer
+    if categorizer is None:
+        with _categorizer_lock:
+            categorizer = _categorizer
+            if categorizer is None:
+                categorizer = _load_categorizer()
+                _categorizer = categorizer
+    return categorizer
+
+
+def _load_categorizer() -> TransactionCategorizer:
+    """Load the model from disk, or an untrained categoriser if that fails."""
+    try:
+        return TransactionCategorizer.load()
+    except FileNotFoundError:
+        logger.warning(
+            "No trained model found. Run scripts/train_base_model.py first. "
+            "Categorisation will be skipped until a model is available."
+        )
+    except Exception as exc:
+        logger.warning(
+            "Could not load trained categorisation model (%s). "
+            "Categorisation will skip ML until the model is retrained.",
+            exc,
+        )
+    return TransactionCategorizer()
 
 
 def reload_categorizer() -> None:
     """Force a reload of the model from disk (call after retraining)."""
     global _categorizer
-    _categorizer = None
-    get_categorizer()
+    with _categorizer_lock:
+        _categorizer = _load_categorizer()
 
 
 async def categorize_transaction(
@@ -200,6 +216,8 @@ async def categorize_transaction(
             )
             return transaction
 
+    if _categorizer is None:
+        await asyncio.to_thread(get_categorizer)
     categorizer = get_categorizer()
     if categorizer.is_trained:
         if hasattr(categorizer, "predict_with_margin"):

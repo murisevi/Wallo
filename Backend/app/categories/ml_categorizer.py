@@ -4,6 +4,10 @@ Uses calibrated logistic regression over short-text and transaction metadata
 features. The public ``predict`` API stays compatible with the original
 implementation while ``predict_with_margin`` exposes top-k ambiguity to the
 categorization service.
+
+pandas and scikit-learn are imported inside the methods that need them: they are
+by far the heaviest dependencies of the backend and most processes never reach the
+ML layer. Keep them out of the module level.
 """
 
 from __future__ import annotations
@@ -11,18 +15,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
-
-import joblib
-import numpy as np
-import pandas as pd
-from sklearn.calibration import CalibratedClassifierCV
-from sklearn.compose import ColumnTransformer
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score
-from sklearn.model_selection import StratifiedKFold, cross_val_score
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, LabelEncoder, OneHotEncoder
+from typing import TYPE_CHECKING
 
 from app.categories.mcc_mapping import normalize_mcc
 from app.categories.seed import DEFAULT_CATEGORIES
@@ -31,6 +24,12 @@ from app.categories.text_cleaner import (
     detect_transaction_type,
     extract_merchant_key,
 )
+
+if TYPE_CHECKING:
+    import pandas as pd
+    from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import LabelEncoder
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +58,7 @@ class TransactionCategorizer:
 
     def __init__(self) -> None:
         self.pipeline: Pipeline | CalibratedClassifierCV | None = None
-        self.label_encoder: LabelEncoder = LabelEncoder()
+        self.label_encoder: LabelEncoder | None = None
         self._is_trained = False
 
     @property
@@ -78,8 +77,23 @@ class TransactionCategorizer:
         Optional columns such as ``bank_transaction_code`` and
         ``merchant_category_code`` are used when present.
         """
+        import pandas as pd
+        from sklearn.calibration import CalibratedClassifierCV
+        from sklearn.compose import ColumnTransformer
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.metrics import accuracy_score
+        from sklearn.model_selection import StratifiedKFold, cross_val_score
+        from sklearn.pipeline import Pipeline
+        from sklearn.preprocessing import (
+            FunctionTransformer,
+            LabelEncoder,
+            OneHotEncoder,
+        )
+
         del test_size  # kept for backwards-compatible call sites
         prepared = self._prepare_frame(df)
+        self.label_encoder = LabelEncoder()
         y = self.label_encoder.fit_transform(prepared["category"])
 
         text_char = TfidfVectorizer(
@@ -232,8 +246,11 @@ class TransactionCategorizer:
         merchant_category_code: str | None = None,
     ) -> tuple[str, float, float]:
         """Predict category plus top1-top2 probability margin."""
-        if not self._is_trained or self.pipeline is None:
+        if not self._is_trained or self.pipeline is None or self.label_encoder is None:
             raise RuntimeError("Model not trained. Call train() or load() first.")
+
+        import numpy as np
+        import pandas as pd
 
         X = self._feature_columns(
             self._prepare_frame(
@@ -286,6 +303,9 @@ class TransactionCategorizer:
         """Persist model and label encoder to disk."""
         if not self._is_trained or self.pipeline is None:
             raise RuntimeError("Nothing to save - model has not been trained.")
+
+        import joblib
+
         model_path = model_path or MODEL_PATH
         encoder_path = encoder_path or ENCODER_PATH
         model_path.parent.mkdir(parents=True, exist_ok=True)
@@ -309,6 +329,8 @@ class TransactionCategorizer:
                 "Run scripts/train_base_model.py first."
             )
 
+        import joblib
+
         instance = cls()
         instance.pipeline = joblib.load(model_path)
         instance.label_encoder = joblib.load(encoder_path)
@@ -317,6 +339,9 @@ class TransactionCategorizer:
         return instance
 
     def _prepare_frame(self, df: pd.DataFrame) -> pd.DataFrame:
+        import numpy as np
+        import pandas as pd
+
         prepared = df.copy()
         prepared["description"] = prepared["description"].fillna("").astype(str)
         prepared["amount"] = pd.to_numeric(

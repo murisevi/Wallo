@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import pandas as pd
 from sqlalchemy import create_engine, text
 
 from app.categories.ml_categorizer import TransactionCategorizer
@@ -54,6 +53,10 @@ def retrain_model() -> dict:
     Returns:
         dict with training metrics (accuracy, cv_mean, cv_std, n_samples, n_classes).
     """
+    # Imported here so the endpoint pays for it in its worker thread, not in the
+    # event loop.
+    import pandas as pd
+
     # ── 1. Base CSV ────────────────────────────────────────────────────────────
     base_df = pd.read_csv(BASE_DATA_PATH)
     logger.info("Base training data: %d rows", len(base_df))
