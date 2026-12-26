@@ -53,8 +53,8 @@ async def dismiss_charge(
 ) -> None:
     """Dismiss a recurring charge (user has unsubscribed).
     The charge will not reappear after future syncs."""
-    await svc.dismiss(db, current_user.id, charge_id)
-    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    if await svc.dismiss(db, current_user.id, charge_id):
+        await commit_and_invalidate_dashboard(db, redis, current_user.id)
 
 
 @router.patch("/{charge_id}/installment", response_model=RecurringChargeResponse)
@@ -85,5 +85,5 @@ async def delete_charge(
     redis: RedisClient,
 ) -> None:
     """Permanently delete a recurring charge (deny - not a real recurring payment)."""
-    await svc.delete(db, current_user.id, charge_id)
-    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    if await svc.delete(db, current_user.id, charge_id):
+        await commit_and_invalidate_dashboard(db, redis, current_user.id)

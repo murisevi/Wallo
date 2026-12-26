@@ -194,6 +194,7 @@ async def test_foreign_charge_and_its_owners_cache_are_untouched(
     assert resp.status_code == (404 if status_code == 200 else 204)
     assert await _committed(sessions, charge_id) == INITIAL
     assert user.cache_key not in redis.deleted
+    assert other.cache_key not in redis.deleted
     assert user.cache_key in redis.store
 
 

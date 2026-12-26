@@ -14,7 +14,8 @@ from app.auth.service import (
     register_user,
     update_user_profile,
 )
-from app.dependencies import CurrentUser, DbSession
+from app.core.cache import commit_and_invalidate_dashboard
+from app.dependencies import CurrentUser, DbSession, RedisClient
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -50,7 +51,13 @@ async def get_profile(current_user: CurrentUser, db: DbSession) -> UserProfileRe
 
 @router.patch("/profile", response_model=UserProfileResponse)
 async def patch_profile(
-    body: UserProfileUpdate, current_user: CurrentUser, db: DbSession
+    body: UserProfileUpdate,
+    current_user: CurrentUser,
+    db: DbSession,
+    redis: RedisClient,
 ) -> UserProfileResponse:
     """Update name, email, or currency for the authenticated user."""
-    return await update_user_profile(db, current_user.id, body)
+    profile = await update_user_profile(db, current_user.id, body)
+    if body.currency is not None:
+        await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return profile

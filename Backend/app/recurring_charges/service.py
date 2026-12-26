@@ -194,13 +194,14 @@ async def confirm(
     return RecurringChargeResponse.model_validate(rc)
 
 
-async def dismiss(db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID) -> None:
+async def dismiss(db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID) -> bool:
     """User dismisses a charge (e.g. unsubscribed). Detection will skip it."""
     rc = await get_by_id(db, user_id, charge_id)
     if rc is None:
-        return
+        return False
     rc.status = "dismissed"
     await db.flush()
+    return True
 
 
 async def set_installment(
@@ -216,10 +217,11 @@ async def set_installment(
     return RecurringChargeResponse.model_validate(rc)
 
 
-async def delete(db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID) -> None:
+async def delete(db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID) -> bool:
     """User denies a charge — permanently remove the row."""
     rc = await get_by_id(db, user_id, charge_id)
     if rc is None:
-        return
+        return False
     await db.delete(rc)
     await db.flush()
+    return True

@@ -8,7 +8,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from app.dependencies import CurrentUser, DbSession
+from app.core.cache import commit_and_invalidate_dashboard
+from app.dependencies import CurrentUser, DbSession, RedisClient
 from app.transactions.schemas import (
     TransactionCategoryUpdate,
     TransactionListResponse,
@@ -74,14 +75,17 @@ async def patch_transaction_category(
     body: TransactionCategoryUpdate,
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
 ) -> TransactionResponse:
     """Update the category of a single transaction.
 
     Pass ``category_id: null`` to clear the current category.
     """
-    return await update_transaction_category(
+    txn = await update_transaction_category(
         db=db,
         user_id=current_user.id,
         transaction_id=transaction_id,
         data=body,
     )
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return txn

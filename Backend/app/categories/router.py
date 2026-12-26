@@ -18,7 +18,8 @@ from app.categories.schemas import (
     CategoryResponse,
     RecategorizeResponse,
 )
-from app.dependencies import CurrentUser, DbSession
+from app.core.cache import commit_and_invalidate_dashboard
+from app.dependencies import CurrentUser, DbSession, RedisClient
 
 # One-thread executor so training never blocks the event loop
 _retrain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="retrain")
@@ -62,6 +63,7 @@ async def correct_transaction_category(
     data: CategoryCorrectionRequest,
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
 ) -> CategoryCorrectionResponse:
     """Correct the category for a transaction (active-learning feedback loop).
 
@@ -74,13 +76,15 @@ async def correct_transaction_category(
         transaction_id=transaction_id,
         new_category_id=data.category_id,
     )
-    return CategoryCorrectionResponse(
+    response = CategoryCorrectionResponse(
         transaction_id=transaction.id,
         old_category_id=None,  # correct_category does not return the old value
         new_category_id=transaction.category_id,  # type: ignore[arg-type]
         confidence_score=transaction.confidence_score or 1.0,
         also_updated=also_updated,
     )
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return response
 
 
 @router.post("/suggestions/accept", response_model=AcceptSuggestionsResponse)
@@ -88,6 +92,7 @@ async def accept_category_suggestions(
     data: AcceptSuggestionsRequest,
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
 ) -> AcceptSuggestionsResponse:
     """Accept suggested categories in bulk via the active-learning path."""
     summary = await service.accept_suggestions(
@@ -95,6 +100,7 @@ async def accept_category_suggestions(
         user_id=current_user.id,
         transaction_ids=data.transaction_ids,
     )
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
     return AcceptSuggestionsResponse(**summary)
 
 
@@ -102,6 +108,7 @@ async def accept_category_suggestions(
 async def recategorize_transactions(
     current_user: CurrentUser,
     db: DbSession,
+    redis: RedisClient,
 ) -> RecategorizeResponse:
     """Re-run the categorization cascade on all non-manually-corrected transactions.
 
@@ -111,6 +118,7 @@ async def recategorize_transactions(
     summary = await service.recategorize_all_transactions(
         db=db, user_id=current_user.id
     )
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
     return RecategorizeResponse(**summary)
 
 

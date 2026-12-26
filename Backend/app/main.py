@@ -1,6 +1,6 @@
 import logging
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -46,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.info("Default categories ready (%d categories)", len(mapping))
 
     # Redis — optional cache layer (app continues without it if unavailable)
+    redis_client = None
     try:
         import redis.asyncio as aioredis  # type: ignore[import-untyped]
 
@@ -60,6 +61,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         app.state.redis = redis_client
         logger.info("Redis cache connected")
     except Exception as exc:
+        if redis_client is not None:
+            with suppress(Exception):
+                await redis_client.aclose()
         # Type only: the message can include the Redis URL or credentials.
         logger.warning("Redis unavailable — cache disabled: %s", type(exc).__name__)
         app.state.redis = None
@@ -97,7 +101,7 @@ from app.budgets.router import router as budgets_router  # noqa: E402
 from app.categories.router import router as categories_router  # noqa: E402
 from app.dashboard.router import router as dashboard_router  # noqa: E402
 from app.goals.router import router as goals_router  # noqa: E402
-from app.recurring_charges.router import (
+from app.recurring_charges.router import (  # noqa: E402
     router as recurring_charges_router,
 )
 from app.reports.router import router as reports_router  # noqa: E402
