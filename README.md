@@ -181,8 +181,7 @@ source .venv/bin/activate
 Install dependencies:
 
 ```bash
-pip install -r requirements.txt
-pip install pytest pytest-asyncio pytest-cov ruff
+pip install -r requirements-dev.txt
 ```
 
 Apply migrations and start FastAPI:
@@ -222,22 +221,41 @@ URL in Enable Banking if you are going to test the bank connection in this mode.
 
 ## Useful Commands
 
-Backend:
+Fast checks, for feedback while editing. They do not replace the full checks:
+
+| From the repo root | Without `make` |
+| --- | --- |
+| `make test-backend-fast T=tests/goals` | `cd Backend`, then `pytest tests/goals` |
+| `make typecheck-fast` | `cd frontend`, then `npm run typecheck:fast` |
+
+`T` accepts any pytest path or test ID, relative to `Backend/`. The fast type
+check reuses a cache in `node_modules/.cache/tsc/` and does not regenerate the
+Next.js route types.
+
+Full checks, before considering a change done:
+
+| From the repo root | Without `make` |
+| --- | --- |
+| `make test-backend` | `cd Backend`, then `pytest tests/ -v --cov=app` |
+| `make lint-backend` | `cd Backend`, then `ruff check app/ tests/` |
+| `make format-check` | `cd Backend`, then `ruff format --check app/ tests/` |
+| `make typecheck` | `cd frontend`, then `npm run typecheck` |
+| `make lint-frontend` | `cd frontend`, then `npm run lint` |
+| - | `cd frontend`, then `npm run build` |
+
+`make -k lint` runs both linters and the format check without modifying files,
+and shows every report even if one fails. `make format` applies the
+Ruff fixes and formatting to the backend sources.
+
+These `make` targets run on your machine, not in Docker, because the images do
+not include the test tools. Activate the backend virtual environment first or
+pass an absolute path with `PYTHON=/path/to/python`. Relative interpreter
+paths resolve from `Backend/`. The frontend has no automated tests yet.
+
+Migrations, from `Backend/`:
 
 ```bash
-cd Backend
-pytest tests/ -v --cov=app
-ruff check app/ tests/
-ruff format app/ tests/
 alembic upgrade head
-```
-
-Frontend:
-
-```bash
-cd frontend
-npm run lint
-npm run build
 ```
 
 Docker:
@@ -249,6 +267,19 @@ docker compose logs -f frontend
 docker compose run --rm backend alembic current
 docker compose run --rm backend alembic upgrade head
 ```
+
+## Continuous Integration
+
+`.github/workflows/ci.yml` runs on pull requests, on pushes to `main`, and on
+manual dispatch. Two jobs run in parallel and need no secrets:
+
+- Backend (Python 3.12): the full pytest suite on in-memory SQLite.
+- Frontend (Node 22): `npm ci`, `npm run lint`, and `npm run build`, which also
+  type-checks.
+
+A new push to a pull request cancels its previous run; runs on `main` are never
+cancelled. Ruff is not part of CI yet because the code base has existing
+findings, so run `make lint-backend` and `make format-check` locally.
 
 ## Main Environment Variables
 

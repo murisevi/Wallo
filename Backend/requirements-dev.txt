@@ -1,0 +1,8 @@
+-r requirements.txt
+
+# Tests and linting only; the Docker image does not install this file.
+aiosqlite
+pytest
+pytest-asyncio
+pytest-cov
+ruff

@@ -50,12 +50,13 @@ export function BudgetDonutChart({ budgets, totalSpent }: BudgetDonutChartProps)
   // Build dash segments: each circle overlays the full track with its own
   // dasharray+dashoffset so only its arc is visible.
   let cumulativeArc = 0;
-  const segments = chartData.map((d) => {
+  const segments = [];
+  for (const d of chartData) {
     const arc = (d.value / total) * circumference;
     const dashOffset = circumference - cumulativeArc;
+    segments.push({ ...d, arc, dashOffset });
     cumulativeArc += arc;
-    return { ...d, arc, dashOffset };
-  });
+  }
 
   return (
     <div className="relative flex items-center justify-center" style={{ width: SIZE, height: SIZE }}>
