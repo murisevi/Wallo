@@ -1,6 +1,6 @@
 """Reads the stored statements and turns them into what the API returns.
 
-Each request loads the user's rows once, in a ``Book``, and computes from there.
+Each request loads once the rows it needs, in a ``Book``, and computes from there.
 They are some 1,250 daily values at most, so there is no cache.
 """
 
@@ -10,11 +10,12 @@ import uuid
 from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from enum import Flag, auto
 from itertools import pairwise
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, null, select, union_all
@@ -46,6 +47,7 @@ from app.investments.schemas import (
     AllocationSlice,
     BenchmarkComparison,
     BrokerCheck,
+    CashflowsResponse,
     CostsResponse,
     CountryWithholding,
     IncomeResponse,
@@ -59,6 +61,7 @@ from app.investments.schemas import (
     PerformancePoint,
     PerformanceResponse,
     Period,
+    PortfolioResponse,
     PositionResponse,
     UpcomingDividend,
 )
@@ -97,20 +100,77 @@ _ASSET_LABELS = {
 }
 
 
+class Need(Flag):
+    """Optional parts of a ``Book``. Values and cash movements are always loaded."""
+
+    NOTHING_ELSE = 0
+    TRADES = auto()
+    POSITIONS = auto()
+    ACCRUALS = auto()
+    ALL = TRADES | POSITIONS | ACCRUALS
+
+
+class Movement(NamedTuple):
+    """What the calculations use of a cash movement."""
+
+    report_date: date
+    kind: str
+    amount: Decimal
+    fx_rate_to_base: Decimal
+    conid: str | None
+    symbol: str | None
+    issuer_country: str | None
+
+
+class Trade(NamedTuple):
+    """What the calculations use of a trade."""
+
+    report_date: date
+    conid: str
+    currency: str
+    fx_rate_to_base: Decimal
+    commission: Decimal
+    commission_currency: str
+    taxes: Decimal
+    realized_pnl: Decimal
+
+
 @dataclass(frozen=True)
 class Book:
-    """Everything stored about the investments of one user."""
+    """What is stored about the investments of one user."""
 
     accounts: Sequence[InvestmentAccount]
     base_currency: str
     # Added over accounts, oldest first.
     values: dict[date, Decimal]
     cash_by_day: dict[date, Decimal]
-    movements: Sequence[InvestmentCashMovement]
-    trades: Sequence[InvestmentTrade]
-    positions: Sequence[InvestmentPosition]
-    accruals: Sequence[InvestmentDividendAccrual]
+    movements: Sequence[Movement]
     fx: FxRates
+    loaded: Need
+    _trades: Sequence[Trade] = ()
+    _positions: Sequence[InvestmentPosition] = ()
+    _accruals: Sequence[InvestmentDividendAccrual] = ()
+    _points: list[NavPoint] = field(default_factory=list)
+
+    # A part that was not loaded must fail: it would look like an empty portfolio.
+    def _require(self, part: Need) -> None:
+        if part not in self.loaded:
+            raise RuntimeError(f"The book was loaded without {part.name}")
+
+    @property
+    def trades(self) -> Sequence[Trade]:
+        self._require(Need.TRADES)
+        return self._trades
+
+    @property
+    def positions(self) -> Sequence[InvestmentPosition]:
+        self._require(Need.POSITIONS)
+        return self._positions
+
+    @property
+    def accruals(self) -> Sequence[InvestmentDividendAccrual]:
+        self._require(Need.ACCRUALS)
+        return self._accruals
 
     @property
     def report_date(self) -> date:
@@ -122,12 +182,14 @@ class Book:
 
     def points(self, after: date | None = None) -> list[NavPoint]:
         """Daily values with their flows, from the last one up to ``after``."""
-        flows = (
-            (m.report_date, m.amount * m.fx_rate_to_base)
-            for m in self.movements
-            if m.kind in CONTRIBUTION_KINDS
-        )
-        points = metrics.attach_flows(self.values, flows)
+        if not self._points:
+            flows = (
+                (m.report_date, m.amount * m.fx_rate_to_base)
+                for m in self.movements
+                if m.kind in CONTRIBUTION_KINDS
+            )
+            self._points.extend(metrics.attach_flows(self.values, flows))
+        points = self._points
         if after is None:
             return points
         start = bisect_right([p.day for p in points], after)
@@ -155,7 +217,7 @@ async def _nothing_to_show(db: AsyncSession, user_id: uuid.UUID) -> HTTPExceptio
     )
 
 
-async def load_book(db: AsyncSession, user_id: uuid.UUID) -> Book:
+async def load_book(db: AsyncSession, user_id: uuid.UUID, need: Need) -> Book:
     """Load the user's rows. Raises 404 if there is nothing to show yet."""
     accounts = (
         await db.scalars(
@@ -163,53 +225,73 @@ async def load_book(db: AsyncSession, user_id: uuid.UUID) -> Book:
         )
     ).all()
     navs = (
-        await db.scalars(
-            select(InvestmentNavSnapshot)
+        await db.execute(
+            select(
+                InvestmentNavSnapshot.report_date,
+                func.sum(InvestmentNavSnapshot.total),
+                func.sum(InvestmentNavSnapshot.cash),
+            )
             .where(InvestmentNavSnapshot.user_id == user_id)
+            .group_by(InvestmentNavSnapshot.report_date)
             .order_by(InvestmentNavSnapshot.report_date)
         )
     ).all()
     if not accounts or not navs:
         raise await _nothing_to_show(db, user_id)
 
-    values: defaultdict[date, Decimal] = defaultdict(Decimal)
-    cash_by_day: defaultdict[date, Decimal] = defaultdict(Decimal)
-    for nav in navs:
-        values[nav.report_date] += nav.total
-        cash_by_day[nav.report_date] += nav.cash
+    movements = await db.execute(
+        select(*(getattr(InvestmentCashMovement, name) for name in Movement._fields))
+        .where(InvestmentCashMovement.user_id == user_id)
+        .order_by(InvestmentCashMovement.report_date)
+    )
+    base_currency = accounts[0].base_currency
+    fx = FxRates(base_currency)
+    trades: list[Trade] = []
+    if Need.TRADES in need:
+        rows = await db.execute(
+            select(*(getattr(InvestmentTrade, name) for name in Trade._fields))
+            .where(InvestmentTrade.user_id == user_id)
+            .order_by(InvestmentTrade.report_date)
+        )
+        trades = [Trade._make(row) for row in rows]
+        # The rate of each trade is stored with it. Only commissions paid in
+        # another currency need the daily ones.
+        await load_fx_rates(
+            db,
+            user_id,
+            fx,
+            {t.commission_currency for t in trades if _needs_daily_rate(t)},
+        )
 
     return Book(
         accounts=accounts,
-        base_currency=accounts[0].base_currency,
-        values=dict(values),
-        cash_by_day=dict(cash_by_day),
-        movements=(
-            await db.scalars(
-                select(InvestmentCashMovement)
-                .where(InvestmentCashMovement.user_id == user_id)
-                .order_by(InvestmentCashMovement.report_date)
-            )
-        ).all(),
-        trades=(
-            await db.scalars(
-                select(InvestmentTrade)
-                .where(InvestmentTrade.user_id == user_id)
-                .order_by(InvestmentTrade.report_date)
-            )
-        ).all(),
-        positions=await _current_positions(db, user_id),
-        accruals=(
-            await db.scalars(
-                select(InvestmentDividendAccrual)
-                .where(InvestmentDividendAccrual.user_id == user_id)
-                .order_by(
-                    InvestmentDividendAccrual.pay_date.nulls_last(),
-                    InvestmentDividendAccrual.symbol,
-                )
-            )
-        ).all(),
-        fx=await load_fx_rates(db, user_id, accounts[0].base_currency),
+        base_currency=base_currency,
+        values={day: total for day, total, _ in navs},
+        cash_by_day={day: cash for day, _, cash in navs},
+        movements=[Movement._make(row) for row in movements],
+        fx=fx,
+        loaded=need,
+        _trades=trades,
+        _positions=(
+            await _current_positions(db, user_id) if Need.POSITIONS in need else ()
+        ),
+        _accruals=(await _accruals(db, user_id) if Need.ACCRUALS in need else ()),
     )
+
+
+async def _accruals(
+    db: AsyncSession, user_id: uuid.UUID
+) -> Sequence[InvestmentDividendAccrual]:
+    return (
+        await db.scalars(
+            select(InvestmentDividendAccrual)
+            .where(InvestmentDividendAccrual.user_id == user_id)
+            .order_by(
+                InvestmentDividendAccrual.pay_date.nulls_last(),
+                InvestmentDividendAccrual.symbol,
+            )
+        )
+    ).all()
 
 
 async def _current_positions(
@@ -235,13 +317,6 @@ async def _current_positions(
             )
         )
     ).all()
-
-
-async def load_nav_points(
-    db: AsyncSession, user_id: uuid.UUID, period: Period
-) -> list[NavPoint]:
-    book = await load_book(db, user_id)
-    return _period_points(book, period)
 
 
 # ── Periods ───────────────────────────────────────────────────────────────────
@@ -277,7 +352,8 @@ def _period_points(book: Book, period: Period) -> list[NavPoint]:
 async def get_overview(
     db: AsyncSession, user_id: uuid.UUID, period: Period
 ) -> OverviewResponse:
-    return build_overview(await load_book(db, user_id), period)
+    book = await load_book(db, user_id, Need.TRADES | Need.POSITIONS)
+    return build_overview(book, period)
 
 
 def build_overview(book: Book, period: Period) -> OverviewResponse:
@@ -333,7 +409,7 @@ class _Dividends:
     def net(self) -> Decimal:
         return self.gross - self.withheld
 
-    def add(self, movement: InvestmentCashMovement) -> None:
+    def add(self, movement: Movement) -> None:
         amount = movement.amount * movement.fx_rate_to_base
         if movement.kind in DIVIDEND_KINDS:
             self.gross += amount
@@ -341,9 +417,7 @@ class _Dividends:
             self.withheld -= amount
 
 
-def _dividend_movements(
-    book: Book, after: date, until: date
-) -> list[InvestmentCashMovement]:
+def _dividend_movements(book: Book, after: date, until: date) -> list[Movement]:
     """Dividends and their tax. Tax withheld on interest names no security."""
     return [
         m
@@ -353,7 +427,7 @@ def _dividend_movements(
     ]
 
 
-def _sum_dividends(movements: Iterable[InvestmentCashMovement]) -> _Dividends:
+def _sum_dividends(movements: Iterable[Movement]) -> _Dividends:
     total = _Dividends()
     for movement in movements:
         total.add(movement)
@@ -367,7 +441,7 @@ def _last_months(day: date) -> list[date]:
 
 
 async def get_income(db: AsyncSession, user_id: uuid.UUID) -> IncomeResponse:
-    return build_income(await load_book(db, user_id))
+    return build_income(await load_book(db, user_id, Need.POSITIONS | Need.ACCRUALS))
 
 
 def build_income(book: Book) -> IncomeResponse:
@@ -490,9 +564,13 @@ def _costs_by_entry(book: Book, after: date) -> Iterator[tuple[date, _Costs]]:
             yield m.report_date, _Costs(interest_paid=amount)
 
 
-def _commission(book: Book, trade: InvestmentTrade) -> Decimal:
+def _needs_daily_rate(trade: Trade) -> bool:
+    return trade.commission_currency != trade.currency
+
+
+def _commission(book: Book, trade: Trade) -> Decimal:
     rate: Decimal | None = trade.fx_rate_to_base
-    if trade.commission_currency != trade.currency:
+    if _needs_daily_rate(trade):
         rate = book.fx.last_known(trade.commission_currency, trade.report_date)
     if rate is None:
         logger.warning("Commission left out: no rate for its currency")
@@ -518,7 +596,17 @@ def _cost_ratio(book: Book, paid: Decimal) -> float | None:
 
 
 async def get_costs(db: AsyncSession, user_id: uuid.UUID) -> CostsResponse:
-    return build_costs(await load_book(db, user_id))
+    return build_costs(await load_book(db, user_id, Need.TRADES))
+
+
+async def get_cashflows(db: AsyncSession, user_id: uuid.UUID) -> CashflowsResponse:
+    """Income and costs together, which are shown on the same page."""
+    book = await load_book(db, user_id, Need.ALL)
+    return CashflowsResponse(
+        base_currency=book.base_currency,
+        income=build_income(book),
+        costs=build_costs(book),
+    )
 
 
 def build_costs(book: Book) -> CostsResponse:
@@ -591,10 +679,16 @@ async def get_activity(
     ).where(InvestmentCashMovement.user_id == user_id)
     entries = union_all(trades, movements).subquery()
 
-    total = await db.scalar(select(func.count()).select_from(entries)) or 0
-    if not total and not await db.scalar(
-        select(InvestmentAccount.id).where(InvestmentAccount.user_id == user_id)
-    ):
+    base_currency = (
+        select(InvestmentAccount.base_currency)
+        .where(InvestmentAccount.user_id == user_id)
+        .limit(1)
+        .scalar_subquery()
+    )
+    total, currency = (
+        await db.execute(select(func.count(), base_currency).select_from(entries))
+    ).one()
+    if currency is None:
         raise await _nothing_to_show(db, user_id)
     rows = await db.execute(
         select(entries)
@@ -604,6 +698,7 @@ async def get_activity(
         .limit(page_size)
     )
     return ActivityPage(
+        base_currency=currency,
         items=[
             ActivityItem(
                 kind=row.kind,
@@ -631,7 +726,7 @@ async def get_activity(
 async def get_performance(
     db: AsyncSession, user_id: uuid.UUID, period: Period
 ) -> PerformanceResponse:
-    book = await load_book(db, user_id)
+    book = await load_book(db, user_id, Need.NOTHING_ELSE)
     return build_performance(book, period, await _benchmark_prices(db, user_id, book))
 
 
@@ -645,6 +740,7 @@ async def _benchmark_prices(
         book.base_currency,
         min(book.values),
         book.report_date,
+        book.fx,
     )
 
 
@@ -665,6 +761,7 @@ def build_performance(
     index = _return_index(points, returns)
     benchmark = _benchmark_index(list(index), prices)
     return PerformanceResponse(
+        base_currency=book.base_currency,
         period_from=points[0].day,
         period_to=points[-1].day,
         twr=twr,
@@ -814,7 +911,7 @@ def _broker_check(book: Book) -> BrokerCheck | None:
 
 
 async def get_positions(db: AsyncSession, user_id: uuid.UUID) -> list[PositionResponse]:
-    return build_positions(await load_book(db, user_id))
+    return build_positions(await load_book(db, user_id, Need.TRADES | Need.POSITIONS))
 
 
 def build_positions(book: Book) -> list[PositionResponse]:
@@ -873,11 +970,26 @@ def _positive_assets(book: Book) -> Decimal:
 
 
 async def get_allocation(db: AsyncSession, user_id: uuid.UUID) -> AllocationResponse:
-    return build_allocation(await load_book(db, user_id))
+    book = await load_book(db, user_id, Need.TRADES | Need.POSITIONS)
+    return build_allocation(book, build_positions(book))
 
 
-def build_allocation(book: Book) -> AllocationResponse:
-    held = [p for p in build_positions(book) if p.value_base > 0]
+async def get_portfolio(db: AsyncSession, user_id: uuid.UUID) -> PortfolioResponse:
+    """Positions and their allocation together, which are shown on the same page."""
+    book = await load_book(db, user_id, Need.TRADES | Need.POSITIONS)
+    positions = build_positions(book)
+    return PortfolioResponse(
+        base_currency=book.base_currency,
+        positions=positions,
+        allocation=build_allocation(book, positions),
+    )
+
+
+def build_allocation(
+    book: Book, positions: Sequence[PositionResponse]
+) -> AllocationResponse:
+    """``positions`` are those of ``build_positions``."""
+    held = [p for p in positions if p.value_base > 0]
     invested = float(sum((p.value_base for p in held), _ZERO))
     concentration = metrics.concentration(
         [float(p.value_base) / invested for p in held]
@@ -945,20 +1057,21 @@ def _slices(
 
 
 async def get_insights(db: AsyncSession, user_id: uuid.UUID) -> list[Insight]:
-    book = await load_book(db, user_id)
+    book = await load_book(db, user_id, Need.ALL)
     prices = await _benchmark_prices(db, user_id, book)
     token_expires_at = await db.scalar(
         select(BrokerConnection.token_expires_at).where(
             BrokerConnection.user_id == user_id
         )
     )
+    positions = build_positions(book)
     return build_insights(
         InsightContext(
             today=_now().date(),
             overview=build_overview(book, "1y"),
             performance_1y=build_performance(book, "1y", prices),
-            positions=build_positions(book),
-            allocation=build_allocation(book),
+            positions=positions,
+            allocation=build_allocation(book, positions),
             income=build_income(book),
             costs=build_costs(book),
             cash_history=[

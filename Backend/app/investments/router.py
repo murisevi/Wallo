@@ -21,6 +21,7 @@ from app.investments.benchmark import BenchmarkProvider
 from app.investments.schemas import (
     ActivityPage,
     AllocationResponse,
+    CashflowsResponse,
     CostsResponse,
     IncomeResponse,
     Insight,
@@ -30,6 +31,7 @@ from app.investments.schemas import (
     OverviewResponse,
     PerformanceResponse,
     Period,
+    PortfolioResponse,
     PositionResponse,
 )
 from app.investments.sync import run_sync
@@ -100,7 +102,7 @@ async def connect_endpoint(
     session_factory: SessionFactoryDep,
     background_tasks: BackgroundTasks,
 ) -> InvestmentConnectionResponse:
-    connection = await service.connect(db, client, current_user.id, data)
+    connection, requested = await service.connect(db, client, current_user.id, data)
     background_tasks.add_task(
         run_sync,
         session_factory,
@@ -108,6 +110,7 @@ async def connect_endpoint(
         connection.id,
         redis=redis,
         benchmark=benchmark,
+        requested=requested,
     )
     return connection
 
@@ -184,6 +187,13 @@ async def allocation_endpoint(
     return await portfolio.get_allocation(db, current_user.id)
 
 
+@router.get("/portfolio", response_model=PortfolioResponse)
+async def portfolio_endpoint(
+    current_user: CurrentUser, db: DbSession
+) -> PortfolioResponse:
+    return await portfolio.get_portfolio(db, current_user.id)
+
+
 @router.get("/income", response_model=IncomeResponse)
 async def income_endpoint(current_user: CurrentUser, db: DbSession) -> IncomeResponse:
     return await portfolio.get_income(db, current_user.id)
@@ -192,6 +202,13 @@ async def income_endpoint(current_user: CurrentUser, db: DbSession) -> IncomeRes
 @router.get("/costs", response_model=CostsResponse)
 async def costs_endpoint(current_user: CurrentUser, db: DbSession) -> CostsResponse:
     return await portfolio.get_costs(db, current_user.id)
+
+
+@router.get("/cashflows", response_model=CashflowsResponse)
+async def cashflows_endpoint(
+    current_user: CurrentUser, db: DbSession
+) -> CashflowsResponse:
+    return await portfolio.get_cashflows(db, current_user.id)
 
 
 @router.get("/activity", response_model=ActivityPage)

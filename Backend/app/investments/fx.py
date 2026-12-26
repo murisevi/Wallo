@@ -2,6 +2,7 @@
 
 import uuid
 from bisect import bisect_right
+from collections.abc import Iterable
 from datetime import date
 from decimal import Decimal
 
@@ -17,6 +18,10 @@ class FxRates:
     def __init__(self, base_currency: str) -> None:
         self._base_currency = base_currency
         self._by_currency: dict[str, tuple[list[date], list[Decimal]]] = {}
+
+    def missing(self, currencies: Iterable[str]) -> set[str]:
+        """Those whose rates have not been loaded. The base currency needs none."""
+        return set(currencies) - self._by_currency.keys() - {self._base_currency}
 
     def add(self, currency: str, day: date, rate: Decimal) -> None:
         """Days must arrive in order."""
@@ -39,13 +44,21 @@ class FxRates:
 
 
 async def load_fx_rates(
-    db: AsyncSession, user_id: uuid.UUID, base_currency: str
-) -> FxRates:
-    fx = FxRates(base_currency)
-    for row in await db.scalars(
-        select(InvestmentFxRate)
-        .where(InvestmentFxRate.user_id == user_id)
+    db: AsyncSession, user_id: uuid.UUID, fx: FxRates, currencies: Iterable[str]
+) -> None:
+    """Add to ``fx`` the rates of the given currencies that it does not have yet."""
+    missing = fx.missing(currencies)
+    if not missing:
+        return
+    rows = await db.execute(
+        select(
+            InvestmentFxRate.currency, InvestmentFxRate.rate_date, InvestmentFxRate.rate
+        )
+        .where(
+            InvestmentFxRate.user_id == user_id,
+            InvestmentFxRate.currency.in_(missing),
+        )
         .order_by(InvestmentFxRate.rate_date)
-    ):
-        fx.add(row.currency, row.rate_date, row.rate)
-    return fx
+    )
+    for currency, day, rate in rows:
+        fx.add(currency, day, rate)

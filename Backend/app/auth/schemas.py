@@ -46,3 +46,12 @@ class UserProfileResponse(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"  # noqa: S105
+    # Saves the client a request for the profile right after logging in.
+    user: UserResponse
+
+
+class RegisterResponse(UserResponse):
+    """The new user, already logged in."""
+
+    access_token: str
+    token_type: str = "bearer"  # noqa: S105

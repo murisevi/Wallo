@@ -1,0 +1,276 @@
+"""The reports are aggregated in SQL. They must match a row-by-row calculation."""
+
+from __future__ import annotations
+
+import csv
+import random
+import uuid
+from collections import defaultdict
+from collections.abc import AsyncGenerator
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.models import User
+from app.auth.service import create_access_token
+from app.banking.models import BankAccount, BankConnection
+from app.categories.models import Category
+from app.categories.seed import NON_SPENDING_CATEGORIES
+from app.reports import service
+from app.reports.schemas import CategorySpending, PeriodEnum
+from app.transactions.models import Transaction
+from tests.conftest import TestSessionLocal, engine_test
+from tests.dashboard.test_dashboard_queries import record_queries
+
+TODAY = date.today()
+BALANCE = Decimal("5432.10")
+CASES = [
+    (PeriodEnum.week, TODAY),
+    (PeriodEnum.month, TODAY),
+    (PeriodEnum.month, date(TODAY.year - 1, 2, 28)),
+    (PeriodEnum.quarter, TODAY),
+    (PeriodEnum.year, TODAY),
+    (PeriodEnum.year, date(TODAY.year - 1, 6, 1)),
+    (PeriodEnum.month, date(TODAY.year + 1, 1, 1)),
+]
+
+
+@dataclass
+class Row:
+    day: date
+    amount: Decimal
+    category: str | None
+    payer: str
+
+
+@dataclass
+class Books:
+    user_id: uuid.UUID
+    rows: list[Row]
+
+    def between(self, start: date, end: date) -> list[Row]:
+        return [row for row in self.rows if start <= row.day <= end]
+
+
+@pytest.fixture
+async def db() -> AsyncGenerator[AsyncSession, None]:
+    async with TestSessionLocal() as session:
+        yield session
+
+
+@pytest.fixture
+async def books(db: AsyncSession) -> Books:
+    """Two years of movements, plus others that no report may count."""
+    rng = random.Random(7)  # noqa: S311 - repeatable test data
+    names = ["Ocio", "Nómina", "Ropa", *sorted(NON_SPENDING_CATEGORIES)]
+    categories = [Category(name=name, icon="x", type="expense") for name in names]
+    users = [
+        User(email=f"{i}-{uuid.uuid4()}@example.com", name="T", hashed_password="x")  # noqa: S106
+        for i in range(2)
+    ]
+    db.add_all([*categories, *users])
+    await db.flush()
+
+    accounts = []
+    for user, state in [
+        (users[0], "active"),
+        (users[0], "disconnected"),
+        (users[1], "active"),
+    ]:
+        connection = BankConnection(
+            user_id=user.id, bank_name="B", bank_country="ES", status=state
+        )
+        db.add(connection)
+        await db.flush()
+        account = BankAccount(
+            user_id=user.id,
+            connection_id=connection.id,
+            external_uid=uuid.uuid4().hex,
+            currency="EUR",
+            iban="ES00",
+            balance_amount=BALANCE,
+        )
+        db.add(account)
+        accounts.append(account)
+    await db.flush()
+
+    rows: list[Row] = []
+    for account in accounts:
+        for i in range(600):
+            category = rng.choice([None, *categories])
+            amount = Decimal(rng.randint(-20000, 15000)).scaleb(-2)
+            row = Row(
+                day=TODAY + timedelta(days=rng.randint(-760, 45)),
+                amount=Decimal("0.00") if i % 97 == 0 else amount,
+                category=category.name if category else None,
+                payer=rng.choice(["Acme", "Pagador " + "largo " * 9, "Vecino"]),
+            )
+            db.add(
+                Transaction(
+                    user_id=account.user_id,
+                    account_id=account.id,
+                    amount=row.amount,
+                    currency="EUR",
+                    date=row.day,
+                    description=row.payer,
+                    category_id=category.id if category else None,
+                    credit_debit_indicator="CRDT" if row.amount > 0 else "DBIT",
+                    status="BOOK",
+                )
+            )
+            if account is accounts[0]:
+                rows.append(row)
+    await db.commit()
+    return Books(users[0].id, rows)
+
+
+def by_label(items: list[tuple[str, Decimal]]) -> dict[str, Decimal]:
+    totals: dict[str, Decimal] = defaultdict(Decimal)
+    for label, amount in items:
+        totals[label] += amount
+    return dict(totals)
+
+
+def amounts(categories: list[CategorySpending]) -> dict[str, Decimal]:
+    return {item.name: item.amount for item in categories}
+
+
+@pytest.mark.parametrize(("period", "ref"), CASES)
+async def test_overview_matches_the_row_by_row_calculation(
+    db: AsyncSession, books: Books, period: PeriodEnum, ref: date
+) -> None:
+    start, end = service._get_date_range(period, ref)
+    counted = [
+        row
+        for row in books.between(start, end)
+        if row.category not in NON_SPENDING_CATEGORIES
+    ]
+
+    result = await service.get_overview(db, books.user_id, period, ref)
+
+    expected = by_label(
+        [(r.category or "Sin categoría", -r.amount) for r in counted if r.amount < 0]
+    )
+    assert amounts(result.spending.categories) == expected
+    assert result.spending.total_spending == sum(expected.values(), Decimal(0))
+    ranking = [item.amount for item in result.spending.categories]
+    assert ranking == sorted(ranking, reverse=True)
+
+    expected = by_label(
+        [(r.category or "Ingresos", r.amount) for r in counted if r.amount > 0]
+    )
+    assert amounts(result.income.categories) == expected
+    assert result.income.total_income == sum(expected.values(), Decimal(0))
+
+    buckets = service._ordered_buckets(start, end, period)
+    limits = [first for _, first in buckets[1:]] + [end + timedelta(days=1)]
+    settled = [row for row in books.rows if start <= row.day <= TODAY]
+    opening = BALANCE - sum((row.amount for row in settled), Decimal(0))
+    assert result.balance.start_balance == opening
+    points = zip(
+        buckets,
+        limits,
+        result.income_vs_expenses.data_points,
+        result.balance.data_points,
+        strict=True,
+    )
+    for (label, first), limit, flow, balance in points:
+        inside = [row.amount for row in counted if first <= row.day < limit]
+        assert flow.label == balance.label == label
+        assert flow.income == sum((a for a in inside if a > 0), Decimal(0))
+        assert flow.expenses == sum((-a for a in inside if a < 0), Decimal(0))
+        until = sum((row.amount for row in settled if row.day < limit), Decimal(0))
+        assert balance.balance == opening + until
+
+
+async def test_single_reports_agree_with_the_overview(
+    db: AsyncSession, books: Books
+) -> None:
+    args = (db, books.user_id, PeriodEnum.quarter, TODAY)
+    overview = await service.get_overview(*args)
+
+    assert overview.spending == await service.get_spending_by_category(*args)
+    assert overview.income == await service.get_income_by_category(*args)
+    assert overview.income_vs_expenses == await service.get_income_vs_expenses(*args)
+    assert overview.balance == await service.get_balance_evolution(*args)
+
+
+async def test_cashflow_adds_up_like_the_sankey_links(
+    db: AsyncSession, books: Books
+) -> None:
+    args = (db, books.user_id, PeriodEnum.year, TODAY)
+    rows = books.between(*service._get_date_range(PeriodEnum.year, TODAY))
+
+    cashflow = await service.get_cashflow(*args)
+    sankey = await service.get_cashflow_sankey(*args)
+
+    long_name = "Pagador " + "largo " * 9
+    income = by_label([(r.payer, r.amount) for r in rows if r.amount > 0])
+    income[long_name[:37] + "…"] = income.pop(long_name)
+    assert {item.label: item.amount for item in cashflow.income} == income
+    # Unlike the category report, the diagram includes money moved to the broker.
+    assert {item.label: item.amount for item in cashflow.expenses} == by_label(
+        [(r.category or "Sin categoría", -r.amount) for r in rows if r.amount < 0]
+    )
+
+    links = by_label([(link.source, link.value) for link in sankey.links])
+    for label, amount in income.items():
+        # Each link is rounded to cents.
+        rounding = Decimal("0.005") * len(cashflow.expenses)
+        assert abs(links[f"income_{label}"] - amount) <= rounding
+
+
+async def test_cashflow_is_empty_without_expenses(
+    db: AsyncSession, books: Books
+) -> None:
+    args = (db, books.user_id, PeriodEnum.month, date(2001, 1, 1))
+    assert (await service.get_cashflow(*args)).model_dump() == {
+        "income": [],
+        "expenses": [],
+    }
+    assert (await service.get_cashflow_sankey(*args)).nodes == []
+
+
+async def test_csv_contains_every_movement(db: AsyncSession, books: Books) -> None:
+    content = await service.export_transactions_csv(
+        db, books.user_id, PeriodEnum.year, TODAY
+    )
+    header, *lines = csv.reader(content)
+    rows = books.between(*service._get_date_range(PeriodEnum.year, TODAY))
+
+    assert header[0] == "Fecha"
+    assert [line[0] for line in lines] == sorted(line[0] for line in lines)
+    assert sorted((line[0], line[1], line[2], line[4]) for line in lines) == sorted(
+        (r.day.isoformat(), r.payer, r.category or "Sin categoría", str(r.amount))
+        for r in rows
+    )
+
+
+async def test_overview_endpoint_cost_and_isolation(
+    client: AsyncClient, books: Books
+) -> None:
+    async def get(user_id: uuid.UUID, path: str) -> dict[str, object]:
+        token = create_access_token({"sub": str(user_id)})
+        response = await client.get(
+            f"/api/v1/reports/{path}?period=quarter",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert response.status_code == 200
+        body: dict[str, object] = response.json()
+        return body
+
+    with record_queries(engine_test) as log:
+        body = await get(books.user_id, "overview")
+    # Authentication, the aggregation and the current balance.
+    assert len(log.statements) == 3
+    assert set(body) == {"spending", "income", "income_vs_expenses", "balance"}
+
+    async with TestSessionLocal() as db:
+        stranger = User(email="s@example.com", name="S", hashed_password="x")  # noqa: S106
+        db.add(stranger)
+        await db.commit()
+    assert await get(stranger.id, "cashflow") == {"income": [], "expenses": []}

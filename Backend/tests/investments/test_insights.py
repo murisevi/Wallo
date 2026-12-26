@@ -64,6 +64,7 @@ def _overview(**values: Any) -> OverviewResponse:
 
 def _performance(**values: Any) -> PerformanceResponse:
     return PerformanceResponse(
+        base_currency="EUR",
         **{
             "period_from": date(2025, 12, 25),
             "period_to": REPORT_DATE,
@@ -90,7 +91,7 @@ def _performance(**values: Any) -> PerformanceResponse:
             "series": [],
             "monthly": [],
             **values,
-        }
+        },
     )
 
 

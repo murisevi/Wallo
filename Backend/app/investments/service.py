@@ -28,7 +28,12 @@ from app.investments.schemas import (
     InvestmentConnectionResponse,
     InvestmentConnectionUpdate,
 )
-from app.investments.sync import claim_sync, latest_window, needs_sync
+from app.investments.sync import (
+    RequestedStatement,
+    claim_sync,
+    latest_window,
+    needs_sync,
+)
 
 BROKER = "ibkr"
 
@@ -103,17 +108,26 @@ def _encrypt(token: str) -> str:
         ) from None
 
 
-async def _check_credentials(client: FlexSource, token: str, query_id: str) -> None:
-    """Reject what IBKR rejects. If IBKR is down, the sync will find out later."""
+async def _check_credentials(
+    client: FlexSource, token: str, query_id: str
+) -> RequestedStatement | None:
+    """Reject what IBKR rejects. If IBKR is down, the sync will find out later.
+
+    The only way to check them is to ask for a statement. It is the one the first sync
+    needs, so it is returned for that.
+    """
     start, end = latest_window(_now().date())
     try:
-        await client.request_statement(token, query_id, start, end, attempts=1)
+        reference = await client.request_statement(
+            token, query_id, start, end, attempts=1
+        )
     except FlexCredentialsError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=exc.user_message
         ) from None
     except (FlexTemporaryError, FlexNoDataError):
-        return
+        return None
+    return RequestedStatement(start, end, reference)
 
 
 async def get_connection(
@@ -128,12 +142,15 @@ async def connect(
     client: FlexSource,
     user_id: uuid.UUID,
     data: InvestmentConnectionCreate,
-) -> InvestmentConnectionResponse:
-    """Save the connection with its first sync claimed. Commits."""
+) -> tuple[InvestmentConnectionResponse, RequestedStatement | None]:
+    """Save the connection with its first sync claimed. Commits.
+
+    Also returns the statement already requested, for that sync.
+    """
     if await _find(db, user_id) is not None:
         raise _already_connected()
     token_encrypted = _encrypt(data.token)
-    await _check_credentials(client, data.token, data.query_id)
+    requested = await _check_credentials(client, data.token, data.query_id)
 
     conn = BrokerConnection(
         id=uuid.uuid4(),
@@ -152,7 +169,7 @@ async def connect(
         # Another request connected the account while IBKR was answering this one.
         await db.rollback()
         raise _already_connected() from None
-    return _to_response(conn)
+    return _to_response(conn), requested
 
 
 async def update_connection(

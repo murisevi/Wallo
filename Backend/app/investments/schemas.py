@@ -116,6 +116,7 @@ class BenchmarkComparison(BaseModel):
 
 
 class PerformanceResponse(BaseModel):
+    base_currency: str
     period_from: date
     period_to: date
     twr: float | None
@@ -172,6 +173,12 @@ class AllocationResponse(BaseModel):
     by_country: list[AllocationSlice]
     concentration: Concentration | None
     borrowed_cash: Money
+
+
+class PortfolioResponse(BaseModel):
+    base_currency: str
+    positions: list[PositionResponse]
+    allocation: AllocationResponse
 
 
 # ── Income, costs and activity ────────────────────────────────────────────────
@@ -247,6 +254,12 @@ class CostsResponse(BaseModel):
     monthly: list[MonthlyCost]
 
 
+class CashflowsResponse(BaseModel):
+    base_currency: str
+    income: IncomeResponse
+    costs: CostsResponse
+
+
 class ActivityItem(BaseModel):
     # "buy", "sell" or the kind of cash movement.
     kind: str
@@ -261,6 +274,7 @@ class ActivityItem(BaseModel):
 
 
 class ActivityPage(BaseModel):
+    base_currency: str
     items: list[ActivityItem]
     total: int
     page: int

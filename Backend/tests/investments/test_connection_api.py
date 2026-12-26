@@ -111,6 +111,19 @@ async def test_rejected_credentials_are_not_saved(
     assert (await user_client.get("/connection")).json() is None
 
 
+async def test_first_sync_uses_the_statement_that_checked_the_credentials(
+    user_client: AsyncClient, flex: ScriptedFlex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "ibkr_backfill_max_years", 0)
+
+    await user_client.post("/connection", json=CREDENTIALS)
+    assert (await user_client.get("/overview")).status_code == 200
+    assert len(flex.requested) == 1
+
+    await user_client.post("/sync")
+    assert len(flex.requested) == 2
+
+
 @pytest.mark.parametrize("code", [1009, 1003])
 async def test_ibkr_down_still_saves_the_connection(
     user_client: AsyncClient, flex: ScriptedFlex, code: int

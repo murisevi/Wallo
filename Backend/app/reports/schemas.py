@@ -73,3 +73,24 @@ class IncomeByCategoryResponse(BaseModel):
     period: str
     total_income: Decimal
     categories: list[CategorySpending]
+
+
+class ReportsOverviewResponse(BaseModel):
+    """The reports of one period that share the same aggregation."""
+
+    spending: SpendingByCategoryResponse
+    income: IncomeByCategoryResponse
+    income_vs_expenses: IncomeVsExpensesResponse
+    balance: BalanceEvolutionResponse
+
+
+class CashflowItem(BaseModel):
+    label: str
+    amount: Decimal
+
+
+class CashflowResponse(BaseModel):
+    """Income by payer and expenses by category, each with the largest first."""
+
+    income: list[CashflowItem]
+    expenses: list[CashflowItem]

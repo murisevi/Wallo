@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import calendar
 import uuid
+from collections.abc import Collection
 from datetime import date
 from decimal import Decimal
 
@@ -52,23 +53,28 @@ def _date_range_for_month(month: int, year: int) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, last_day)
 
 
-async def _amount_spent_for_category(
+async def _amount_spent_by_category(
     db: AsyncSession,
     user_id: uuid.UUID,
-    category_id: uuid.UUID,
+    category_ids: Collection[uuid.UUID],
     month: int,
     year: int,
-) -> Decimal:
-    """Sum DBIT transactions assigned to the given category for the given month/year.
+) -> dict[uuid.UUID, Decimal]:
+    """Sum DBIT transactions of the month for each given category, in one query.
 
-    Transactions from disconnected bank connections are excluded.
-    Matches on the category_id FK set by the ML categorization pipeline.
+    Transactions from disconnected bank connections are excluded. Matches on the
+    category_id FK set by the ML categorization pipeline. Categories without
+    spending are missing from the result.
     """
+    if not category_ids:
+        return {}
     start, end = _date_range_for_month(month, year)
 
     stmt = (
-        select(func.coalesce(func.sum(func.abs(Transaction.amount)), Decimal("0")))
-        .select_from(Transaction)
+        select(
+            Transaction.category_id,
+            func.sum(func.abs(Transaction.amount, type_=Transaction.amount.type)),
+        )
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .where(
@@ -77,11 +83,25 @@ async def _amount_spent_for_category(
             Transaction.date >= start,
             Transaction.date <= end,
             BankConnection.status != "disconnected",
-            Transaction.category_id == category_id,
+            Transaction.category_id.in_(category_ids),
         )
+        .group_by(Transaction.category_id)
     )
-    result = await db.execute(stmt)
-    return result.scalar_one() or Decimal("0")
+    rows = (await db.execute(stmt)).all()
+    # "or": a zero total keeps the plain "0" the API has always returned.
+    return {category_id: spent or Decimal("0") for category_id, spent in rows}
+
+
+async def _amount_spent_for_category(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    category_id: uuid.UUID,
+    month: int,
+    year: int,
+) -> Decimal:
+    """Spending of a single category. See ``_amount_spent_by_category``."""
+    spent = await _amount_spent_by_category(db, user_id, [category_id], month, year)
+    return spent.get(category_id, Decimal("0"))
 
 
 async def _total_spent_for_period(
@@ -224,13 +244,16 @@ async def get_monthly_summary(
         .order_by(Category.name)
     )
     rows = (await db.execute(stmt)).all()
+    spent_by_category = await _amount_spent_by_category(
+        db, user_id, [budget.category_id for budget, _, _ in rows], month, year
+    )
 
     budget_responses: list[BudgetResponse] = []
     total_limit = Decimal("0")
     total_spent = Decimal("0")
 
     for budget, cat_name, cat_icon in rows:
-        spent = await _amount_spent_for_category(db, user_id, budget.category_id, month, year)
+        spent = spent_by_category.get(budget.category_id, Decimal("0"))
         limit = Decimal(str(budget.amount_limit))
         pct = float((spent / limit) * 100) if limit > 0 else 0.0
 
@@ -398,29 +421,35 @@ async def find_copy_source(
 
     Searches back up to max_lookback months. Returns None if nothing is found.
     """
-    m, y = target_month, target_year
-    for _ in range(max_lookback):
-        if m == 1:
-            m, y = 12, y - 1
-        else:
-            m -= 1
-        count_stmt = select(func.count(Budget.id)).where(
-            Budget.user_id == user_id,
-            Budget.month == m,
-            Budget.year == y,
+    # Months counted from year 0, so that the window can cross a new year.
+    target = target_year * 12 + target_month
+    period = Budget.year * 12 + Budget.month
+    stmt = (
+        select(
+            Budget.month,
+            Budget.year,
+            func.count(Budget.id),
+            func.sum(Budget.amount_limit),
         )
-        count = (await db.execute(count_stmt)).scalar_one()
-        if count > 0:
-            total_stmt = select(
-                func.coalesce(func.sum(Budget.amount_limit), Decimal("0"))
-            ).where(
-                Budget.user_id == user_id,
-                Budget.month == m,
-                Budget.year == y,
-            )
-            total = (await db.execute(total_stmt)).scalar_one() or Decimal("0")
-            return CopySourceResponse(month=m, year=y, budget_count=count, total_limit=total)
-    return None
+        .where(
+            Budget.user_id == user_id,
+            period < target,
+            period >= target - max_lookback,
+        )
+        .group_by(Budget.year, Budget.month)
+        .order_by(Budget.year.desc(), Budget.month.desc())
+        .limit(1)
+    )
+    row = (await db.execute(stmt)).one_or_none()
+    if row is None:
+        return None
+    month, year, count, total = row
+    return CopySourceResponse(
+        month=month,
+        year=year,
+        budget_count=count,
+        total_limit=total,
+    )
 
 
 async def copy_previous_month(

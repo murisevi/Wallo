@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.investments.demo import DemoBenchmarkProvider
-from app.investments.fx import load_fx_rates
+from app.investments.fx import FxRates, load_fx_rates
 from app.investments.models import BenchmarkPrice
 
 logger = logging.getLogger(__name__)
@@ -126,14 +126,18 @@ async def load_benchmark(
     base_currency: str,
     start: date,
     end: date,
+    fx: FxRates | None = None,
 ) -> dict[date, Decimal]:
     """Prices in the user's base currency, at the last known rate of each day.
 
     The first ones are from some days before ``start``, which may be a holiday.
+    ``fx`` avoids loading again the rates that the caller already has.
     """
     prices = (
-        await db.scalars(
-            select(BenchmarkPrice)
+        await db.execute(
+            select(
+                BenchmarkPrice.price_date, BenchmarkPrice.close, BenchmarkPrice.currency
+            )
             .where(
                 BenchmarkPrice.symbol == symbol,
                 BenchmarkPrice.price_date.between(start - MAX_PRICE_AGE, end),
@@ -141,10 +145,11 @@ async def load_benchmark(
             .order_by(BenchmarkPrice.price_date)
         )
     ).all()
-    fx = await load_fx_rates(db, user_id, base_currency)
+    fx = fx or FxRates(base_currency)
+    await load_fx_rates(db, user_id, fx, {currency for _, _, currency in prices})
     converted = {}
-    for price in prices:
-        rate = fx.last_known(price.currency, price.price_date)
+    for day, close, currency in prices:
+        rate = fx.last_known(currency, day)
         if rate is not None:
-            converted[price.price_date] = price.close * rate
+            converted[day] = close * rate
     return converted

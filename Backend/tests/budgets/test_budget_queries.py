@@ -1,0 +1,176 @@
+"""The budget summary costs the same however many budgets there are."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncGenerator
+from datetime import date
+from decimal import Decimal
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.models import User
+from app.banking.models import BankAccount, BankConnection
+from app.budgets.models import Budget, Category
+from app.budgets.schemas import BudgetUpdate
+from app.budgets.service import find_copy_source, get_monthly_summary, update_budget
+from app.transactions.models import Transaction
+from tests.conftest import TestSessionLocal, engine_test
+from tests.dashboard.test_dashboard_queries import record_queries
+
+
+@pytest.fixture
+async def db() -> AsyncGenerator[AsyncSession, None]:
+    async with TestSessionLocal() as session:
+        yield session
+
+
+async def make_user(db: AsyncSession) -> uuid.UUID:
+    user = User(
+        email=f"{uuid.uuid4()}@example.com",
+        name="T",
+        hashed_password="x",  # noqa: S106
+    )
+    db.add(user)
+    await db.flush()
+    return user.id
+
+
+async def make_account(
+    db: AsyncSession, user_id: uuid.UUID, status: str = "active"
+) -> uuid.UUID:
+    connection = BankConnection(
+        user_id=user_id, bank_name="B", bank_country="ES", status=status
+    )
+    db.add(connection)
+    await db.flush()
+    account = BankAccount(
+        user_id=user_id,
+        connection_id=connection.id,
+        external_uid=uuid.uuid4().hex,
+        currency="EUR",
+    )
+    db.add(account)
+    await db.flush()
+    return account.id
+
+
+def budget(
+    user_id: uuid.UUID, category: Category, month: int, year: int, limit: str = "100.00"
+) -> Budget:
+    return Budget(
+        user_id=user_id,
+        category_id=category.id,
+        amount_limit=Decimal(limit),
+        month=month,
+        year=year,
+    )
+
+
+async def make_categories(db: AsyncSession, count: int) -> list[Category]:
+    categories = [
+        Category(name=f"Cat {i}", icon="x", type="expense") for i in range(count)
+    ]
+    db.add_all(categories)
+    await db.flush()
+    return categories
+
+
+async def test_summary_groups_spending_in_one_query(db: AsyncSession) -> None:
+    user_id, other_id = await make_user(db), await make_user(db)
+    categories = await make_categories(db, 12)
+    account = await make_account(db, user_id)
+    disconnected = await make_account(db, user_id, "disconnected")
+    foreign = await make_account(db, other_id)
+    db.add_all(budget(user_id, category, 2, 2024) for category in categories)
+
+    def spend(
+        account_id: uuid.UUID,
+        owner: uuid.UUID,
+        category: Category,
+        amount: str,
+        day: date = date(2024, 2, 29),
+    ) -> Transaction:
+        return Transaction(
+            user_id=owner,
+            account_id=account_id,
+            category_id=category.id,
+            amount=Decimal(amount),
+            currency="EUR",
+            date=day,
+            credit_debit_indicator="DBIT" if amount.startswith("-") else "CRDT",
+            status="BOOK",
+        )
+
+    db.add_all(
+        [
+            spend(account, user_id, categories[0], "-60.05"),
+            spend(account, user_id, categories[0], "-30.00", date(2024, 2, 1)),
+            spend(account, user_id, categories[1], "-120.00"),
+            # None of these count.
+            spend(account, user_id, categories[0], "500.00"),
+            spend(account, user_id, categories[0], "-7.00", date(2024, 3, 1)),
+            spend(disconnected, user_id, categories[0], "-7.00"),
+            spend(foreign, other_id, categories[0], "-7.00"),
+        ]
+    )
+    await db.flush()
+
+    with record_queries(engine_test) as log:
+        summary = await get_monthly_summary(db, user_id, 2, 2024)
+
+    assert len(log.statements) == 2  # The budgets and their spending
+    spent = {item.category_id: item.amount_spent for item in summary.budgets}
+    assert spent[categories[0].id] == Decimal("90.05")
+    assert spent[categories[1].id] == Decimal("120.00")
+    assert spent[categories[2].id] == 0
+    assert len(spent) == 12
+    assert summary.total_spent == Decimal("210.05")
+    assert summary.total_limit == Decimal("1200.00")
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [((3, 2025), (12, 2024)), ((6, 2025), (12, 2024)), ((7, 2025), None)],
+)
+async def test_copy_source_looks_back_six_months_in_one_query(
+    db: AsyncSession, target: tuple[int, int], expected: tuple[int, int] | None
+) -> None:
+    user_id = await make_user(db)
+    first, second = await make_categories(db, 2)
+    db.add_all(
+        [
+            budget(user_id, first, 11, 2024, "999.00"),
+            budget(user_id, first, 12, 2024, "100.10"),
+            budget(user_id, second, 12, 2024, "50.20"),
+            budget(user_id, first, target[0], target[1]),  # The target itself
+            budget(await make_user(db), first, 2, 2025),
+        ]
+    )
+    await db.flush()
+
+    with record_queries(engine_test) as log:
+        source = await find_copy_source(db, user_id, *target)
+
+    assert len(log.statements) == 1
+    if expected is None:
+        assert source is None
+        return
+    assert source is not None
+    assert (source.month, source.year) == expected
+    assert (source.budget_count, source.total_limit) == (2, Decimal("150.30"))
+
+
+async def test_saving_the_same_limit_writes_nothing(db: AsyncSession) -> None:
+    user_id = await make_user(db)
+    [category] = await make_categories(db, 1)
+    item = budget(user_id, category, 2, 2024)
+    db.add(item)
+    await db.commit()
+
+    with record_queries(engine_test) as log:
+        await update_budget(
+            db, user_id, item.id, BudgetUpdate(amount_limit=Decimal("100"))
+        )
+    assert not [sql for sql in log.statements if sql.startswith("UPDATE")]

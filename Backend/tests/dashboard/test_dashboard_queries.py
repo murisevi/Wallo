@@ -322,15 +322,18 @@ async def test_cache_hit_skips_database_and_is_per_user(
 async def test_cached_response_times_out_on_hung_redis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    writes: list[str] = []
+
     class HungRedis:
         async def get(self, _key: str) -> str | None:
             await asyncio.Event().wait()
             return None
 
-        async def setex(self, _key: str, _ttl: int, _val: str) -> None:
+        async def setex(self, key: str, _ttl: int, _val: str) -> None:
+            writes.append(key)
             await asyncio.Event().wait()
 
-    monkeypatch.setattr(cache, "INVALIDATE_TIMEOUT", 0.05)
+    monkeypatch.setattr(cache, "CACHE_TIMEOUT", 0.05)
 
     async def fetch() -> dict[str, str]:
         return {"status": "fresh"}
@@ -340,6 +343,7 @@ async def test_cached_response_times_out_on_hung_redis(
         timeout=2.0,
     )
     assert result == {"status": "fresh"}
+    assert writes == []  # One wait per request, not two
 
 
 async def test_dashboard_invalidate_uses_delete_not_scan(db: AsyncSession) -> None:

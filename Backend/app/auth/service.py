@@ -1,10 +1,11 @@
-import uuid
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
 from fastapi import HTTPException, status
 from jose import JWTError, jwt
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
@@ -13,8 +14,12 @@ from app.auth.schemas import (
     UserCreate,
     UserProfileResponse,
     UserProfileUpdate,
+    UserResponse,
 )
 from app.config import settings
+
+# bcrypt is slow on purpose. It releases the GIL, so from a worker thread it does not
+# stop the requests of everyone else: await these through ``asyncio.to_thread``.
 
 
 def hash_password(password: str) -> str:
@@ -65,10 +70,16 @@ async def register_user(db: AsyncSession, user_data: UserCreate) -> User:
     user = User(
         email=user_data.email,
         name=user_data.name,
-        hashed_password=hash_password(user_data.password),
+        hashed_password=await asyncio.to_thread(hash_password, user_data.password),
     )
     db.add(user)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:  # Registered by another request meanwhile
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Email already registered",
+        ) from exc
     await db.refresh(user)
     return user
 
@@ -79,32 +90,23 @@ async def authenticate_user(
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
 
-    if user is None or not verify_password(password, user.hashed_password):
+    if user is None or not await asyncio.to_thread(
+        verify_password, password, user.hashed_password
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
 
-    token = create_access_token({"sub": str(user.id)})
-    return TokenResponse(access_token=token)
-
-
-async def get_user_profile(db: AsyncSession, user_id: uuid.UUID) -> UserProfileResponse:
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return UserProfileResponse.model_validate(user)
+    return TokenResponse(
+        access_token=create_access_token({"sub": str(user.id)}),
+        user=UserResponse.model_validate(user),
+    )
 
 
 async def update_user_profile(
-    db: AsyncSession, user_id: uuid.UUID, data: UserProfileUpdate
+    db: AsyncSession, user: User, data: UserProfileUpdate
 ) -> UserProfileResponse:
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-
     if data.email is not None and data.email != user.email:
         conflict = await db.execute(select(User).where(User.email == data.email))
         if conflict.scalar_one_or_none() is not None:
@@ -121,5 +123,4 @@ async def update_user_profile(
         user.currency = data.currency
 
     await db.flush()
-    await db.refresh(user)
     return UserProfileResponse.model_validate(user)

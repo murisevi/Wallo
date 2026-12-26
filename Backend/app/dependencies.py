@@ -22,7 +22,10 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
 
 
-DbSession = Annotated[AsyncSession, Depends(get_db)]
+# "function" commits before the response is sent, not after: a client that refetches
+# as soon as it gets the answer must see its own change, and a failed commit must
+# not be reported as a success. It also returns the connection to the pool earlier.
+DbSession = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:

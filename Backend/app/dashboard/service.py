@@ -102,7 +102,13 @@ class DashboardService:
                 Transaction.user_id == user_id,
                 BankConnection.status != "disconnected",
             )
-            .order_by(Transaction.date.desc(), Transaction.created_at.desc())
+            .order_by(
+                # A sync stores many movements at once: the id settles the ties, so
+                # that no movement shows on two pages or on none.
+                Transaction.date.desc(),
+                Transaction.created_at.desc(),
+                Transaction.id,
+            )
             .limit(5)
         )
         txn_rows = (await self._db.execute(txn_stmt)).all()
