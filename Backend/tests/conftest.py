@@ -1,5 +1,5 @@
 from collections.abc import AsyncGenerator, Iterator
-from functools import cache, partial
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ from app.main import app
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 # These tests exercise real authentication, so they keep the production bcrypt cost.
-AUTH_TESTS_DIR = Path(__file__).parent / "auth"
+AUTH_TESTS_DIR = Path(__file__).resolve().parent / "auth"
 
 engine_test = create_async_engine(TEST_DATABASE_URL, echo=False)
 TestSessionLocal = async_sessionmaker(
@@ -63,9 +63,15 @@ async def setup_db() -> AsyncGenerator[None, None]:
 @pytest.fixture(autouse=True)
 def fast_password_hashing(request: pytest.FixtureRequest) -> Iterator[None]:
     """Use bcrypt's minimum cost where a user is only a means to get a token."""
+    original_gensalt = bcrypt.gensalt
+
+    def _fast_gensalt(rounds: int = 4, prefix: bytes = b"2b") -> bytes:
+        del rounds
+        return original_gensalt(rounds=4, prefix=prefix)
+
     with pytest.MonkeyPatch.context() as patch:
-        if AUTH_TESTS_DIR not in request.path.parents:
-            patch.setattr(bcrypt, "gensalt", partial(bcrypt.gensalt, rounds=4))
+        if AUTH_TESTS_DIR not in request.path.resolve().parents:
+            patch.setattr(bcrypt, "gensalt", _fast_gensalt)
         yield
 
 

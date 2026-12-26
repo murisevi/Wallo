@@ -15,7 +15,8 @@ keys/
 .coverage.*
 htmlcov/
 
-# Documentación
+# Documentación y tests
 **/*.md
+tests/
 
 # data/models/ NO se excluye: el contenedor necesita el modelo entrenado
