@@ -21,6 +21,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "PyJWT>=2.8",
     "cryptography>=42.0",
+    "ibflex>=1.2,<2",
 ]
 
 [project.optional-dependencies]

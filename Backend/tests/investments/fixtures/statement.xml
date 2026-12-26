@@ -1,0 +1,38 @@
+<FlexQueryResponse queryName="Wallo" type="AF">
+<FlexStatements count="1">
+<FlexStatement accountId="U0000001" fromDate="20261201" toDate="20261203" period="" whenGenerated="20261204;061500">
+<AccountInformation accountId="U0000001" acctAlias="Principal" currency="EUR" name="Persona Inventada" accountType="Individual" dateOpened="20240110" primaryEmail="persona@example.com" />
+<ChangeInNAV accountId="U0000001" fromDate="20261201" toDate="20261203" startingValue="1000" endingValue="1120" depositsWithdrawals="100" twr="1.9" newAttr="1" />
+<EquitySummaryInBase>
+<EquitySummaryByReportDateInBase accountId="U0000001" reportDate="20261201" cash="200" stock="800" options="0" bonds="0" funds="0" dividendAccruals="0" interestAccruals="0" crypto="0" total="1000" />
+<EquitySummaryByReportDateInBase accountId="U0000001" reportDate="20261202" cash="300" stock="810" options="0" bonds="0" funds="0" dividendAccruals="0" interestAccruals="0" crypto="0" total="1110" />
+<EquitySummaryByReportDateInBase accountId="U0000001" reportDate="20261203" cash="300" stock="820" options="0" bonds="0" funds="0" dividendAccruals="0" interestAccruals="0" crypto="0" total="1120" />
+</EquitySummaryInBase>
+<OpenPositions>
+<OpenPosition accountId="U0000001" currency="USD" assetCategory="STK" subCategory="COMMON" fxRateToBase="0.92" symbol="AAPL" description="APPLE INC" conid="265598" isin="US0378331005" issuerCountryCode="US" listingExchange="NASDAQ" multiplier="1" reportDate="20261203" position="2.5" markPrice="300" positionValue="750" costBasisMoney="700.35" fifoPnlUnrealized="49.65" levelOfDetail="SUMMARY" />
+<OpenPosition accountId="U0000001" currency="USD" assetCategory="STK" subCategory="COMMON" fxRateToBase="0.92" symbol="AAPL" description="APPLE INC" conid="265598" isin="US0378331005" issuerCountryCode="US" listingExchange="NASDAQ" multiplier="1" reportDate="20261203" position="2.5" markPrice="300" positionValue="750" costBasisMoney="700.35" fifoPnlUnrealized="49.65" levelOfDetail="LOT" openDateTime="20261202;103000" />
+</OpenPositions>
+<Trades>
+<Trade accountId="U0000001" currency="USD" assetCategory="STK" fxRateToBase="0.92" symbol="AAPL" description="APPLE INC" conid="265598" transactionID="9000000001" reportDate="20261202" dateTime="20261202;103000" buySell="BUY" quantity="1" tradePrice="299.1" proceeds="-299.1" taxes="0" ibCommission="-0.35" ibCommissionCurrency="USD" fifoPnlRealized="0" levelOfDetail="EXECUTION" />
+<Order accountId="U0000001" currency="USD" assetCategory="STK" fxRateToBase="0.92" symbol="AAPL" description="APPLE INC" conid="265598" transactionID="" reportDate="20261202" dateTime="20261202;103000" buySell="BUY" quantity="1" tradePrice="299.1" proceeds="-299.1" taxes="0" ibCommission="-0.35" ibCommissionCurrency="USD" fifoPnlRealized="0" levelOfDetail="ORDER" />
+</Trades>
+<CashTransactions>
+<CashTransaction accountId="U0000001" currency="EUR" fxRateToBase="1" symbol="" description="CASH RECEIPTS / ELECTRONIC FUND TRANSFERS" conid="" issuerCountryCode="" dateTime="20261202" reportDate="20261202" amount="100" type="Deposits/Withdrawals" transactionID="9000000002" levelOfDetail="DETAIL" />
+<CashTransaction accountId="U0000001" currency="USD" fxRateToBase="0.92" symbol="AAPL" description="AAPL(US0378331005) CASH DIVIDEND USD 0.27 PER SHARE (Ordinary Dividend)" conid="265598" issuerCountryCode="US" dateTime="20261203;202000" reportDate="20261203" amount="0.68" type="Dividends" transactionID="9000000003" levelOfDetail="DETAIL" />
+<CashTransaction accountId="U0000001" currency="USD" fxRateToBase="0.92" symbol="AAPL" description="AAPL(US0378331005) CASH DIVIDEND USD 0.27 PER SHARE - US TAX" conid="265598" issuerCountryCode="US" dateTime="20261203;202000" reportDate="20261203" amount="-0.1" type="Withholding Tax" transactionID="9000000004" levelOfDetail="DETAIL" />
+<CashTransaction accountId="U0000001" currency="EUR" fxRateToBase="1" symbol="" description="SOMETHING NEW" conid="" issuerCountryCode="" dateTime="20261203" reportDate="20261203" amount="1,234.5" type="Brand New Type" transactionID="9000000005" levelOfDetail="DETAIL" />
+</CashTransactions>
+<Transfers>
+<Transfer accountId="U0000001" currency="USD" fxRateToBase="0.92" assetCategory="STK" symbol="AAPL" description="APPLE INC" conid="265598" issuerCountryCode="US" reportDate="20261201" date="20261201" dateTime="20261201" type="FOP" direction="IN" quantity="1" positionAmount="54.35" positionAmountInBase="50" cashTransfer="0" transactionID="9000000006" />
+</Transfers>
+<OpenDividendAccruals>
+<OpenDividendAccrual accountId="U0000001" currency="USD" fxRateToBase="0.92" assetCategory="STK" symbol="AAPL" description="APPLE INC" conid="265598" exDate="20261202" payDate="20261215" quantity="2.5" tax="0.1" fee="0" grossRate="0.27" grossAmount="0.68" netAmount="0.58" />
+</OpenDividendAccruals>
+<ConversionRates>
+<ConversionRate reportDate="20261201" fromCurrency="USD" toCurrency="EUR" rate="0.92" />
+<ConversionRate reportDate="20261202" fromCurrency="USD" toCurrency="EUR" rate="0.92" />
+<ConversionRate reportDate="20261203" fromCurrency="USD" toCurrency="EUR" rate="0.92" />
+</ConversionRates>
+</FlexStatement>
+</FlexStatements>
+</FlexQueryResponse>
