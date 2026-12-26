@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections import Counter
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
@@ -27,6 +29,12 @@ from app.transactions.schemas import (
 logger = logging.getLogger(__name__)
 
 SuggestedCategory = aliased(Category)
+
+# Values per IN (...) lookup; keeps statements well below driver bind limits.
+_LOOKUP_BATCH_SIZE = 500
+
+# (date, signed amount, credit/debit indicator, description)
+Fingerprint = tuple[date, Decimal, str, str | None]
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +99,49 @@ def _transaction_response(
 # ---------------------------------------------------------------------------
 
 
+async def _find_known_references(
+    db: AsyncSession, account_id: uuid.UUID, references: set[str]
+) -> set[str]:
+    """Return which of ``references`` are already stored for the account."""
+    known: set[str] = set()
+    pending = list(references)
+    for start in range(0, len(pending), _LOOKUP_BATCH_SIZE):
+        result = await db.execute(
+            select(Transaction.entry_reference).where(
+                Transaction.account_id == account_id,
+                Transaction.entry_reference.in_(
+                    pending[start : start + _LOOKUP_BATCH_SIZE]
+                ),
+            )
+        )
+        known.update(ref for ref in result.scalars() if ref is not None)
+    return known
+
+
+async def _find_fingerprint_candidates(
+    db: AsyncSession, account_id: uuid.UUID, fingerprints: set[Fingerprint]
+) -> list[Transaction]:
+    """Return stored transactions that may match any of ``fingerprints``.
+
+    SQL narrows by date and amount only, so callers must still compare the full
+    fingerprint.
+    """
+    # Keyed by id: a row can match the date and amount lists of several batches.
+    candidates: dict[uuid.UUID, Transaction] = {}
+    pending = sorted({(day, amount) for day, amount, _, _ in fingerprints})
+    for start in range(0, len(pending), _LOOKUP_BATCH_SIZE):
+        batch = pending[start : start + _LOOKUP_BATCH_SIZE]
+        result = await db.execute(
+            select(Transaction).where(
+                Transaction.account_id == account_id,
+                Transaction.date.in_({day for day, _ in batch}),
+                Transaction.amount.in_({amount for _, amount in batch}),
+            )
+        )
+        candidates.update((txn.id, txn) for txn in result.scalars())
+    return list(candidates.values())
+
+
 async def sync_transactions(
     db: AsyncSession,
     eb_client: EnableBankingClient,
@@ -101,7 +152,10 @@ async def sync_transactions(
     """Fetch all transactions for an account and upsert into the DB.
 
     Transactions that already have a matching (account_id, entry_reference)
-    are skipped.  Transactions without an entry_reference are always inserted.
+    are skipped, also when the bank repeats a reference within one response.
+    Transactions without an entry_reference are matched one to one with stored
+    rows by content fingerprint, so identical payments are all kept and only the
+    copies that are not stored yet are inserted.
 
     Pass ``psu_ip`` and ``psu_user_agent`` when the sync is triggered by an
     active user to bypass the Enable Banking 4/day background fetch rate limit.
@@ -113,21 +167,16 @@ async def sync_transactions(
         psu_ip=psu_ip,
         psu_user_agent=psu_user_agent,
     )
-    inserted = 0
-    new_txns: list[Transaction] = []
+    parsed: list[tuple[dict[str, Any], str | None, Fingerprint]] = []
 
     for raw in raw_txns:
-        entry_ref: str | None = raw.get("entry_reference")
-        amount_raw: Decimal | None = raw.get("amount")
-
-        # Must have a monetary amount to be useful
-        if amount_raw is None:
-            continue
-
         indicator: str = raw.get("credit_debit_indicator") or "CRDT"
-        signed = _signed_amount(amount_raw, indicator)
+        signed = _signed_amount(raw.get("amount"), indicator)
+        # Must have a monetary amount to be useful
         if signed is None:
             continue
+        # Round like the Numeric(12, 2) column so it compares equal once stored.
+        signed = signed.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         # Resolve booking date — fall back through transaction_date → value_date → today
         booking_date = (
@@ -136,67 +185,73 @@ async def sync_transactions(
             or _parse_date(raw.get("value_date"))
             or date.today()
         )
-
-        # Compute description early — needed for content-fingerprint deduplication
         description = _parse_description(raw.get("remittance_information"))
-
-        # ── Deduplication ────────────────────────────────────────────────────
-        # Content-fingerprint filter shared by both branches below.
-        desc_filter = (
-            Transaction.description == description
-            if description is not None
-            else Transaction.description.is_(None)
+        parsed.append(
+            (
+                raw,
+                raw.get("entry_reference"),
+                (booking_date, signed, indicator, description),
+            )
         )
-        _fingerprint = [
-            Transaction.account_id == account.id,
-            Transaction.date == booking_date,
-            Transaction.amount == signed,
-            Transaction.credit_debit_indicator == indicator,
-            desc_filter,
-        ]
+
+    # ── Deduplication state ──────────────────────────────────────────────────
+    # Looked up in batches before the loop, then kept current in memory.
+    response_refs = {ref for _, ref, _ in parsed if ref is not None}
+    known_refs = await _find_known_references(db, account.id, response_refs)
+    candidates = await _find_fingerprint_candidates(
+        db,
+        account.id,
+        {fingerprint for _, ref, fingerprint in parsed if ref not in known_refs},
+    )
+    # Stored rows not yet matched to a transaction of this response.
+    unmatched: Counter[Fingerprint] = Counter()
+    # The unmatched rows without a reference, available for backfilling.
+    orphans: dict[Fingerprint, list[Transaction]] = {}
+    for txn in candidates:
+        if txn.entry_reference in response_refs:
+            continue  # Already matched by its own reference.
+        stored: Fingerprint = (
+            txn.date,
+            txn.amount,
+            txn.credit_debit_indicator,
+            txn.description,
+        )
+        unmatched[stored] += 1
+        if txn.entry_reference is None:
+            orphans.setdefault(stored, []).append(txn)
+
+    new_txns: list[Transaction] = []
+
+    # References go first: they are exact, and they must claim their orphans before
+    # transactions without a reference are matched against whatever is left.
+    for raw, entry_ref, fingerprint in sorted(parsed, key=lambda item: item[1] is None):
+        booking_date, signed, indicator, description = fingerprint
 
         if entry_ref is not None:
             # Bank provides a stable unique reference → use it directly.
-            exists = await db.execute(
-                select(Transaction.id).where(
-                    Transaction.account_id == account.id,
-                    Transaction.entry_reference == entry_ref,
-                )
-            )
-            if exists.scalar_one_or_none() is not None:
+            if entry_ref in known_refs:
                 continue
+            known_refs.add(entry_ref)
 
             # The bank may have added an entry_reference to a transaction that
-            # was previously stored without one (NULL).  Detect this case via
-            # content fingerprint and backfill the reference rather than
-            # inserting a third copy.
-            orphan_result = await db.execute(
-                select(Transaction).where(
-                    *_fingerprint,
-                    Transaction.entry_reference.is_(None),
-                )
-            )
-            orphan = orphan_result.scalars().first()
-            if orphan is not None:
+            # was previously stored without one (NULL).  Backfill the reference
+            # rather than inserting another copy.  Each orphan is used once.
+            if orphans.get(fingerprint):
+                orphan = orphans[fingerprint].pop()
                 orphan.entry_reference = entry_ref
+                unmatched[fingerprint] -= 1
                 logger.debug(
                     "Backfilled entry_reference %s on existing transaction %s",
                     entry_ref,
                     orphan.id,
                 )
                 continue
-        else:
+        elif unmatched[fingerprint] > 0:
             # No entry_reference (common in sandbox + some production banks).
-            # Deduplicate by content fingerprint: date + signed amount +
-            # direction + description.  Two transactions with all four fields
-            # identical on the same account on the same day are treated as the
-            # same transaction — this is safe for real-world data and prevents
-            # re-insertion on every sync call.
-            exists = await db.execute(
-                select(Transaction.id).where(*_fingerprint)
-            )
-            if exists.scalar_one_or_none() is not None:
-                continue
+            # Each stored row accounts for one transaction with the same date,
+            # signed amount, direction and description; any further ones are new.
+            unmatched[fingerprint] -= 1
+            continue
 
         txn = Transaction(
             account_id=account.id,
@@ -216,7 +271,8 @@ async def sync_transactions(
         )
         db.add(txn)
         new_txns.append(txn)
-        inserted += 1
+
+    inserted = len(new_txns)
 
     # Flush first so every new transaction has a DB-assigned id before categorisation.
     await db.flush()
