@@ -80,3 +80,6 @@ backend/alembic/versions/__pycache__/
 # ML model artefacts — binary files, regenerate with scripts/train_base_model.py
 Backend/data/models/
 backend/data/models/
+
+# Real bank movements, written by scripts/diagnose_categorization.py
+Backend/data/diagnostico_categorizacion.csv
