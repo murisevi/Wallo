@@ -1,7 +1,7 @@
 # Wallo
 
-Wallo is a personal finance web application developed as a Final Degree Project
-(TFG). It lets users create an account, connect bank accounts through
+Wallo is a personal finance web application, built as a personal project in
+active development. It lets users create an account, connect bank accounts through
 PSD2/Open Banking with Enable Banking, import Interactive Brokers investment
 portfolios in read-only mode via Flex Web Service, synchronize balances and
 transactions, categorize transactions, manage budgets, detect recurring
@@ -531,5 +531,5 @@ planning documents.
 
 ## License
 
-This project was developed as a Final Degree Project. It does not include a
-license for external use by default.
+This is a personal project. It does not include a license for external use by
+default.
