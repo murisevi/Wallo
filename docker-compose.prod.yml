@@ -18,6 +18,9 @@ x-backend: &backend
   volumes:
     # The .pem file is never copied into the image.
     - ./Backend/keys:/app/keys:ro
+    # Keeps what the model learns when the container is replaced. A new volume starts
+    # with the model of the image.
+    - model_data:/app/data/models
 
 services:
   db:
@@ -97,3 +100,4 @@ services:
 
 volumes:
   postgres_data:
+  model_data:

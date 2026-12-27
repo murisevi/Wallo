@@ -193,6 +193,11 @@ returns once every service answers at https://localhost:3000. `make prod-logs` a
 `make prod-ps` show its state. Run `make prod-up` again after changing code: the
 images contain a copy of it.
 
+The categorization model has its own volume, `wallo-prod_model_data`, so an update
+keeps what it learned. The volume is filled from `Backend/data/models/` only when it
+is created. To start again from those files, run `make prod-down`, then
+`docker volume rm wallo-prod_model_data`, then `make prod-up`.
+
 Its database starts empty. To **replace the production-mode database** with a
 trusted development copy, stop the development app first (`make down`). Run the
 whole block in Bash from the repository root with the default Compose project

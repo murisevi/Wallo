@@ -70,10 +70,16 @@ jobs:
             wallo-backend-test uvicorn app.main:app --host 0.0.0.0 --lifespan off
           docker run -d --name wallo-proxy --network wallo-test -p 127.0.0.1:3443:3000 wallo-nginx-test
           url=https://127.0.0.1:3443/api/v1/transactions
-          result=$(curl -ksS --retry 20 --retry-all-errors --retry-delay 1 -o /dev/null \
-            -w '%{http_code} %{redirect_url}' "$url?page=2")
+          status() { curl -ks -o /dev/null -w '%{http_code}' "$url/" || true; }
+          # Not "curl --retry": this version exits with 23 when a retry has to discard
+          # a response already written to /dev/null, such as a 502 during startup.
+          for _ in $(seq 30); do
+            if [ "$(status)" = 401 ]; then break; fi
+            sleep 1
+          done
+          test "$(status)" = 401
+          result=$(curl -ksS -o /dev/null -w '%{http_code} %{redirect_url}' "$url?page=2")
           test "$result" = "307 $url/?page=2"
-          test "$(curl -ksS -o /dev/null -w '%{http_code}' "$url/")" = 401
 
   frontend:
     name: Frontend lint, tests and build
