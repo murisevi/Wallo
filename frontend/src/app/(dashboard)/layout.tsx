@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { LogOut, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
+import { AutomaticBankSync } from '@/components/features/banking/AutomaticBankSync';
 
 const navLinks = [
   { href: '/dashboard', label: 'Dashboard' },
@@ -70,6 +71,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-full flex-col">
+      <AutomaticBankSync />
+
       {/* Top navigation */}
       <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md shadow-header">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">

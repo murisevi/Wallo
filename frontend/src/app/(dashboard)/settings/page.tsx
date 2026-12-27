@@ -5,25 +5,20 @@ import { Building2, ChevronDown, Loader2, Plus, X, Check } from 'lucide-react';
 import Image from 'next/image';
 import { useAuth } from '@/providers/auth-provider';
 import { useProfile, useUpdateProfile } from '@/hooks/useProfile';
-import { useConnections, useDisconnectBank, useInstitutions } from '@/hooks/useConnections';
+import {
+  useConnections,
+  useDisconnectBank,
+  useInstitutions,
+  useRenewConsent,
+} from '@/hooks/useConnections';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { Toast } from '@/components/features/Toast';
-import { api } from '@/lib/api';
+import { bankingApi } from '@/lib/api';
+import { formatDate, relativeTime } from '@/lib/format';
 import type { BankInstitution } from '@/types';
 import type { BankConnection } from '@/types/settings';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-function relativeTime(iso: string | null): string {
-  if (!iso) return 'Nunca';
-  const diff = Date.now() - new Date(iso).getTime();
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 60) return mins <= 1 ? 'Hace un momento' : `Hace ${mins} min`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return hours === 1 ? 'Hace 1 hora' : `Hace ${hours}h`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? 'Hace 1 día' : `Hace ${days} días`;
-}
 
 function isSynced(iso: string | null): boolean {
   if (!iso) return false;
@@ -61,11 +56,8 @@ function AddBankModal({ onClose }: { onClose: () => void }) {
       // The registered redirect_url in Enable Banking must be /banking/callback —
       // we use sessionStorage so that callback can redirect back here.
       sessionStorage.setItem('wallo:banking_return_to', '/settings');
-      const result = await api.post<{ url: string; authorization_id: string }>(
-        '/banking/connect',
-        { bank_name: bank.name, bank_country: bank.country },
-      );
-      window.location.assign(result.url);
+      const { url } = await bankingApi.connect(bank.name, bank.country);
+      window.location.assign(url);
     } catch (err) {
       sessionStorage.removeItem('wallo:banking_return_to');
       setError(err instanceof Error ? err.message : 'Error al conectar con el banco.');
@@ -220,6 +212,7 @@ export default function SettingsPage() {
     refetch: refetchConnections,
   } = useConnections();
   const disconnectBank = useDisconnectBank();
+  const renewConsent = useRenewConsent('/settings');
 
   // UI state
   const [showAddBank, setShowAddBank] = useState(false);
@@ -246,6 +239,12 @@ export default function SettingsPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleRenew(connection: BankConnection) {
+    renewConsent.mutate(connection, {
+      onError: () => showToast('No se pudo abrir la página del banco', 'error'),
+    });
   }
 
   async function handleDisconnect() {
@@ -358,7 +357,8 @@ export default function SettingsPage() {
               </p>
             ) : (
               (connections ?? []).map((conn) => {
-                const synced = isSynced(conn.last_synced_at);
+                const expired = conn.status === 'expired';
+                const synced = !expired && isSynced(conn.last_synced_at);
                 const initial = conn.bank_name.charAt(0).toUpperCase();
                 return (
                   <div
@@ -376,28 +376,50 @@ export default function SettingsPage() {
                       </p>
                       <p className="text-xs text-gray-400">
                         {conn.accounts_count} cuenta{conn.accounts_count !== 1 ? 's' : ''}
+                        {!expired &&
+                          conn.session_valid_until &&
+                          ` · Permiso hasta el ${formatDate(new Date(conn.session_valid_until), {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })}`}
                       </p>
                     </div>
 
                     {/* On mobile, a second line: the name needs the first one */}
-                    <div className="flex w-full items-center justify-between gap-4 pl-14 sm:w-auto sm:pl-0">
+                    <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 pl-14 sm:w-auto sm:pl-0">
                       {/* Status badge */}
                       <span
                         className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                          synced
-                            ? 'bg-green-50 text-green-700'
-                            : 'bg-gray-100 text-gray-500'
+                          expired
+                            ? 'bg-red-50 text-red-700'
+                            : synced
+                              ? 'bg-green-50 text-green-700'
+                              : 'bg-gray-100 text-gray-500'
                         }`}
                       >
-                        {synced ? 'Sincronizado' : `Última vez: ${relativeTime(conn.last_synced_at)}`}
+                        {expired
+                          ? 'Permiso caducado'
+                          : synced
+                            ? 'Sincronizado'
+                            : `Última vez: ${relativeTime(conn.last_synced_at)}`}
                       </span>
 
-                      <button
-                        onClick={() => setDisconnectTarget(conn)}
-                        className="shrink-0 text-xs font-semibold text-[#0060ad] hover:underline"
-                      >
-                        Desvincular
-                      </button>
+                      <div className="flex shrink-0 gap-4">
+                        <button
+                          onClick={() => handleRenew(conn)}
+                          disabled={renewConsent.isPending}
+                          className="text-xs font-semibold text-[#0060ad] hover:underline disabled:opacity-50"
+                        >
+                          Renovar
+                        </button>
+                        <button
+                          onClick={() => setDisconnectTarget(conn)}
+                          className="text-xs font-semibold text-[#0060ad] hover:underline"
+                        >
+                          Desvincular
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );

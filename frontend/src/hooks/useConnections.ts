@@ -1,9 +1,17 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { useEffect, useState } from 'react';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, bankingApi } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
+import type { BankConnection } from '@/types/settings';
+
+const BANK_SYNC = ['bank-sync'];
+/** Coming back to the tab sooner than this changes nothing. */
+const RECHECK_MS = 5 * 60_000;
+/** Most checks find recent data and end sooner than this: do not flash a message. */
+const SHOW_SYNC_AFTER_MS = 400;
 
 export function useConnections() {
   return useQuery(queries.connections());
@@ -27,10 +35,71 @@ export function useDisconnectBank() {
 export function useSyncBanks() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.post<void>('/banking/sync'),
+    mutationKey: BANK_SYNC,
+    mutationFn: () => bankingApi.sync(),
     // Also after an error: some accounts may have been updated.
     onSettled: () => {
       void invalidateAfter(queryClient, 'bankData');
+    },
+  });
+}
+
+/**
+ * Keep the bank data recent without the user doing anything: when the app is opened, and
+ * when they come back to a tab they had left open. What was stored stays on screen
+ * meanwhile. A failure is not announced here: each connection keeps its own.
+ */
+export function useAutomaticBankSync() {
+  const queryClient = useQueryClient();
+  const { mutate } = useMutation({
+    mutationKey: BANK_SYNC,
+    mutationFn: () => bankingApi.syncAutomatically(),
+    onSuccess: ({ updated }) => {
+      if (updated) void invalidateAfter(queryClient, 'bankData');
+    },
+  });
+
+  useEffect(() => {
+    let lastCheck: number | null = null;
+    function check() {
+      if (document.hidden) return;
+      if (lastCheck !== null) {
+        if (Date.now() - lastCheck < RECHECK_MS) return;
+        // The server also syncs on its own, so there may be newer data already.
+        void invalidateAfter(queryClient, 'bankData');
+      }
+      lastCheck = Date.now();
+      mutate();
+    }
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
+  }, [mutate, queryClient]);
+}
+
+/** Whether new data is on its way from the banks, for any reason. */
+export function useIsSyncingBanks(): boolean {
+  const isSyncing = useIsMutating({ mutationKey: BANK_SYNC }) > 0;
+  const [isSlow, setIsSlow] = useState(false);
+  useEffect(() => {
+    if (!isSyncing) return;
+    const timer = setTimeout(() => setIsSlow(true), SHOW_SYNC_AFTER_MS);
+    return () => {
+      clearTimeout(timer);
+      setIsSlow(false);
+    };
+  }, [isSyncing]);
+  return isSyncing && isSlow;
+}
+
+/** Take the user to the bank to renew its consent, and back to `returnTo` afterwards. */
+export function useRenewConsent(returnTo: '/dashboard' | '/settings') {
+  return useMutation({
+    mutationFn: (connection: BankConnection) =>
+      bankingApi.connect(connection.bank_name, connection.bank_country),
+    onSuccess: ({ url }) => {
+      sessionStorage.setItem('wallo:banking_return_to', returnTo);
+      window.location.assign(url);
     },
   });
 }

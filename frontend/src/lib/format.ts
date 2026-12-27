@@ -17,6 +17,18 @@ export function numberFormat(options: Intl.NumberFormatOptions): Intl.NumberForm
   return format;
 }
 
+/** How long ago something happened, e.g. "Hace 2h". */
+export function relativeTime(iso: string | null): string {
+  if (!iso) return 'Nunca';
+  const diff = Date.now() - new Date(iso).getTime();
+  const mins = Math.floor(diff / 60_000);
+  if (mins < 60) return mins <= 1 ? 'Hace un momento' : `Hace ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return hours === 1 ? 'Hace 1 hora' : `Hace ${hours}h`;
+  const days = Math.floor(hours / 24);
+  return days === 1 ? 'Hace 1 día' : `Hace ${days} días`;
+}
+
 /** `value.toLocaleDateString('es-ES', options)` with a reused formatter. */
 export function formatDate(value: Date, options: Intl.DateTimeFormatOptions): string {
   const key = JSON.stringify(options);

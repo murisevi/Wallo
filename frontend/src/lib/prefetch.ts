@@ -7,6 +7,7 @@ import { currentReportParams } from '@/lib/report-period';
 const SECTIONS: Record<string, (queryClient: QueryClient) => void> = {
   '/dashboard': (client) => {
     void client.prefetchQuery(queries.dashboard());
+    void client.prefetchQuery(queries.connections());
   },
   '/transactions': (client) => {
     void client.prefetchQuery(queries.transactions());

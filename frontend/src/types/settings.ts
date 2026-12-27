@@ -20,8 +20,13 @@ export interface BankConnection {
   bank_name: string;
   bank_country: string;
   bank_logo: string | null;
-  status: string;
+  /** 'expired': the bank needs the user's consent again. */
+  status: 'active' | 'expired';
   accounts_count: number;
   last_synced_at: string | null;
+  /** When the user's consent ends. */
+  session_valid_until: string | null;
+  /** Why the last sync could not bring everything, or null if it did. */
+  sync_error: 'session_expired' | 'rate_limited' | 'failed' | null;
   created_at: string;
 }

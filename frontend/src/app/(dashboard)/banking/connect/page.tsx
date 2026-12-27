@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Search, Building2, Loader2 } from 'lucide-react';
 import Image from 'next/image';
 import { useInstitutions } from '@/hooks/useConnections';
-import { api } from '@/lib/api';
+import { bankingApi } from '@/lib/api';
 import type { BankInstitution } from '@/types';
 
 export default function ConnectBankPage() {
@@ -36,11 +36,8 @@ export default function ConnectBankPage() {
     setConnecting(bank.name);
     setConnectError(null);
     try {
-      const result = await api.post<{ url: string; authorization_id: string }>(
-        '/banking/connect',
-        { bank_name: bank.name, bank_country: bank.country },
-      );
-      window.location.assign(result.url);
+      const { url } = await bankingApi.connect(bank.name, bank.country);
+      window.location.assign(url);
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : 'Error al conectar con el banco.');
       setConnecting(null);

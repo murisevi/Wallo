@@ -183,6 +183,28 @@ export const authApi = {
   },
 };
 
+// ─── Banking endpoints ───────────────────────────────────────────────────────
+
+export const bankingApi = {
+  /** Start the authorisation of a bank, new or already connected. The user goes to `url`. */
+  connect(bankName: string, bankCountry: string): Promise<{ url: string }> {
+    return api.post<{ url: string }>('/banking/connect', {
+      bank_name: bankName,
+      bank_country: bankCountry,
+    });
+  },
+
+  /** Only for when the user asks for it: the bank is told that they are present. */
+  sync(): Promise<void> {
+    return api.post<void>('/banking/sync');
+  },
+
+  /** Ask the banks for new data if it is time to. The server decides. */
+  syncAutomatically(): Promise<{ updated: boolean }> {
+    return api.post<{ updated: boolean }>('/banking/sync/automatic');
+  },
+};
+
 // ─── Budget endpoints ────────────────────────────────────────────────────────
 
 export const budgetApi = {

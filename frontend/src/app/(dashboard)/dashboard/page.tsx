@@ -4,10 +4,11 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { RefreshCw, PlusCircle, Calendar, TrendingDown, TrendingUp, CheckCircle, XCircle, X, CreditCard } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
-import { useSyncBanks } from '@/hooks/useConnections';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
+import { BankNotices } from '@/components/features/banking/BankNotices';
+import { SyncBanksButton } from '@/components/features/banking/SyncBanksButton';
 import { TransactionRow } from '@/components/features/TransactionRow';
 import { GoalProgressBar } from '@/components/features/goals/GoalProgressBar';
 import {
@@ -57,8 +58,7 @@ function SkeletonRow() {
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const { data, isLoading, isError, refetch, isFetching } = useDashboard();
-  const syncBanks = useSyncBanks();
+  const { data, isLoading, isError, refetch } = useDashboard();
   const { confirm, dismiss, setInstallment } = useRecurringChargeActions();
   const [installmentTarget, setInstallmentTarget] = useState<string | null>(null);
   const [installmentInput, setInstallmentInput] = useState('');
@@ -154,18 +154,10 @@ export default function DashboardPage() {
           </h1>
           <p className="mt-1 text-sm text-[#5d605f]">Que tengas un día tranquilo y bajo control.</p>
         </div>
-        {hasAccounts && (
-          <button
-            onClick={() => syncBanks.mutate()}
-            disabled={syncBanks.isPending || isFetching}
-            title="Actualizar saldos desde el banco"
-            className="mt-1 flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] disabled:opacity-40 transition-colors"
-          >
-            <RefreshCw size={13} className={syncBanks.isPending || isFetching ? 'animate-spin' : ''} />
-            Actualizar
-          </button>
-        )}
+        {hasAccounts && <SyncBanksButton />}
       </div>
+
+      <BankNotices />
 
       {/* Hero balance card — soft mint green */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-4 py-12 text-center sm:px-8 shadow-card-md">
