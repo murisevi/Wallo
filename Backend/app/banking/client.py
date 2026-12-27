@@ -83,6 +83,13 @@ def _parse_amount(raw: dict[str, str]) -> dict[str, Decimal | str]:
     }
 
 
+def _parse_bank_code(raw: Any) -> str | None:
+    """Convert {code, sub_code, description} → "code-sub_code". Many banks send none."""
+    if isinstance(raw, dict):
+        raw = "-".join(filter(None, (raw.get("code"), raw.get("sub_code"))))
+    return raw[:50] if raw else None  # The length of its column
+
+
 def _error_code(resp: httpx.Response) -> str | None:
     """Enable Banking recommends deciding on this code, not on the HTTP status."""
     try:
@@ -459,7 +466,9 @@ class EnableBankingClient:
                 "creditor_iban": (txn.get("creditor_account") or {}).get("iban"),
                 "remittance_information": txn.get("remittance_information"),
                 "merchant_category_code": txn.get("merchant_category_code"),
-                "bank_transaction_code": txn.get("bank_transaction_code"),
+                "bank_transaction_code": _parse_bank_code(
+                    txn.get("bank_transaction_code")
+                ),
             }
             transactions.append(parsed)
 

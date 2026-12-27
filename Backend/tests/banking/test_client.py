@@ -250,6 +250,31 @@ async def test_get_account_transactions(client):
     assert txn["creditor_name"] == "Supermercado"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sent", "stored"),
+    [
+        ({"code": "CARD_PAYMENT", "sub_code": None}, "CARD_PAYMENT"),
+        ({"code": "PMNT", "sub_code": "ICDT-STDO"}, "PMNT-ICDT-STDO"),
+        ({"code": None, "sub_code": None}, None),
+        ({"code": "C" * 60}, "C" * 50),
+        (None, None),
+    ],
+)
+async def test_the_bank_code_of_a_transaction_is_stored_as_text(client, sent, stored):
+    """Revolut sends an object, and its transactions could not be stored."""
+    transaction = {"transaction_amount": {"amount": "3.00", "currency": "EUR"}}
+    if sent is not None:
+        transaction["bank_transaction_code"] = sent
+    client._http.request = AsyncMock(
+        return_value=_mock_response(200, {"transactions": [transaction]})
+    )
+
+    (row,) = (await client.get_account_transactions("a"))["transactions"]
+
+    assert row["bank_transaction_code"] == stored
+
+
 # ── get_all_transactions (pagination) ────────────────────────────────────────
 
 
