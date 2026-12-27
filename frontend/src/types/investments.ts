@@ -236,6 +236,7 @@ export interface IncomeResponse {
 
 export interface MonthlyCost {
   month: string;
+  missing_commission_rates: number;
   commissions: string;
   taxes: string;
   fees: string;
@@ -245,6 +246,7 @@ export interface MonthlyCost {
 
 export interface CostsResponse {
   total_12m: string;
+  missing_commission_rates: number;
   pct_of_average_value: number | null;
   commissions: string;
   taxes: string;

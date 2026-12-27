@@ -188,6 +188,7 @@ async def test_costs_are_positive_and_exclude_received_interest(
 
     expected = {
         "commissions": "2.00",
+        "missing_commission_rates": 0,
         "taxes": "0.50",
         "fees": "3.00",
         "interest_paid": "4.00",

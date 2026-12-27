@@ -6,9 +6,12 @@ anything that contains a URL.
 
 import asyncio
 import logging
+import secrets
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import date
+from hashlib import blake2b
 from io import BytesIO
 from xml.etree import ElementTree
 
@@ -30,8 +33,17 @@ BASE_URL = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebServi
 API_VERSION = "3"
 # IBKR allows 10 requests per minute and token.
 MIN_REQUEST_INTERVAL_S = 6.5
+# Backpressure for bursts of distinct tokens, including rejected credentials.
+MAX_RATE_LIMITS = 1024
 # Longest wait for IBKR to generate a statement.
 MAX_WAIT_S = 180.0
+
+
+@dataclass(slots=True)
+class _RateLimit:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    users: int = 0
+    ready_at: float = 0.0
 
 
 class FlexClient:
@@ -49,10 +61,13 @@ class FlexClient:
         )
         self._sleep = sleep
         self._clock = clock
-        self._locks: dict[str, asyncio.Lock] = {}
-        self._last_request_at: dict[str, float] = {}
+        self._digest_key = secrets.token_bytes(32)
+        self._limits: dict[bytes, _RateLimit] = {}
+        self._cleanup: asyncio.TimerHandle | None = None
 
     async def close(self) -> None:
+        if self._cleanup is not None:
+            self._cleanup.cancel()
         await self._http.aclose()
 
     async def request_statement(
@@ -119,13 +134,43 @@ class FlexClient:
         return response.content
 
     async def _wait_for_turn(self, token: str) -> None:
-        async with self._locks.setdefault(token, asyncio.Lock()):
-            last = self._last_request_at.get(token)
-            if last is not None:
-                wait = last + MIN_REQUEST_INTERVAL_S - self._clock()
-                if wait > 0:
+        key = blake2b(token.encode(), key=self._digest_key, digest_size=16).digest()
+        while key not in self._limits and len(self._limits) >= MAX_RATE_LIMITS:
+            self._prune_limits()
+            if len(self._limits) >= MAX_RATE_LIMITS:
+                await self._sleep(MIN_REQUEST_INTERVAL_S)
+
+        # Count queued callers too: a lock can briefly be unlocked during handoff.
+        limit = self._limits.setdefault(key, _RateLimit())
+        limit.users += 1
+        try:
+            async with limit.lock:
+                while (wait := limit.ready_at - self._clock()) > 0:
                     await self._sleep(wait)
-            self._last_request_at[token] = self._clock()
+                limit.ready_at = self._clock() + MIN_REQUEST_INTERVAL_S
+        finally:
+            limit.users -= 1
+            if self._cleanup is None:
+                self._schedule_cleanup()
+
+    def _prune_limits(self) -> None:
+        now = self._clock()
+        self._limits = {
+            key: limit
+            for key, limit in self._limits.items()
+            if limit.users or limit.ready_at > now
+        }
+
+    def _schedule_cleanup(self) -> None:
+        self._cleanup = asyncio.get_running_loop().call_later(
+            MIN_REQUEST_INTERVAL_S, self._expire_limits
+        )
+
+    def _expire_limits(self) -> None:
+        self._cleanup = None
+        self._prune_limits()
+        if self._limits:
+            self._schedule_cleanup()
 
 
 def _root_tag(content: bytes) -> str | None:

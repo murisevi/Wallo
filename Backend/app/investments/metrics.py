@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from itertools import pairwise
+from sys import float_info
 
 TRADING_DAYS = 252
 DAYS_PER_YEAR = 365
@@ -25,9 +26,8 @@ _MIN_INVESTED = Decimal(1)
 # Deviations below this are rounding noise of a constant series.
 _NO_DEVIATION = 1e-12
 
-_MIN_ANNUAL_RATE = -0.9999
-_MAX_ANNUAL_RATE = 10.0
-_BISECTION_STEPS = 200
+_BISECTION_STEPS = 80
+_MAX_LOG_GROWTH = math.log(float_info.max)
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,30 +120,54 @@ def money_weighted_return(points: Sequence[NavPoint]) -> float | None:
     """Return of the investor's money over the period, not annualised (XIRR)."""
     if len(points) < 2:
         return None
-    start = points[0].day
-    flows = [(0.0, -float(points[0].value))]
-    flows += [
-        ((p.day - start).days / DAYS_PER_YEAR, -float(p.net_flow))
-        for p in points[1:]
-        if p.net_flow
-    ]
-    years = (points[-1].day - start).days / DAYS_PER_YEAR
-    flows.append((years, float(points[-1].value)))
-
-    def present_value(rate: float) -> float:
-        return sum(amount / (1 + rate) ** at for at, amount in flows)
-
-    low, high = _MIN_ANNUAL_RATE, _MAX_ANNUAL_RATE
-    value_at_low = present_value(low)
-    if value_at_low * present_value(high) >= 0:
+    first, last = points[0], points[-1]
+    days = (last.day - first.day).days
+    if days <= 0:
         return None
+    if not any(p.net_flow for p in points[1:]):
+        if first.value <= 0 or last.value < 0:
+            return None
+        return float(last.value / first.value - 1)
+
+    # Solve for log(1 + period return). Discount to the first cash flow for
+    # gains and compound to the last for losses, so every exponent is <= 0.
+    amounts = [(first.day, -first.value)]
+    amounts.extend((p.day, -p.net_flow) for p in points[1:-1] if p.net_flow)
+    amounts.append((last.day, last.value - last.net_flow))
+    flows = [
+        ((day - first.day).days / days, float(amount))
+        for day, amount in amounts
+        if amount
+    ]
+    if len(flows) < 2:
+        return None
+
+    def balance(growth: float) -> float:
+        anchor = flows[0][0] if growth >= 0 else flows[-1][0]
+        return math.fsum(
+            amount * math.exp((anchor - at) * growth) for at, amount in flows
+        )
+
+    # Expand in period units, independent of how short the period is.
+    high = 1.0
+    while True:
+        low = -high
+        value_at_low = balance(low)
+        if value_at_low * balance(high) <= 0:
+            break
+        if high == _MAX_LOG_GROWTH:
+            return None
+        high = min(high * 2, _MAX_LOG_GROWTH)
     for _ in range(_BISECTION_STEPS):
         middle = (low + high) / 2
-        if value_at_low * present_value(middle) > 0:
+        value = balance(middle)
+        if not value:
+            break
+        if value_at_low * value > 0:
             low = middle
         else:
             high = middle
-    return float((1 + (low + high) / 2) ** years - 1)
+    return math.expm1(middle)
 
 
 def annualise(period_return: float, days: int) -> float | None:

@@ -172,6 +172,28 @@ def test_rows_without_level_of_detail_are_kept() -> None:
     assert len(st.trades) == 1
 
 
+@pytest.mark.parametrize("summary", [b"", b'levelOfDetail="SUMMARY"'])
+def test_ambiguous_position_is_a_safe_query_error(summary: bytes) -> None:
+    content = _replace('levelOfDetail="LOT"', "").replace(
+        b'levelOfDetail="SUMMARY"', summary
+    )
+    with pytest.raises(FlexQueryIncompleteError) as exc:
+        parse_statement(content)
+
+    message = exc.value.user_message
+    assert "Open Positions: Level of Detail" in message
+    assert "Summary" in message
+    assert "U0000001" not in message and "265598" not in message
+
+
+def test_positions_of_the_same_instrument_on_distinct_dates_are_valid() -> None:
+    content = _replace('levelOfDetail="LOT"', "").replace(
+        b'reportDate="20261203" position=', b'reportDate="20261202" position=', 1
+    )
+    [statement] = parse_statement(content)
+    assert [p.report_date.day for p in statement.positions] == [2, 3]
+
+
 def test_nav_breakdown_always_adds_up() -> None:
     # 1120 total, 300 cash and 820 stock: 20 of the stock move to a component
     # without a column of its own, and 15 to accruals.

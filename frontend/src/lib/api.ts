@@ -79,13 +79,14 @@ async function request<T>(
   { method, body, signal, anonymous = false }: RequestOptions,
   read: (res: Response) => Promise<T>,
 ): Promise<T> {
-  const token = anonymous ? null : getToken();
+  // Anonymous requests still belong to the session that initiated them.
+  const token = getToken();
   const headers: Record<string, string> = {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  if (!anonymous && token) headers['Authorization'] = `Bearer ${token}`;
 
   const assertSameSession = () => {
-    if (!anonymous && getToken() !== token) throw new SessionChangedError();
+    if (getToken() !== token) throw new SessionChangedError();
   };
 
   let res: Response;
@@ -98,6 +99,7 @@ async function request<T>(
     });
   } catch (err) {
     if (signal?.aborted) throw err;
+    assertSameSession();
     throw new NetworkError();
   }
   assertSameSession();
@@ -110,15 +112,16 @@ async function request<T>(
       window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT));
       throw new ApiError(401, 'Unauthorized');
     }
-    throw new ApiError(
-      res.status,
-      errorMessage(await res.json().catch(() => null), res.statusText),
-    );
+    const errorBody = await res.json().catch(() => null);
+    assertSameSession();
+    throw new ApiError(res.status, errorMessage(errorBody, res.statusText));
   }
 
-  const data = await read(res);
-  assertSameSession();
-  return data;
+  try {
+    return await read(res);
+  } finally {
+    assertSameSession();
+  }
 }
 
 function readJson<T>(res: Response): Promise<T> {

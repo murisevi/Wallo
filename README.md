@@ -193,20 +193,41 @@ returns once every service answers at https://localhost:3000. `make prod-logs` a
 `make prod-ps` show its state. Run `make prod-up` again after changing code: the
 images contain a copy of it.
 
-Its database starts empty. To start from a copy of the development data (only read
-from there; **the current data of production mode is replaced**):
+Its database starts empty. To **replace the production-mode database** with a
+trusted development copy, stop the development app first (`make down`). Run the
+whole block in Bash from the repository root with the default Compose project
+names. Allow disk space for both databases in the production volume.
 
 ```bash
-docker compose up -d db
-docker compose -f docker-compose.prod.yml stop backend
-docker compose exec -T db pg_dump -U wallo --clean --if-exists wallo > wallo-dev.sql
-docker compose -f docker-compose.prod.yml up -d --wait db
-docker compose -f docker-compose.prod.yml exec -T db psql -U wallo wallo < wallo-dev.sql
-make prod-up
+(
+  set -euo pipefail
+  prod() { docker compose -p wallo-prod -f docker-compose.prod.yml "$@"; }
+  db() { prod exec -T db "$@"; }
+  docker compose -p wallo up -d --wait db
+  prod up -d --wait db
+  stage=wallo_import_$$
+  previous=wallo_before_$(date -u +%Y%m%d_%H%M%S)
+  db createdb -U wallo "$stage"
+  trap 'db dropdb -U wallo --if-exists "$stage"' EXIT
+  docker compose -p wallo exec -T db pg_dump -U wallo -Fc wallo |
+    db pg_restore -U wallo --exit-on-error --single-transaction -d "$stage"
+  db psql -X -U wallo -d "$stage" -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM users'
+  test -n "$(db psql -X -U wallo -d "$stage" -Atc 'SELECT version_num FROM alembic_version')"
+
+  prod stop backend redis
+  db psql -X -U wallo -d postgres -v ON_ERROR_STOP=1 --single-transaction \
+    -c "ALTER DATABASE wallo RENAME TO $previous" \
+    -c "ALTER DATABASE $stage RENAME TO wallo"
+  trap - EXIT
+  echo "Previous database retained as $previous"
+  prod up -d --build --wait
+)
 ```
 
-Run it in Bash, and delete `wallo-dev.sql` afterwards: it holds your real
-financial data.
+The import is checked in a separate database before the switch. If either rename
+fails, PostgreSQL rolls back both and the app stays stopped. After a successful
+switch, verify the app before retiring the previous database. It contains private
+financial data and shares the same volume, so keep an independent backup as well.
 
 This is meant for your own machine. To expose it on the Internet you would also
 need a real certificate, a database password of your own, and backups.

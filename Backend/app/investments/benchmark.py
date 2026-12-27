@@ -148,8 +148,14 @@ async def load_benchmark(
     fx = fx or FxRates(base_currency)
     await load_fx_rates(db, user_id, fx, {currency for _, _, currency in prices})
     converted = {}
+    initial_quote = max((day for day, _, _ in prices if day <= start), default=None)
     for day, close, currency in prices:
         rate = fx.last_known(currency, day)
+        if rate is None and day == initial_quote:
+            # IBKR's opening NAV can precede its first rate by one day. Value
+            # only that opening balance, even if its quote predates a holiday.
+            day = start
+            rate = fx.last_known(currency, min(end, start + timedelta(days=1)))
         if rate is not None:
             converted[day] = close * rate
     return converted

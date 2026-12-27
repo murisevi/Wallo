@@ -5,7 +5,6 @@ They are some 1,250 daily values at most, so there is no cache.
 """
 
 import calendar
-import logging
 import uuid
 from bisect import bisect_right
 from collections import defaultdict
@@ -65,8 +64,6 @@ from app.investments.schemas import (
     PositionResponse,
     UpcomingDividend,
 )
-
-logger = logging.getLogger(__name__)
 
 CONTRIBUTION_KINDS = frozenset({"deposit_withdrawal", "asset_transfer"})
 DIVIDEND_KINDS = frozenset({"dividend", "payment_in_lieu"})
@@ -390,7 +387,7 @@ def build_overview(book: Book, period: Period) -> OverviewResponse:
         dividends_12m=_sum_dividends(
             _dividend_movements(book, year_ago, book.report_date)
         ).gross,
-        costs_12m_pct=_cost_ratio(book, _sum_costs(book, year_ago).total),
+        costs_12m_pct=_cost_ratio(book, _sum_costs(book, year_ago)),
         unrealized_pnl=sum(
             (p.unrealized_pnl * p.fx_rate_to_base for p in book.positions), _ZERO
         ),
@@ -541,6 +538,7 @@ class _Costs:
     """Money paid, as positive amounts in base currency. Refunds subtract."""
 
     commissions: Decimal = _ZERO
+    missing_commission_rates: int = 0
     taxes: Decimal = _ZERO
     fees: Decimal = _ZERO
     interest_paid: Decimal = _ZERO
@@ -551,6 +549,7 @@ class _Costs:
 
     def __iadd__(self, other: "_Costs") -> "_Costs":
         self.commissions += other.commissions
+        self.missing_commission_rates += other.missing_commission_rates
         self.taxes += other.taxes
         self.fees += other.fees
         self.interest_paid += other.interest_paid
@@ -560,10 +559,12 @@ class _Costs:
 def _costs_by_entry(book: Book, after: date) -> Iterator[tuple[date, _Costs]]:
     for trade in book.trades:
         if after < trade.report_date <= book.report_date:
+            commission = _commission(book, trade)
             yield (
                 trade.report_date,
                 _Costs(
-                    commissions=_commission(book, trade),
+                    commissions=commission if commission is not None else _ZERO,
+                    missing_commission_rates=int(commission is None),
                     taxes=-trade.taxes * trade.fx_rate_to_base,
                 ),
             )
@@ -578,17 +579,14 @@ def _costs_by_entry(book: Book, after: date) -> Iterator[tuple[date, _Costs]]:
 
 
 def _needs_daily_rate(trade: Trade) -> bool:
-    return trade.commission_currency != trade.currency
+    return bool(trade.commission) and trade.commission_currency != trade.currency
 
 
-def _commission(book: Book, trade: Trade) -> Decimal:
+def _commission(book: Book, trade: Trade) -> Decimal | None:
     rate: Decimal | None = trade.fx_rate_to_base
     if _needs_daily_rate(trade):
         rate = book.fx.last_known(trade.commission_currency, trade.report_date)
-    if rate is None:
-        logger.warning("Commission left out: no rate for its currency")
-        return _ZERO
-    return -trade.commission * rate
+    return None if rate is None else -trade.commission * rate
 
 
 def _sum_costs(book: Book, after: date) -> _Costs:
@@ -598,14 +596,16 @@ def _sum_costs(book: Book, after: date) -> _Costs:
     return total
 
 
-def _cost_ratio(book: Book, paid: Decimal) -> float | None:
+def _cost_ratio(book: Book, paid: _Costs) -> float | None:
     """Costs of the last year, over its average value. Needs 30 days of values."""
+    if paid.missing_commission_rates:
+        return None
     after = book.report_date - YEAR
     values = {day: value for day, value in book.values.items() if day > after}
     if (max(values) - min(values)).days + 1 < MIN_DAYS_FOR_COSTS:
         return None
     average = sum(values.values(), _ZERO) / len(values)
-    return float(paid / average) if average > 0 else None
+    return float(paid.total / average) if average > 0 else None
 
 
 async def get_costs(db: AsyncSession, user_id: uuid.UUID) -> CostsResponse:
@@ -630,8 +630,9 @@ def build_costs(book: Book) -> CostsResponse:
         months[day.replace(day=1)] += costs
     return CostsResponse(
         total_12m=year.total,
-        pct_of_average_value=_cost_ratio(book, year.total),
+        pct_of_average_value=_cost_ratio(book, year),
         commissions=year.commissions,
+        missing_commission_rates=year.missing_commission_rates,
         taxes=year.taxes,
         fees=year.fees,
         interest_paid=year.interest_paid,
@@ -647,6 +648,7 @@ def build_costs(book: Book) -> CostsResponse:
             MonthlyCost(
                 month=month,
                 commissions=c.commissions,
+                missing_commission_rates=c.missing_commission_rates,
                 taxes=c.taxes,
                 fees=c.fees,
                 interest_paid=c.interest_paid,

@@ -59,6 +59,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
   const missingTrades = emptySections.includes('Trades');
 
   const costTotal = Number.parseFloat(costs.total_12m);
+  const missingRates = costs.missing_commission_rates;
   const costBreakdown = [
     { label: 'Comisiones', amount: costs.commissions },
     { label: 'Impuestos en operaciones', amount: costs.taxes },
@@ -255,9 +256,17 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
       <div className="space-y-6">
         <h2 className="text-lg font-bold text-[#303333]">Costes e intereses</h2>
 
+        {missingRates > 0 && (
+          <p role="status" className="rounded-2xl bg-amber-50 p-4 text-sm text-amber-900">
+            {missingRates === 1
+              ? 'Falta el tipo de cambio histórico de una comisión.'
+              : `Falta el tipo de cambio histórico de ${missingRates} comisiones.`}{' '}
+            Los importes solo incluyen los costes que se han podido convertir a {baseCurrency}.
+          </p>
+        )}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <MetricCard
-            label="Costes totales (12m)"
+            label={missingRates > 0 ? 'Costes parciales (12m)' : 'Costes totales (12m)'}
             value={formatMoney(costs.total_12m, baseCurrency)}
           />
           <MetricCard

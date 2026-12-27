@@ -414,6 +414,22 @@ async def test_missing_section_keeps_previous_window_and_returns(
         )
 
 
+async def test_ambiguous_positions_preserve_the_previous_window(flex: FakeFlex) -> None:
+    connection_id = await _connect(history_complete=True)
+    await _store(connection_id, _fixture())
+    before = await _values(InvestmentNavSnapshot.total)
+    ambiguous = re.sub(rb' levelOfDetail="[^"]+"', b"", FIXTURE)
+    flex.content = lambda _: ambiguous.replace(b'total="1120"', b'total="9999"')
+
+    await _sync(connection_id, flex)
+
+    conn = await _get(connection_id)
+    assert (conn.status, conn.sync_status) == ("error", "idle")
+    assert "Open Positions: Level of Detail" in (conn.last_error_message or "")
+    assert await _values(InvestmentNavSnapshot.total) == before
+    assert await _values(InvestmentPosition.quantity) == [Decimal("2.5")]
+
+
 async def test_selected_empty_cash_section_can_clear_cash_but_keep_transfers() -> None:
     connection_id = await _connect()
     await _store(connection_id, _fixture())

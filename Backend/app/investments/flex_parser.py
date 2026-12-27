@@ -317,6 +317,13 @@ def _parse_one(st: Any, tags: set[str]) -> ParsedStatement:
     if missing:
         raise FlexQueryIncompleteError(tuple(missing))
 
+    # Without Level of Detail, a lot can look identical to the summary.
+    # Validate the account's position keys before any window is replaced.
+    if len({(row.reportDate, row.conid) for row in positions}) != len(positions):
+        raise FlexQueryIncompleteError(
+            (f"{_POSITIONS}: Level of Detail (selecciona solo Summary, sin Lot)",)
+        )
+
     base_currency: str = account.currency
     return ParsedStatement(
         account=ParsedAccount(

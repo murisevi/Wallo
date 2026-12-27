@@ -30,17 +30,12 @@ class FxRates:
         rates.append(rate)
 
     def last_known(self, currency: str, day: date) -> Decimal | None:
-        """Rate of a day or, if it has none, of the one before with a rate.
-
-        The first value of an account is from the day before its first rate, so what
-        is older than every rate uses the first one.
-        """
+        """Most recent rate on or before the given day, if available."""
         if currency == self._base_currency:
             return Decimal(1)
         days, rates = self._by_currency.get(currency, ([], []))
-        if not days:
-            return None
-        return rates[max(bisect_right(days, day) - 1, 0)]
+        position = bisect_right(days, day)
+        return rates[position - 1] if position else None
 
 
 async def load_fx_rates(

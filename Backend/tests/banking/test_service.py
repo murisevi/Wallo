@@ -16,6 +16,7 @@ import pytest
 from app.banking.client import EnableBankingClient
 from app.banking.models import BankAccount, BankConnection
 from app.banking.service import BankingService, _pick_balance
+from app.transactions.service import StorageResult
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -263,7 +264,7 @@ class TestCompleteConnection:
 
         svc = BankingService(db=db, eb_client=eb)
 
-        mock_sync = AsyncMock(return_value=0)
+        mock_sync = AsyncMock(return_value=StorageResult(inserted=0, complete=True))
         with (
             patch("app.transactions.service.store_transactions", new=mock_sync),
             patch("app.recurring_charges.service.detect_and_upsert", new=AsyncMock()),
@@ -328,7 +329,7 @@ class TestCompleteConnection:
 
         svc = BankingService(db=db, eb_client=eb)
 
-        mock_sync = AsyncMock(return_value=0)
+        mock_sync = AsyncMock(return_value=StorageResult(inserted=0, complete=True))
         with patch("app.transactions.service.store_transactions", new=mock_sync):
             accounts = await svc.complete_connection(
                 user_id=uuid.uuid4(),

@@ -226,7 +226,9 @@ async def test_get_account_transactions(client):
                         "transaction_amount": {"amount": "-15.50", "currency": "EUR"},
                         "creditor": {"name": "Supermercado"},
                         "remittance_information": ["Compra alimentacion"],
-                    }
+                    },
+                    {"transaction_amount": {"amount": None}},
+                    {"transaction_amount": {}},
                 ],
                 "continuation_key": None,
             },
@@ -236,7 +238,11 @@ async def test_get_account_transactions(client):
     result = await client.get_account_transactions("acc-uid-1")
 
     assert result["continuation_key"] is None
-    assert len(result["transactions"]) == 1
+    assert [row["amount"] for row in result["transactions"]] == [
+        Decimal("-15.50"),
+        None,
+        None,
+    ]
     txn = result["transactions"][0]
     assert txn["amount"] == Decimal("-15.50")
     assert txn["creditor_name"] == "Supermercado"

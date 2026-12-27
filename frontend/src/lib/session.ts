@@ -1,5 +1,28 @@
 import type { QueryClient } from '@tanstack/react-query';
-import { clearToken, setToken } from '@/lib/auth';
+import { clearToken, getToken, setToken } from '@/lib/auth';
+
+/** Only the most recent authentication attempt may update this provider. */
+export function createAuthAttempts() {
+  let generation = 0;
+  return {
+    invalidate() {
+      generation++;
+    },
+    async run<T>(request: () => Promise<T>, accept: (result: T) => void): Promise<void> {
+      const attempt = ++generation;
+      const token = getToken();
+      const current = () => generation === attempt && getToken() === token;
+      let result: T;
+      try {
+        result = await request();
+      } catch (error) {
+        if (current()) throw error;
+        return;
+      }
+      if (current()) accept(result);
+    },
+  };
+}
 
 /**
  * Everything in the query cache belongs to one user. These are the only two ways of

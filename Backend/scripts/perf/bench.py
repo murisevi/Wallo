@@ -4,8 +4,8 @@ Uses the database filled by ``seed.py`` and never contacts banks or IBKR:
 
     python -m scripts.perf.bench --out result.json [--redis] [--only reports]
 
-``result.json`` also keeps every answer, so two versions of the code can be compared
-with ``python -m scripts.perf.compare before.json after.json``.
+Only successful runs write a report. Compare the saved answers with
+``python -m scripts.perf.compare before.json after.json [--only reports]``.
 """
 
 import argparse
@@ -13,20 +13,23 @@ import asyncio
 import json
 import statistics
 import time
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Any
+from typing import Any, TypeVar
 
 import redis.asyncio as aioredis
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, HTTPError, Response
 from sqlalchemy import event, select
 
 from app.auth.models import User
+from app.auth.schemas import TokenResponse
 from app.auth.service import create_access_token
 from app.config import settings
 from app.database import AsyncSessionLocal, engine
 from app.main import app
+from scripts.perf.contracts import EMPTY_BUDGET_PATH, expected_response
 from scripts.perf.seed import EMAILS, PASSWORD, check_database
 
 TODAY = date.today()
@@ -44,7 +47,7 @@ ENDPOINTS = {
     "transactions_search": "/transactions/?page=1&page_size=20&search=mercadona",
     "budgets": f"/budgets/?{MONTH}",
     "budgets_copy_source": f"/budgets/copy-source?{MONTH}",
-    "budgets_copy_empty": "/budgets/copy-source?month=1&year=2001",
+    "budgets_copy_empty": EMPTY_BUDGET_PATH,
     "goals": "/goals/",
     "recurring": "/recurring-charges/",
     "reports_balance": f"/reports/balance-evolution?{QUARTER}",
@@ -104,29 +107,76 @@ def _percentile(values: Sequence[float], fraction: float) -> float:
     return ordered[min(int(len(ordered) * fraction), len(ordered) - 1)]
 
 
+class BenchmarkError(Exception):
+    """A safe diagnostic that never includes response bodies or credentials."""
+
+
 async def _token(email: str) -> str:
     async with AsyncSessionLocal() as db:
         user_id = await db.scalar(select(User.id).where(User.email == email))
+    if user_id is None:
+        raise BenchmarkError("Seed user missing. Run scripts.perf.seed first.")
     return create_access_token({"sub": str(user_id)})
 
 
+def _answer(response: Response, path: str) -> Any:
+    if response.status_code not in (200, 404):
+        raise BenchmarkError(f"HTTP {response.status_code}")
+    try:
+        answer = response.json()
+    except ValueError:
+        raise BenchmarkError("invalid JSON") from None
+    if not expected_response(path, response.status_code, answer):
+        raise BenchmarkError(f"unexpected HTTP {response.status_code} response")
+    return answer
+
+
+T = TypeVar("T")
+
+
+async def _samples(
+    label: str, count: int, measure: Callable[[], Awaitable[T]]
+) -> list[T]:
+    samples = []
+    failures: Counter[str] = Counter()
+    for _ in range(count):
+        try:
+            samples.append(await measure())
+        except BenchmarkError as exc:
+            failures[str(exc)] += 1
+        except HTTPError:
+            failures["request error"] += 1
+    if failures:
+        reasons = ", ".join(f"{reason} x{n}" for reason, n in failures.items())
+        raise BenchmarkError(f"{label}: {failures.total()}/{count} failed ({reasons})")
+    return samples
+
+
 async def _measure(client: AsyncClient, path: str, repeat: int) -> dict[str, Any]:
-    response = await client.get(path)  # Warm-up: compiled SQL and imports.
-    times = []
-    for _ in range(repeat):
+    result: dict[str, Any] = {"path": path}
+
+    async def sample() -> float:
         SQL.reset()
         start = time.perf_counter()
         response = await client.get(path)
-        times.append((time.perf_counter() - start) * 1000)
+        elapsed = (time.perf_counter() - start) * 1000
+        result.update(
+            status=response.status_code,
+            bytes=len(response.content),
+            answer=_answer(response, path),
+        )
+        return elapsed
+
+    label = path.partition("?")[0]
+    await _samples(f"{label} warm-up", 1, sample)
+    times = await _samples(label, repeat, sample)
     return {
-        "status": response.status_code,
+        **result,
         "p50_ms": round(statistics.median(times), 2),
         "p95_ms": round(_percentile(times, 0.95), 2),
         "sql": SQL.statements,
         "rows": SQL.rows,
         "sql_ms": round(SQL.seconds * 1000, 2),
-        "bytes": len(response.content),
-        "answer": response.json() if response.content else None,
     }
 
 
@@ -143,12 +193,27 @@ async def _login_stall(client: AsyncClient) -> dict[str, float]:
             worst = max(worst, time.perf_counter() - start)
 
     watcher = asyncio.create_task(watch())
-    await asyncio.sleep(0.02)
-    start = time.perf_counter()
-    await client.post("/auth/login", json={"email": EMAILS[0], "password": PASSWORD})
-    elapsed = time.perf_counter() - start
-    done = True
-    await watcher
+    try:
+        await asyncio.sleep(0.02)
+        start = time.perf_counter()
+        response = await client.post(
+            "/auth/login", json={"email": EMAILS[0], "password": PASSWORD}
+        )
+        elapsed = time.perf_counter() - start
+    finally:
+        done = True
+        await watcher
+
+    try:
+        login = TokenResponse.model_validate(_answer(response, "/auth/login"))
+    except ValueError:
+        raise BenchmarkError("invalid login response") from None
+    if (
+        not login.access_token.strip()
+        or login.token_type.lower() != "bearer"
+        or login.user.email != EMAILS[0]
+    ):
+        raise BenchmarkError("invalid login response")
     return {
         "login_ms": round(elapsed * 1000, 1),
         "longest_block_ms": round(worst * 1000, 1),
@@ -159,9 +224,14 @@ async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True)
     parser.add_argument("--repeat", type=int, default=25)
-    parser.add_argument("--only", default="")
+    parser.add_argument("--only", default="", help="Substring of endpoint names")
     parser.add_argument("--redis", action="store_true")
     args = parser.parse_args()
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
+    selected = {name: path for name, path in ENDPOINTS.items() if args.only in name}
+    if not selected:
+        parser.error("--only matched no endpoints")
     check_database()
 
     app.state.redis = (
@@ -169,18 +239,26 @@ async def main() -> None:
         if args.redis
         else None
     )
-    app.state.eb_client = None
+    # /banking/accounts reads the database but its service requires a client.
+    # A sentinel satisfies the dependency and fails on any attempt to call a bank.
+    app.state.eb_client = object()
     results: dict[str, Any] = {}
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://perf/api/v1",
-        headers={"Authorization": f"Bearer {await _token(EMAILS[0])}"},
-    ) as client:
-        for name, path in ENDPOINTS.items():
-            if args.only in name:
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app, raise_app_exceptions=False),
+            base_url="http://perf/api/v1",
+            headers={"Authorization": f"Bearer {await _token(EMAILS[0])}"},
+        ) as client:
+            for name, path in selected.items():
                 results[name] = await _measure(client, path, args.repeat)
-        stalls = [await _login_stall(client) for _ in range(5)]
-    await engine.dispose()
+            stalls = await _samples("login", 5, lambda: _login_stall(client))
+    except BenchmarkError as exc:
+        parser.exit(1, f"Benchmark failed: {exc}\n")
+    finally:
+        app.state.eb_client = None
+        if app.state.redis is not None:
+            await app.state.redis.aclose()
+        await engine.dispose()
 
     print(
         f"{'endpoint':30}{'http':>5}{'p50':>9}{'p95':>9}{'sql':>5}{'rows':>7}{'KiB':>8}"

@@ -404,6 +404,7 @@ class EnableBankingClient:
         transactions = []
         for txn in data.get("transactions", []):
             amount_obj = txn.get("transaction_amount") or {}
+            amount = amount_obj.get("amount")
             parsed: dict[str, Any] = {
                 "transaction_id": txn.get("transaction_id"),
                 "entry_reference": txn.get("entry_reference"),
@@ -412,9 +413,7 @@ class EnableBankingClient:
                 "value_date": txn.get("value_date"),
                 "credit_debit_indicator": txn.get("credit_debit_indicator"),
                 "status": txn.get("status"),
-                "amount": (
-                    Decimal(amount_obj["amount"]) if "amount" in amount_obj else None
-                ),
+                "amount": Decimal(amount) if amount is not None else None,
                 "currency": amount_obj.get("currency"),
                 "debtor_name": (txn.get("debtor") or {}).get("name"),
                 "creditor_name": (txn.get("creditor") or {}).get("name"),

@@ -5,8 +5,9 @@ from __future__ import annotations
 import calendar
 import uuid
 from collections.abc import Collection
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
+from typing import NamedTuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
@@ -53,27 +54,36 @@ def _date_range_for_month(month: int, year: int) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, last_day)
 
 
+class _CategorySpending(NamedTuple):
+    month: Decimal = Decimal("0")
+    through_cutoff: Decimal = Decimal("0")
+
+
 async def _amount_spent_by_category(
     db: AsyncSession,
     user_id: uuid.UUID,
     category_ids: Collection[uuid.UUID],
     month: int,
     year: int,
-) -> dict[uuid.UUID, Decimal]:
+    cutoff: date | None = None,
+) -> dict[uuid.UUID, _CategorySpending]:
     """Sum DBIT transactions of the month for each given category, in one query.
 
     Transactions from disconnected bank connections are excluded. Matches on the
     category_id FK set by the ML categorization pipeline. Categories without
-    spending are missing from the result.
+    spending are missing from the result. Track the comparable part of the
+    month separately so future debits never affect the pace comparison.
     """
     if not category_ids:
         return {}
     start, end = _date_range_for_month(month, year)
 
+    amount = func.abs(Transaction.amount, type_=Transaction.amount.type)
     stmt = (
         select(
             Transaction.category_id,
-            func.sum(func.abs(Transaction.amount, type_=Transaction.amount.type)),
+            func.sum(amount),
+            func.sum(amount).filter(Transaction.date <= (cutoff or end)),
         )
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
@@ -89,7 +99,10 @@ async def _amount_spent_by_category(
     )
     rows = (await db.execute(stmt)).all()
     # "or": a zero total keeps the plain "0" the API has always returned.
-    return {category_id: spent or Decimal("0") for category_id, spent in rows}
+    return {
+        category_id: _CategorySpending(spent or Decimal("0"), pace or Decimal("0"))
+        for category_id, spent, pace in rows
+    }
 
 
 async def _amount_spent_for_category(
@@ -101,7 +114,7 @@ async def _amount_spent_for_category(
 ) -> Decimal:
     """Spending of a single category. See ``_amount_spent_by_category``."""
     spent = await _amount_spent_by_category(db, user_id, [category_id], month, year)
-    return spent.get(category_id, Decimal("0"))
+    return spent.get(category_id, _CategorySpending()).month
 
 
 async def _total_spent_for_period(
@@ -109,10 +122,12 @@ async def _total_spent_for_period(
     user_id: uuid.UUID,
     date_from: date,
     date_to: date,
+    category_ids: Collection[uuid.UUID] | None = None,
 ) -> Decimal:
-    """Sum ALL DBIT transactions for a user in a date range, excluding investments."""
+    """Sum non-investment debits in the inclusive period, optionally by category."""
+    amount = func.abs(Transaction.amount, type_=Transaction.amount.type)
     stmt = (
-        select(func.coalesce(func.sum(func.abs(Transaction.amount)), Decimal("0")))
+        select(func.sum(amount))
         .select_from(Transaction)
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
@@ -129,88 +144,32 @@ async def _total_spent_for_period(
             ),
         )
     )
+    if category_ids is not None:
+        stmt = stmt.where(Transaction.category_id.in_(category_ids))
     result = await db.execute(stmt)
     return result.scalar_one() or Decimal("0")
 
 
 def _build_comparison_message(
-    month: int,
-    year: int,
+    today: date,
     total_spent: Decimal,
+    last_spent: Decimal,
 ) -> str:
-    """Generate a human-readable spending comparison vs. the same period last month."""
-    today = date.today()
-
-    # Only generate a meaningful comparison for the current month
-    if month != today.month or year != today.year:
-        return "Revisa tus gastos del mes seleccionado."
-
-    day = today.day
-    days_in_month = calendar.monthrange(year, month)[1]
-
-    # Prorate to project end-of-month spend
-    daily_rate = total_spent / day if day > 0 else Decimal("0")
-    projected = daily_rate * days_in_month
-
-    return (
-        f"A este ritmo proyectarás gastar {projected:,.2f} € este mes. "
-        f"Llevas {day} de {days_in_month} días del mes."
-    )
-
-
-async def _build_comparison_message_with_last_month(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    month: int,
-    year: int,
-    total_spent: Decimal,
-) -> str:
-    """Compare current month spending (prorated) against same period last month."""
-    today = date.today()
-
-    # For past/future months just return a neutral message
-    if month != today.month or year != today.year:
-        return "Revisa tus gastos del mes seleccionado."
-
-    day = today.day
-    days_in_month = calendar.monthrange(year, month)[1]
-
-    # Same period last month
-    last_month = month - 1 if month > 1 else 12
-    last_year = year if month > 1 else year - 1
-    last_month_start = date(last_year, last_month, 1)
-    last_month_day = min(day, calendar.monthrange(last_year, last_month)[1])
-    last_month_end = date(last_year, last_month, last_month_day)
-
-    last_spent = await _total_spent_for_period(
-        db, user_id, last_month_start, last_month_end
-    )
-
+    """Compare equal periods, or project this month's spending if no baseline."""
     if last_spent == Decimal("0"):
-        # No comparison possible
-        daily_rate = total_spent / day if day > 0 else Decimal("0")
-        projected = daily_rate * days_in_month
+        days_in_month = calendar.monthrange(today.year, today.month)[1]
+        projected = total_spent / today.day * days_in_month
         return (
             f"A este ritmo proyectarás gastar {projected:,.2f} € este mes "
-            f"({day}/{days_in_month} días transcurridos)."
+            f"({today.day}/{days_in_month} días transcurridos)."
         )
 
-    if total_spent <= last_spent:
-        if last_spent > 0:
-            pct = int(((last_spent - total_spent) / last_spent) * 100)
-        else:
-            pct = 0
-        return (
-            f"Vas por buen camino. A este ritmo, ahorrarás un {pct}% más que el mes pasado."
-        )
-    else:
-        if last_spent > 0:
-            pct = int(((total_spent - last_spent) / last_spent) * 100)
-        else:
-            pct = 0
-        return (
-            f"Cuidado, estás gastando un {pct}% más que el mes pasado a estas alturas."
-        )
+    if total_spent == last_spent:
+        return "Has gastado lo mismo que en el mismo periodo del mes pasado."
+    pct = int(abs(total_spent - last_spent) / last_spent * 100)
+    if total_spent < last_spent:
+        return f"Estás gastando un {pct}% menos que el mes pasado a estas alturas."
+    return f"Cuidado, estás gastando un {pct}% más que el mes pasado a estas alturas."
 
 
 def _budget_status(percentage: float) -> str:
@@ -244,16 +203,41 @@ async def get_monthly_summary(
         .order_by(Category.name)
     )
     rows = (await db.execute(stmt)).all()
+    today = date.today()
+    comparable_ids = {
+        budget.category_id
+        for budget, name, _ in rows
+        if name not in NON_SPENDING_CATEGORIES
+    }
+    cutoff = None
+    last_spent = Decimal("0")
+    if (month, year) == (today.month, today.year) and comparable_ids:
+        previous_end = today.replace(day=1) - timedelta(days=1)
+        day = min(today.day, previous_end.day)
+        last_spent = await _total_spent_for_period(
+            db,
+            user_id,
+            previous_end.replace(day=1),
+            previous_end.replace(day=day),
+            comparable_ids,
+        )
+        # Without a baseline the projection uses all days through today.
+        cutoff = today.replace(day=day) if last_spent else today
+
     spent_by_category = await _amount_spent_by_category(
-        db, user_id, [budget.category_id for budget, _, _ in rows], month, year
+        db, user_id, [budget.category_id for budget, _, _ in rows], month, year, cutoff
     )
 
     budget_responses: list[BudgetResponse] = []
     total_limit = Decimal("0")
     total_spent = Decimal("0")
+    comparable_spent = Decimal("0")
 
     for budget, cat_name, cat_icon in rows:
-        spent = spent_by_category.get(budget.category_id, Decimal("0"))
+        spending = spent_by_category.get(budget.category_id, _CategorySpending())
+        spent = spending.month
+        if budget.category_id in comparable_ids:
+            comparable_spent += spending.through_cutoff
         limit = Decimal(str(budget.amount_limit))
         pct = float((spent / limit) * 100) if limit > 0 else 0.0
 
@@ -276,9 +260,9 @@ async def get_monthly_summary(
     global_pct = float((total_spent / total_limit) * 100) if total_limit > 0 else 0.0
     global_status = _budget_status(global_pct)
 
-    comparison = await _build_comparison_message_with_last_month(
-        db, user_id, month, year, total_spent
-    )
+    comparison = "Revisa tus gastos del mes seleccionado."
+    if cutoff is not None:
+        comparison = _build_comparison_message(today, comparable_spent, last_spent)
 
     return BudgetSummaryResponse(
         month=month,

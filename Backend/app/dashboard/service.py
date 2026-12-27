@@ -144,7 +144,7 @@ class DashboardService:
         cache_key = f"dashboard:{user_id}"
         degraded = False
 
-        async def _fetch() -> dict[str, object]:
+        async def _fetch() -> DashboardResponse:
             nonlocal degraded
             # One at a time: an AsyncSession must not be shared by concurrent
             # tasks, and its single connection would serialise them anyway.
@@ -175,7 +175,7 @@ class DashboardService:
             if investments is not None and investments.currency == user_currency:
                 net_worth += investments.value
 
-            response = DashboardResponse(
+            return DashboardResponse(
                 total_balance=total_balance,
                 reserved_for_goals=reserved_for_goals,
                 available_balance=total_balance - reserved_for_goals,
@@ -188,17 +188,16 @@ class DashboardService:
                 investments=investments,
                 net_worth=net_worth,
             )
-            # Return as dict so cached_response can serialise it to JSON
-            return response.model_dump(mode="json")
 
-        data = await cached_response(
+        return await cached_response(
             redis=self._redis,
             key=cache_key,
             ttl=_CACHE_TTL,
             fetch_fn=_fetch,
             should_cache=lambda _: not degraded,
+            decode=DashboardResponse.model_validate_json,
+            encode=DashboardResponse.model_dump_json,
         )
-        return DashboardResponse.model_validate(data)
 
     async def invalidate(self, user_id: uuid.UUID) -> None:
         """Bust the dashboard cache for a single user (after syncing transactions)."""

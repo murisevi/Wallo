@@ -15,7 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { authApi, SessionChangedError, ApiError, UNAUTHORIZED_EVENT } from '@/lib/api';
 import { changesToken, getToken } from '@/lib/auth';
 import { queries } from '@/lib/queries';
-import { endSession, startSession } from '@/lib/session';
+import { createAuthAttempts, endSession, startSession } from '@/lib/session';
 import type { User } from '@/types';
 
 /**
@@ -53,25 +53,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'checking', user: null });
   // Changes when another tab changes the session, to mount every page again from scratch.
   const [sessionKey, setSessionKey] = useState(0);
+  const [attempts] = useState(createAuthAttempts);
   const router = useRouter();
   const queryClient = useQueryClient();
 
   const verify = useCallback(async () => {
     if (!getToken()) {
+      attempts.invalidate();
       setState(ANONYMOUS);
       return;
     }
     setState({ status: 'verifying', user: null });
     try {
-      const user = await authApi.me();
-      setState({ status: 'authenticated', user });
+      await attempts.run(authApi.me, (user) => setState({ status: 'authenticated', user }));
     } catch (err) {
       // These two have already been dealt with where the session changed.
       const sessionEnded = err instanceof ApiError && err.status === 401;
       if (sessionEnded || err instanceof SessionChangedError) return;
       setState({ status: 'unreachable', user: null });
     }
-  }, []);
+  }, [attempts]);
 
   useEffect(() => {
     // The token is in the browser storage, which can only be read after hydrating.
@@ -81,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function handleUnauthorized() {
+      attempts.invalidate();
       setState(ANONYMOUS);
       endSession(queryClient);
       router.replace('/login');
@@ -94,10 +96,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
     window.addEventListener('storage', handleStorage);
     return () => {
+      attempts.invalidate();
       window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
       window.removeEventListener('storage', handleStorage);
     };
-  }, [queryClient, router, verify]);
+  }, [attempts, queryClient, router, verify]);
 
   const enter = useCallback(
     (token: string, user: User) => {
@@ -110,27 +113,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const { access_token, user } = await authApi.login(email, password);
-      enter(access_token, user);
-    },
-    [enter],
+    (email: string, password: string) =>
+      attempts.run(() => authApi.login(email, password), ({ access_token, user }) => {
+        enter(access_token, user);
+      }),
+    [attempts, enter],
   );
 
   const register = useCallback(
-    async (data: RegisterData) => {
-      const { access_token, ...account } = await authApi.register(data);
-      const { id, email, name, currency, created_at } = account;
-      enter(access_token, { id, email, name, currency, created_at });
-    },
-    [enter],
+    (data: RegisterData) =>
+      attempts.run(() => authApi.register(data), ({ access_token, ...account }) => {
+        const { id, email, name, currency, created_at } = account;
+        enter(access_token, { id, email, name, currency, created_at });
+      }),
+    [attempts, enter],
   );
 
   const logout = useCallback(() => {
+    attempts.invalidate();
     setState(ANONYMOUS);
     endSession(queryClient);
     router.push('/login');
-  }, [queryClient, router]);
+  }, [attempts, queryClient, router]);
 
   const updateUser = useCallback((changes: Partial<User>) => {
     setState((current) =>

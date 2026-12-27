@@ -217,6 +217,36 @@ async def test_a_failing_account_does_not_affect_the_others(
     assert complete == {no_balance, good}
 
 
+@pytest.mark.parametrize("recent_full", [False, True])
+async def test_incomplete_full_history_retries_without_duplicating_valid_movements(
+    db: AsyncSession, bank: Any, recent_full: bool
+) -> None:
+    user_id, [uid] = await make_user(db, 1)
+    account = (await accounts_by_uid(db))[uid]
+    if recent_full:
+        # A connection callback forces a full download even with a recent marker.
+        account.history_synced_at = datetime.now(timezone.utc) - timedelta(days=1)
+        await db.commit()
+    valid = movement("valid")
+    old = movement("old", "2020-01-01")
+    bank.get_all_transactions.side_effect = [
+        [valid, {**old, "amount": None}],
+        [valid, old],
+    ]
+    service = BankingService(db, bank)
+    await service._refresh_accounts(user_id, [account], full=True)
+    await db.commit()
+    assert await stored_references(db) == {"valid"}
+    assert (await accounts_by_uid(db))[uid].history_synced_at is None
+
+    await service.sync_all(user_id)
+    await db.commit()
+    assert bank.get_all_transactions.await_args.kwargs["date_from"] is None
+    refs = await db.scalars(select(Transaction.entry_reference))
+    assert sorted(refs) == ["old", "valid"]
+    assert (await accounts_by_uid(db))[uid].history_synced_at is not None
+
+
 async def test_failed_detection_keeps_the_movements(
     db: AsyncSession, bank: Any
 ) -> None:

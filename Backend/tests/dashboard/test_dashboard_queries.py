@@ -8,6 +8,7 @@ many round trips the dashboard costs, and how it behaves when a query fails.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
@@ -317,6 +318,26 @@ async def test_cache_hit_skips_database_and_is_per_user(
     assert other.total_balance == Decimal("5.55")
     assert other.active_goal is None
     assert set(redis.store) == {f"dashboard:{user_id}", f"dashboard:{other_id}"}
+
+
+async def test_legacy_dashboard_is_recomputed_and_replaced(
+    engine: AsyncEngine, db: AsyncSession
+) -> None:
+    user_id = await seed_user(db)
+    redis = FakeRedis()
+    key = f"dashboard:{user_id}"
+    service = DashboardService(db, redis)
+    original = await service.get_dashboard(user_id, "EUR")
+    legacy = original.model_dump(mode="json", exclude={"net_worth", "investments"})
+    legacy["total_balance"] = "42.00"
+    redis.store[key] = json.dumps(legacy)
+
+    fresh = await service.get_dashboard(user_id, "EUR")
+    assert fresh == original
+    assert json.loads(redis.store[key])["net_worth"] == "1000.10"
+    with record_queries(engine) as log:
+        assert await service.get_dashboard(user_id, "EUR") == fresh
+    assert log.statements == []
 
 
 async def test_cached_response_times_out_on_hung_redis(

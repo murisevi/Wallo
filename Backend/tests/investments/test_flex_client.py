@@ -1,5 +1,6 @@
 """Tests for FlexClient against a mocked transport, with fake time."""
 
+import asyncio
 import logging
 import traceback
 from collections.abc import AsyncGenerator, Callable
@@ -14,7 +15,7 @@ from app.investments.exceptions import (
     FlexNoDataError,
     FlexTemporaryError,
 )
-from app.investments.flex_client import FlexClient
+from app.investments.flex_client import MIN_REQUEST_INTERVAL_S, FlexClient
 
 TOKEN = "SECRET123456"  # noqa: S105
 OTHER_TOKEN = "OTHER9876543"  # noqa: S105
@@ -143,6 +144,75 @@ async def test_other_token_does_not_wait(
     await client.request_statement(OTHER_TOKEN, "1", D1, D2)
 
     assert ibkr.sent_at == [started, started]
+
+
+async def test_rejected_token_leaves_only_an_expiring_digest(
+    client: FlexClient, ibkr: FakeIbkr, time: FakeTime
+) -> None:
+    ibkr.script = [_failure(1015)]
+    with pytest.raises(FlexCredentialsError):
+        await client.request_statement(TOKEN, "1", D1, D2)
+
+    [key] = client._limits
+    assert isinstance(key, bytes) and key != TOKEN.encode()
+    assert TOKEN not in repr(vars(client))
+    client._prune_limits()
+    assert key in client._limits
+    time.now += MIN_REQUEST_INTERVAL_S
+    client._prune_limits()
+    assert not client._limits
+
+
+async def test_full_limiter_waits_instead_of_evicting_a_recent_token(
+    client: FlexClient, ibkr: FakeIbkr, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.investments.flex_client.MAX_RATE_LIMITS", 1)
+    ibkr.script = [ACCEPTED]
+    await client.request_statement(TOKEN, "1", D1, D2)
+    await client.request_statement(OTHER_TOKEN, "1", D1, D2)
+    assert len(client._limits) == 1
+    assert ibkr.sent_at[1] - ibkr.sent_at[0] == MIN_REQUEST_INTERVAL_S
+
+
+async def test_expiry_during_cancellation_keeps_queued_callers_serialised(
+    time: FakeTime, ibkr: FakeIbkr
+) -> None:
+    sleeping = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pause(seconds: float) -> None:
+        sleeping.set()
+        await release.wait()
+        await time.sleep(seconds)
+
+    client = FlexClient(
+        transport=httpx.MockTransport(ibkr), sleep=pause, clock=time.clock
+    )
+    ibkr.script = [ACCEPTED]
+    try:
+        await client.request_statement(TOKEN, "1", D1, D2)
+        waiting = asyncio.create_task(client.request_statement(TOKEN, "1", D1, D2))
+        await asyncio.wait_for(sleeping.wait(), timeout=1)
+        queued = asyncio.create_task(client.request_statement(TOKEN, "1", D1, D2))
+        await asyncio.sleep(0)
+        time.now += MIN_REQUEST_INTERVAL_S
+        client._prune_limits()
+        [limit] = client._limits.values()
+        assert limit.users == 2
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        client._prune_limits()
+        release.set()
+        await asyncio.gather(queued, client.request_statement(TOKEN, "1", D1, D2))
+        assert len(ibkr.sent_at) == 3
+        assert all(b - a >= MIN_REQUEST_INTERVAL_S for a, b in pairwise(ibkr.sent_at))
+        time.now += MIN_REQUEST_INTERVAL_S
+        client._prune_limits()
+        assert not client._limits
+    finally:
+        release.set()
+        await client.close()
 
 
 async def test_gives_up_after_180_seconds(

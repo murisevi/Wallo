@@ -407,9 +407,15 @@ class BankingService:
                 continue
             try:
                 async with self._db.begin_nested():
-                    await store_transactions(self._db, account, data.transactions)
+                    result = await store_transactions(
+                        self._db, account, data.transactions
+                    )
                     if data.is_full:
-                        account.history_synced_at = data.started_at
+                        # Even a forced full download can uncover a gap older than
+                        # the overlap. Retry it in full on the next sync.
+                        account.history_synced_at = (
+                            data.started_at if result.complete else None
+                        )
             except Exception:
                 logger.warning(
                     "Failed to store transactions for account %s — skipping",

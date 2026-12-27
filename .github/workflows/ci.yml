@@ -61,6 +61,19 @@ jobs:
           persist-credentials: false
       - run: docker build --target prod -t wallo-backend-test Backend
       - run: docker run --rm --network none wallo-backend-test sh -c 'test "$(id -u)" != 0 && test -w data/models && touch data/models/check'
+      - name: Check HTTPS redirects with development proxy trust
+        run: |
+          docker build -t wallo-nginx-test nginx
+          docker network create wallo-test
+          trap 'docker rm -f wallo-proxy wallo-api; docker network rm wallo-test' EXIT
+          docker run -d --name wallo-api --network wallo-test --network-alias backend \
+            wallo-backend-test uvicorn app.main:app --host 0.0.0.0 --lifespan off
+          docker run -d --name wallo-proxy --network wallo-test -p 127.0.0.1:3443:3000 wallo-nginx-test
+          url=https://127.0.0.1:3443/api/v1/transactions
+          result=$(curl -ksS --retry 20 --retry-all-errors --retry-delay 1 -o /dev/null \
+            -w '%{http_code} %{redirect_url}' "$url?page=2")
+          test "$result" = "307 $url/?page=2"
+          test "$(curl -ksS -o /dev/null -w '%{http_code}' "$url/")" = 401
 
   frontend:
     name: Frontend lint, tests and build

@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
+from app.budgets import service
 from app.budgets.models import Budget, Category
 from app.budgets.schemas import BudgetUpdate
 from app.budgets.service import find_copy_source, get_monthly_summary, update_budget
@@ -128,6 +129,75 @@ async def test_summary_groups_spending_in_one_query(db: AsyncSession) -> None:
     assert len(spent) == 12
     assert summary.total_spent == Decimal("210.05")
     assert summary.total_limit == Decimal("1200.00")
+
+
+@pytest.mark.parametrize(
+    ("today", "previous_end", "previous", "current", "expected"),
+    [
+        (date(2026, 1, 15), date(2025, 12, 15), "-100", "-100", "gastado lo mismo"),
+        (date(2026, 1, 15), date(2025, 12, 15), "-100", "-80", "gastando un 20% menos"),
+        (date(2024, 3, 31), date(2024, 2, 29), "-100", "-125", "gastando un 25% más"),
+        (date(2024, 3, 31), date(2024, 2, 29), "0", "-125", "175.00 € este mes"),
+    ],
+)
+async def test_comparison_uses_same_budgeted_expenses_and_days(
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    today: date,
+    previous_end: date,
+    previous: str,
+    current: str,
+    expected: str,
+) -> None:
+    class FixedDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return today
+
+    monkeypatch.setattr(service, "date", FixedDate)
+    user_id = await make_user(db)
+    account = await make_account(db, user_id)
+    food, investment, other = await make_categories(db, 3)
+    investment.name = "Inversión"
+    db.add_all(
+        budget(user_id, category, today.month, today.year)
+        for category in (food, investment)
+    )
+
+    def debit(category: Category, day: date, amount: str) -> Transaction:
+        return Transaction(
+            user_id=user_id,
+            account_id=account,
+            category_id=category.id,
+            amount=Decimal(amount),
+            currency="EUR",
+            date=day,
+            credit_debit_indicator="DBIT",
+            status="BOOK",
+        )
+
+    current_end = today.replace(day=previous_end.day)
+    db.add_all(
+        [
+            debit(food, previous_end, previous),
+            debit(food, current_end, current),
+            debit(investment, previous_end, "-100"),
+            debit(investment, current_end, "-100"),
+            debit(other, previous_end, "-40"),
+            debit(other, current_end, "-60"),
+            debit(food, current_end.replace(day=current_end.day + 1), "-50"),
+        ]
+    )
+    if previous_end.day == 15:
+        db.add(debit(food, previous_end.replace(day=16), "-90"))
+    await db.flush()
+
+    with record_queries(engine_test) as log:
+        summary = await get_monthly_summary(db, user_id, today.month, today.year)
+    assert len(log.statements) == 3
+    assert expected in summary.comparison_message
+    # Individual budgets still track the full month, including planned investments.
+    assert summary.total_spent == abs(Decimal(current)) + Decimal("150")
 
 
 @pytest.mark.parametrize(

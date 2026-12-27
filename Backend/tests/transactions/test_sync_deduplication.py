@@ -64,10 +64,10 @@ def raw_txn(
 
 
 async def sync(db: AsyncSession, account: Any, rows: list[dict[str, Any]]) -> int:
-    inserted = await store_transactions(db, account, rows)
+    result = await store_transactions(db, account, rows)
     await db.commit()
     db.expunge_all()
-    return inserted
+    return result.inserted
 
 
 async def stored_refs(db: AsyncSession, account: Any) -> list[str | None]:

@@ -82,8 +82,31 @@ def test_mwr_equals_the_gain_without_flows() -> None:
     assert money_weighted_return(points) == approx(0.1, abs=1e-6)
 
 
+@pytest.mark.parametrize(
+    ("points", "expected"),
+    [
+        (_points(100, 101), 0.01),
+        (_points(100, 1), -0.99),
+        (_points(100, (151, 50)), 0.01),
+        (_points(100, (1050, 50)), 9.0),
+        (_points(100, (160, 50), 176), 0.21),
+        (_points(100, (100, 50), 50), -0.75),
+        (_points(100, (150, 50), 150), 0.0),
+        (_points(100, (60, -50), 66), 0.21),
+        (_points(0, (100, 100), 110), 0.21),
+    ],
+)
+def test_short_mwr_is_the_period_return(
+    points: list[NavPoint], expected: float
+) -> None:
+    assert money_weighted_return(points) == approx(expected)
+
+
 def test_mwr_without_solution_is_none() -> None:
     assert money_weighted_return(_points(0, 0, 0)) is None
+    assert money_weighted_return(_points(0, (100, 100))) is None
+    assert money_weighted_return(_points(100, (20, 50))) is None
+    assert money_weighted_return([NavPoint(START, Decimal(100))] * 2) is None
 
 
 def test_flow_of_the_first_day_is_the_starting_point() -> None:

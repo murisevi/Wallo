@@ -6,7 +6,7 @@ import { api, ApiError, authApi, NetworkError, SessionChangedError, UNAUTHORIZED
 import { changesToken, getToken } from '@/lib/auth';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
-import { endSession, startSession } from '@/lib/session';
+import { createAuthAttempts, endSession, startSession } from '@/lib/session';
 import { installBrowser, requests, settle } from './browser';
 
 const dashboardOf = (owner: string) => ({ total_balance: owner });
@@ -27,6 +27,59 @@ beforeEach(() => {
 afterEach(() => client.clear());
 
 describe('two users in the same tab', () => {
+  for (const action of ['login', 'register'] as const) {
+    it(`discards a late ${action} when another tab has authenticated`, async () => {
+      startSession(client, 'original');
+      const data = { email: 'ana@example.com', password: 'pass', name: 'Ana' };
+      const late = action === 'login'
+        ? authApi.login(data.email, data.password)
+        : authApi.register(data);
+      assert.equal(requests[0].token, null);
+      startSession(client, 'bruno');
+      requests[0].answer(200, { access_token: 'ana' });
+      await assert.rejects(late, SessionChangedError);
+      assert.equal(getToken(), 'bruno');
+    });
+  }
+
+  it('only accepts the latest attempt even if neither has installed a token yet', async () => {
+    const attempts = createAuthAttempts();
+    const accepted: string[] = [];
+    const login = (name: string) => attempts.run(
+      () => authApi.login(name, 'pass'),
+      ({ access_token }) => accepted.push(access_token),
+    );
+    const first = login('ana');
+    const second = login('bruno');
+    requests[0].answer(200, { access_token: 'ana' });
+    await first;
+    assert.deepEqual(accepted, []);
+    requests[1].answer(200, { access_token: 'bruno' });
+    await second;
+    assert.deepEqual(accepted, ['bruno']);
+    const cancelled = login('carla');
+    attempts.invalidate();
+    requests[2].answer(200, { access_token: 'carla' });
+    await cancelled;
+    assert.deepEqual(accepted, ['bruno']);
+  });
+
+  it('ignores a network failure from a superseded verification', async () => {
+    const attempts = createAuthAttempts();
+    startSession(client, 'ana');
+    const old = attempts.run(authApi.me, () => assert.fail('superseded'));
+    const current = attempts.run(authApi.me, (user) => assert.equal(user.name, 'Ana'));
+    requests[1].answer(200, { name: 'Ana' });
+    await current;
+    requests[0].fail();
+    await old;
+
+    const late = authApi.me();
+    startSession(client, 'bruno');
+    requests[2].fail();
+    await assert.rejects(late, SessionChangedError);
+  });
+
   it('leaves nothing of the first user for the second one', async () => {
     startSession(client, 'token-ana');
     const pending = client.fetchQuery(queries.dashboard());

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -139,11 +140,17 @@ async def _find_fingerprint_candidates(
     return list(candidates.values())
 
 
+@dataclass(frozen=True)
+class StorageResult:
+    inserted: int
+    complete: bool
+
+
 async def store_transactions(
     db: AsyncSession,
     account: BankAccount,
     raw_txns: list[dict[str, Any]],
-) -> int:
+) -> StorageResult:
     """Insert the transactions of an account that are not stored yet.
 
     ``raw_txns`` is the whole answer of the bank for a range of dates, as returned by
@@ -155,7 +162,8 @@ async def store_transactions(
     rows by content fingerprint, so identical payments are all kept and only the
     copies that are not stored yet are inserted.
 
-    Returns the number of newly inserted transactions.
+    A missing amount makes the range incomplete. Stored duplicates still count
+    as processed, even when there are no new transactions.
     """
     parsed: list[tuple[dict[str, Any], str | None, Fingerprint]] = []
 
@@ -283,7 +291,7 @@ async def store_transactions(
         inserted,
         len(raw_txns),
     )
-    return inserted
+    return StorageResult(inserted=inserted, complete=len(parsed) == len(raw_txns))
 
 
 # ---------------------------------------------------------------------------

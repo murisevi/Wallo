@@ -235,6 +235,7 @@ class IncomeResponse(BaseModel):
 class MonthlyCost(BaseModel):
     month: date
     commissions: Money
+    missing_commission_rates: int = 0
     taxes: Money
     fees: Money
     interest_paid: Money
@@ -247,6 +248,8 @@ class CostsResponse(BaseModel):
     total_12m: Money
     pct_of_average_value: float | None
     commissions: Money
+    # Non-zero commissions omitted from the 12-month totals for lack of FX.
+    missing_commission_rates: int = 0
     taxes: Money
     fees: Money
     interest_paid: Money

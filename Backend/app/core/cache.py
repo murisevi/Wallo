@@ -35,6 +35,8 @@ async def cached_response(
     fetch_fn: Callable[[], Coroutine[Any, Any, T]],
     *,
     should_cache: Callable[[T], bool] | None = None,
+    decode: Callable[[str | bytes], T] = json.loads,
+    encode: Callable[[T], str] | None = None,
 ) -> T:
     """Return a cached value from Redis, or fetch + cache it on miss.
 
@@ -47,6 +49,8 @@ async def cached_response(
         should_cache: Optional predicate; if provided and returns ``False`` for
                       the fetched value, the response is returned without
                       writing it to Redis (e.g. degraded fallback payloads).
+        decode: Parse and validate a hit. ValueError means the entry is stale.
+        encode: Serialize a fresh result, defaulting to JSON.
 
     Returns:
         The cached or freshly fetched value, deserialized from JSON.
@@ -54,9 +58,6 @@ async def cached_response(
     if redis is not None:
         try:
             raw = await asyncio.wait_for(redis.get(key), timeout=CACHE_TIMEOUT)
-            if raw is not None:
-                logger.debug("Cache HIT  key=%s", key)
-                return json.loads(raw)  # type: ignore[return-value]
         except Exception as exc:
             # Type only: connection errors can include the Redis URL or credentials.
             logger.warning(
@@ -66,14 +67,24 @@ async def cached_response(
             )
             # It has just failed: do not wait for it a second time to write.
             redis = None
+        else:
+            if raw is not None:
+                try:
+                    value = decode(raw)
+                except ValueError:
+                    # Redis is healthy. Replace incompatible data on a fresh fetch.
+                    logger.debug("Incompatible cache entry key=%s", key)
+                else:
+                    logger.debug("Cache HIT  key=%s", key)
+                    return value
 
     result = await fetch_fn()
 
     if redis is not None and (should_cache is None or should_cache(result)):
         try:
+            payload = encode(result) if encode else json.dumps(result, default=str)
             await asyncio.wait_for(
-                redis.setex(key, ttl, json.dumps(result, default=str)),
-                timeout=CACHE_TIMEOUT,
+                redis.setex(key, ttl, payload), timeout=CACHE_TIMEOUT
             )
             logger.debug("Cache SET  key=%s  ttl=%ds", key, ttl)
         except Exception as exc:
