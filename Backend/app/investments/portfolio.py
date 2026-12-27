@@ -217,6 +217,17 @@ async def _nothing_to_show(db: AsyncSession, user_id: uuid.UUID) -> HTTPExceptio
     )
 
 
+def _single_currency(currencies: Iterable[str]) -> str:
+    """Reject mixed accounts already persisted by an earlier import."""
+    distinct = set(currencies)
+    if len(distinct) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se pueden combinar cuentas con distintas divisas base.",
+        )
+    return distinct.pop()
+
+
 async def load_book(db: AsyncSession, user_id: uuid.UUID, need: Need) -> Book:
     """Load the user's rows. Raises 404 if there is nothing to show yet."""
     accounts = (
@@ -224,6 +235,9 @@ async def load_book(db: AsyncSession, user_id: uuid.UUID, need: Need) -> Book:
             select(InvestmentAccount).where(InvestmentAccount.user_id == user_id)
         )
     ).all()
+    if not accounts:
+        raise await _nothing_to_show(db, user_id)
+    base_currency = _single_currency(a.base_currency for a in accounts)
     navs = (
         await db.execute(
             select(
@@ -236,7 +250,7 @@ async def load_book(db: AsyncSession, user_id: uuid.UUID, need: Need) -> Book:
             .order_by(InvestmentNavSnapshot.report_date)
         )
     ).all()
-    if not accounts or not navs:
+    if not navs:
         raise await _nothing_to_show(db, user_id)
 
     movements = await db.execute(
@@ -244,7 +258,6 @@ async def load_book(db: AsyncSession, user_id: uuid.UUID, need: Need) -> Book:
         .where(InvestmentCashMovement.user_id == user_id)
         .order_by(InvestmentCashMovement.report_date)
     )
-    base_currency = accounts[0].base_currency
     fx = FxRates(base_currency)
     trades: list[Trade] = []
     if Need.TRADES in need:
@@ -679,17 +692,15 @@ async def get_activity(
     ).where(InvestmentCashMovement.user_id == user_id)
     entries = union_all(trades, movements).subquery()
 
-    base_currency = (
-        select(InvestmentAccount.base_currency)
-        .where(InvestmentAccount.user_id == user_id)
-        .limit(1)
-        .scalar_subquery()
-    )
-    total, currency = (
-        await db.execute(select(func.count(), base_currency).select_from(entries))
-    ).one()
-    if currency is None:
+    currencies = select(
+        func.min(InvestmentAccount.base_currency),
+        func.max(InvestmentAccount.base_currency),
+        select(func.count()).select_from(entries).scalar_subquery(),
+    ).where(InvestmentAccount.user_id == user_id)
+    first, last, total = (await db.execute(currencies)).one()
+    if first is None:
         raise await _nothing_to_show(db, user_id)
+    currency = _single_currency((first, last))
     rows = await db.execute(
         select(entries)
         # The id makes the order total, so that pages neither repeat nor skip rows.
@@ -1091,13 +1102,16 @@ async def get_dashboard_summary(
     db: AsyncSession, user_id: uuid.UUID
 ) -> InvestmentSummary | None:
     """Latest portfolio value and last day's change for the main dashboard."""
-    currency = await db.scalar(
+    currencies = await db.scalars(
         select(InvestmentAccount.base_currency)
         .where(InvestmentAccount.user_id == user_id)
-        .limit(1)
+        .distinct()
+        .limit(2)
     )
-    if currency is None:
+    values = currencies.all()
+    if not values:
         return None
+    currency = _single_currency(values)
 
     rows = (
         await db.execute(

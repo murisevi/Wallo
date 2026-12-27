@@ -10,6 +10,8 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.auth.models import User
+from app.dashboard.service import DashboardService
+from app.investments.models import InvestmentAccount
 from tests.conftest import TestSessionLocal
 from tests.investments.conftest import auth_headers
 from tests.investments.factories import (
@@ -38,6 +40,24 @@ async def _get(client: AsyncClient, path: str, **params: str) -> Any:
 
 
 # ── Overview ──────────────────────────────────────────────────────────────────
+
+
+async def test_existing_mixed_currencies_are_not_summed(
+    user_client: AsyncClient,
+) -> None:
+    book = await _build()
+    other = await book.another_account()
+    await book.nav(TODAY, 1120)
+    await other.nav(TODAY, 1120)
+    async with TestSessionLocal() as db:
+        first, second = (await db.scalars(select(InvestmentAccount))).all()
+        second.base_currency = "USD"
+        await db.commit()
+        dashboard = await DashboardService(db).get_dashboard(first.user_id, "EUR")
+        assert dashboard.investments is None
+        assert dashboard.net_worth == dashboard.total_balance
+    for path in ("/overview", "/portfolio", "/activity"):
+        assert (await user_client.get(path)).status_code == 409
 
 
 async def test_overview_gain_excludes_deposits(user_client: AsyncClient) -> None:

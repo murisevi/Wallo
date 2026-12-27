@@ -166,8 +166,6 @@ _OPTIONAL_SECTIONS = {
     "ChangeInNAV": "Change in NAV",
     "OpenPositions": _POSITIONS,
     "Trades": _TRADES,
-    "CashTransactions": _CASH,
-    "Transfers": _TRANSFERS,
     "OpenDividendAccruals": _ACCRUALS,
     "ConversionRates": _RATES,
 }
@@ -287,6 +285,12 @@ def _parse_one(st: Any, tags: set[str]) -> ParsedStatement:
         missing.append(f"{_ACCOUNT}: Currency")
     if "EquitySummaryInBase" not in tags:
         missing.append(_NAV)
+    # Both sections feed net contributions. An empty tag confirms zero flows,
+    # whereas a missing tag makes the period's returns impossible to verify.
+    if "CashTransactions" not in tags:
+        missing.append(_CASH)
+    if "Transfers" not in tags:
+        missing.append(_TRANSFERS)
 
     navs = st.EquitySummaryInBase
     positions = _at_level(

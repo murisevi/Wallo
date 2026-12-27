@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import date, datetime, timedelta, timezone
@@ -11,8 +12,8 @@ from typing import Any
 from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy import delete, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.auth.models import User
 from app.banking import service as banking
@@ -118,6 +119,71 @@ async def test_recurring_charges_are_detected_once_per_sync(
     with patch.object(recurring, "detect_and_upsert", AsyncMock()) as detect:
         await BankingService(db, bank).sync_all(user_id)
     detect.assert_awaited_once_with(db, user_id)
+
+
+@pytest.mark.parametrize("payments", [1, 2])
+async def test_concurrent_refresh_without_balance_or_references(
+    bank: Any, payments: int
+) -> None:
+    """Run on a migrated PostgreSQL test DB. SQLite ignores SELECT FOR UPDATE."""
+    url = os.getenv("WALLO_TEST_POSTGRES_URL")
+    if not url:
+        pytest.skip("Set WALLO_TEST_POSTGRES_URL to a migrated PostgreSQL test DB")
+    engine = create_async_engine(url)
+    sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+    bank.get_account_balances.side_effect = TimeoutError
+    bank.get_all_transactions.side_effect = None
+    bank.get_all_transactions.return_value = [
+        {**movement(""), "entry_reference": None} for _ in range(payments)
+    ]
+    user_id = None
+    try:
+        async with sessions() as first, engine.connect() as connection:
+            user_id, _ = await make_user(first, 1)
+            account = await first.scalar(
+                select(BankAccount).where(BankAccount.user_id == user_id)
+            )
+            assert account is not None
+            # The callback has stored the download but has not committed yet.
+            await BankingService(first, bank)._refresh_accounts(
+                user_id, [account], full=True
+            )
+            async with sessions(bind=connection) as second:
+                pid = await second.scalar(text("SELECT pg_backend_pid()"))
+                refresh = asyncio.create_task(
+                    BankingService(second, bank).sync_all(user_id)
+                )
+                try:
+                    # Let the manual refresh actually reach the competing write.
+                    # Without the account lock it reads stale fingerprints first.
+                    async with asyncio.timeout(10):
+                        while not await first.scalar(
+                            text(
+                                "SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"
+                            ),
+                            {"pid": pid},
+                        ):
+                            if refresh.done():
+                                await refresh
+                                pytest.fail("Second refresh did not wait for the first")
+                            await asyncio.sleep(0.01)
+                    await first.commit()
+                    await refresh
+                    await second.commit()
+                finally:
+                    if not refresh.done():
+                        refresh.cancel()
+                        await asyncio.gather(refresh, return_exceptions=True)
+
+            amounts = await first.scalars(
+                select(Transaction.amount).where(Transaction.account_id == account.id)
+            )
+            assert amounts.all() == [Decimal("-12.96")] * payments
+    finally:
+        if user_id is not None:
+            async with sessions.begin() as cleanup:
+                await cleanup.execute(delete(User).where(User.id == user_id))
+        await engine.dispose()
 
 
 async def test_a_failing_account_does_not_affect_the_others(

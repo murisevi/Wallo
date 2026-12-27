@@ -166,12 +166,14 @@ async def _seed_user(email: str, categories: dict[str, uuid.UUID]) -> uuid.UUID:
                     )
                 )
         await detect_and_upsert(db, user.id)
+        claim_id = uuid.uuid4()
         broker = BrokerConnection(
             id=uuid.uuid4(),
             user_id=user.id,
             token_encrypted=encrypt_secret("1" * 20),
             query_id="42",
             sync_status="running",
+            sync_claim_id=claim_id,
             sync_started_at=now,
         )
         db.add(broker)
@@ -180,6 +182,7 @@ async def _seed_user(email: str, categories: dict[str, uuid.UUID]) -> uuid.UUID:
         AsyncSessionLocal,
         DemoFlexClient(),
         broker.id,
+        claim_id=claim_id,
         benchmark=DemoBenchmarkProvider(),
     )
     return user.id

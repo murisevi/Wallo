@@ -286,12 +286,14 @@ async def test_sync_invalidates_the_cached_dashboard(
     async with session_factory() as db:
         user = await _add_user(db)
         await _add_bank(db, user.id, "1000.00")
+        claim_id = uuid.uuid4()
         conn = BrokerConnection(
             id=uuid.uuid4(),
             user_id=user.id,
             token_encrypted=encrypt_secret("123456789012345678901234"),
             query_id="42",
             sync_status="running",
+            sync_claim_id=claim_id,
             sync_started_at=NOW,
         )
         db.add(conn)
@@ -302,7 +304,9 @@ async def test_sync_invalidates_the_cached_dashboard(
         assert before.investments is None
         assert f"dashboard:{user_id}" in redis.store
 
-    await sync.run_sync(session_factory, DemoFlexClient(), connection_id, redis=redis)
+    await sync.run_sync(
+        session_factory, DemoFlexClient(), connection_id, claim_id=claim_id, redis=redis
+    )
 
     assert f"dashboard:{user_id}" in redis.deleted
     assert f"dashboard:{user_id}" not in redis.store

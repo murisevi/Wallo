@@ -76,6 +76,8 @@ class BrokerConnection(_RowMixin, Base):
     sync_status: Mapped[str] = mapped_column(
         String(20), default="idle", server_default="idle"
     )
+    # Stable across heartbeats. Only this worker can publish or release the sync.
+    sync_claim_id: Mapped[uuid.UUID | None] = mapped_column()
     # Renewed after every stored window, so it also tells when the sync got stuck.
     sync_started_at: Mapped[datetime | None] = mapped_column(_TZ)
     last_synced_at: Mapped[datetime | None] = mapped_column(_TZ)

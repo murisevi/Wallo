@@ -129,6 +129,12 @@ python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 4. Save each section, save the query, copy the **Query ID** from the `(i)` icon,
    and enter the token and Query ID in `/investments`.
 
+Keep **Cash Transactions** and **Transfers** selected even when there are no
+flows. Wallo accepts empty sections but rejects reports that omit either one
+or drop previously selected sections. A replacement query must cover the same
+accounts in the same base currency. If it does not, Wallo keeps the previous
+portfolio and reports the mismatch.
+
 You can verify a query from the terminal without storing or printing sensitive
 data:
 
@@ -407,11 +413,19 @@ docker compose run --rm backend alembic upgrade head
 ## Continuous Integration
 
 `.github/workflows/ci.yml` runs on pull requests, on pushes to `main`, and on
-manual dispatch. Two jobs run in parallel and need no secrets:
+manual dispatch. Three jobs run in parallel without project secrets.
 
-- Backend (Python 3.12): the full pytest suite on in-memory SQLite.
-- Frontend (Node 22): `npm ci`, `npm run lint`, `npm test`, and `npm run build`,
-  which also type-checks.
+- The backend runs Alembic on a disposable PostgreSQL 16 database, then runs
+  pytest under Python 3.12. Most tests use in-memory SQLite. The bank refresh
+  concurrency tests use two PostgreSQL sessions to exercise real row locks.
+- The production backend image builds from a clean checkout and checks that
+  the unprivileged user can write to `data/models`.
+- The frontend runs `npm ci`, `npm run lint`, `npm test` and `npm run build`
+  under Node 22. The build also type-checks.
+
+To include the bank concurrency tests locally, set `WALLO_TEST_POSTGRES_URL`
+to the asyncpg URL of a dedicated test database migrated to Alembic head.
+Without that variable, pytest skips those cases.
 
 A new push to a pull request cancels its previous run; runs on `main` are never
 cancelled. Ruff is not part of CI yet because the code base has existing

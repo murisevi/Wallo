@@ -142,7 +142,7 @@ async def connect(
     client: FlexSource,
     user_id: uuid.UUID,
     data: InvestmentConnectionCreate,
-) -> tuple[InvestmentConnectionResponse, RequestedStatement | None]:
+) -> tuple[InvestmentConnectionResponse, uuid.UUID, RequestedStatement | None]:
     """Save the connection with its first sync claimed. Commits.
 
     Also returns the statement already requested, for that sync.
@@ -152,6 +152,7 @@ async def connect(
     token_encrypted = _encrypt(data.token)
     requested = await _check_credentials(client, data.token, data.query_id)
 
+    claim_id = uuid.uuid4()
     conn = BrokerConnection(
         id=uuid.uuid4(),
         user_id=user_id,
@@ -160,6 +161,7 @@ async def connect(
         query_id=data.query_id,
         token_expires_at=data.token_expires_at,
         sync_status="running",
+        sync_claim_id=claim_id,
         sync_started_at=_now(),
     )
     db.add(conn)
@@ -169,7 +171,7 @@ async def connect(
         # Another request connected the account while IBKR was answering this one.
         await db.rollback()
         raise _already_connected() from None
-    return _to_response(conn), requested
+    return _to_response(conn), claim_id, requested
 
 
 async def update_connection(
@@ -180,10 +182,26 @@ async def update_connection(
 ) -> InvestmentConnectionResponse:
     conn = await _find_or_404(db, user_id)
     if data.token or data.query_id:
+        original = (conn.token_encrypted, conn.query_id)
         token = data.token or _stored_token(conn)
         query_id = data.query_id or conn.query_id
         token_encrypted = _encrypt(token)
+        # Do not keep a transaction open while IBKR checks the credentials.
+        await db.commit()
         await _check_credentials(client, token, query_id)
+        current = await db.get(
+            BrokerConnection, conn.id, populate_existing=True, with_for_update=True
+        )
+        if current is None or (current.token_encrypted, current.query_id) != original:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="La conexión ha cambiado. Recarga la página y reinténtalo.",
+            )
+        conn = current
+        # Revoke any in-flight worker under the same lock as its window writes.
+        conn.sync_claim_id = None
+        conn.sync_status = "idle"
+        conn.sync_started_at = None
         conn.token_encrypted = token_encrypted
         if query_id != conn.query_id:
             # Another query may bring what the stored history lacks.
@@ -211,17 +229,18 @@ def _stored_token(conn: BrokerConnection) -> str:
 
 async def start_sync(
     db: AsyncSession, user_id: uuid.UUID
-) -> InvestmentConnectionResponse:
+) -> tuple[InvestmentConnectionResponse, uuid.UUID]:
     """Claim the connection for a sync. Commits."""
     conn = await _find_or_404(db, user_id)
-    if not await claim_sync(db, conn.id, _now()):
+    claim_id = await claim_sync(db, conn.id, _now())
+    if claim_id is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Ya se están actualizando tus inversiones.",
         )
-    await db.commit()
     await db.refresh(conn)
-    return _to_response(conn)
+    await db.commit()
+    return _to_response(conn), claim_id
 
 
 async def disconnect(db: AsyncSession, user_id: uuid.UUID) -> None:

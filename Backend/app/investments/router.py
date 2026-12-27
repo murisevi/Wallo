@@ -102,12 +102,15 @@ async def connect_endpoint(
     session_factory: SessionFactoryDep,
     background_tasks: BackgroundTasks,
 ) -> InvestmentConnectionResponse:
-    connection, requested = await service.connect(db, client, current_user.id, data)
+    connection, claim_id, requested = await service.connect(
+        db, client, current_user.id, data
+    )
     background_tasks.add_task(
         run_sync,
         session_factory,
         client,
         connection.id,
+        claim_id=claim_id,
         redis=redis,
         benchmark=benchmark,
         requested=requested,
@@ -147,12 +150,13 @@ async def sync_endpoint(
     session_factory: SessionFactoryDep,
     background_tasks: BackgroundTasks,
 ) -> InvestmentConnectionResponse:
-    connection = await service.start_sync(db, current_user.id)
+    connection, claim_id = await service.start_sync(db, current_user.id)
     background_tasks.add_task(
         run_sync,
         session_factory,
         client,
         connection.id,
+        claim_id=claim_id,
         redis=redis,
         benchmark=benchmark,
     )

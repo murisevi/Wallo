@@ -380,6 +380,26 @@ class BankingService:
 
         downloads = await asyncio.gather(*(download(account) for account in accounts))
 
+        # A callback and a manual sync may finish downloading the same account
+        # together. Lock before reading fingerprints, even if no balance arrived.
+        # Acquire all locks in one order and keep them through the caller's commit.
+        if accounts:
+            ids = {account.id for account in accounts}
+            locked = await self._db.execute(
+                select(BankAccount.id)
+                .where(
+                    BankAccount.user_id == user_id,
+                    BankAccount.id.in_(ids),
+                )
+                .order_by(BankAccount.id)
+                .with_for_update()
+            )
+            if set(locked.scalars()) != ids:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Las cuentas han cambiado. Vuelve a sincronizar.",
+                )
+
         for account, data in zip(accounts, downloads, strict=True):
             if data.balances is not None:
                 self._store_balance(account, data.balances)

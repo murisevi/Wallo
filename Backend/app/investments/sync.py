@@ -27,6 +27,8 @@ from app.investments.benchmark import (
 from app.investments.exceptions import (
     FlexError,
     FlexNoDataError,
+    FlexParseError,
+    FlexQueryIncompleteError,
     FlexTemporaryError,
 )
 from app.investments.flex_parser import (
@@ -82,8 +84,8 @@ class RequestedStatement(NamedTuple):
     reference_code: str
 
 
-class _ConnectionDeletedError(Exception):
-    """The user disconnected the broker while its sync was running."""
+class _ClaimLostError(Exception):
+    """The connection was deleted, reconfigured or claimed by another worker."""
 
 
 def _now() -> datetime:
@@ -154,34 +156,109 @@ def needs_sync(conn: BrokerConnection, now: datetime) -> bool:
     return last_attempt is None or last_attempt < now - MIN_TIME_BETWEEN_AUTOMATIC_SYNCS
 
 
-async def claim_sync(db: AsyncSession, connection_id: uuid.UUID, now: datetime) -> bool:
-    """Reserve the connection for one sync. False if another one is running."""
+async def claim_sync(
+    db: AsyncSession, connection_id: uuid.UUID, now: datetime
+) -> uuid.UUID | None:
+    """Reserve the connection and return this worker's claim, if successful."""
+    claim_id = uuid.uuid4()
     result = await db.execute(
         update(BrokerConnection)
         .where(
             BrokerConnection.id == connection_id,
             or_(
                 BrokerConnection.sync_status != "running",
+                BrokerConnection.sync_started_at.is_(None),
                 BrokerConnection.sync_started_at < now - CLAIM_EXPIRES_AFTER,
             ),
         )
-        .values(sync_status="running", sync_started_at=now)
+        .values(sync_status="running", sync_started_at=now, sync_claim_id=claim_id)
+        .returning(BrokerConnection.sync_claim_id)
         .execution_options(synchronize_session=False)
     )
-    return bool(result.rowcount == 1)  # type: ignore[attr-defined]
+    return result.scalar_one_or_none()
 
 
 # ── Storing ───────────────────────────────────────────────────────────────────
 
 
-async def store_statement(
-    db: AsyncSession, conn: BrokerConnection, st: ParsedStatement, *, is_latest: bool
+async def store_window(
+    db: AsyncSession,
+    conn: BrokerConnection,
+    statements: Sequence[ParsedStatement],
+    *,
+    is_latest: bool,
 ) -> None:
-    """Replace an account's rows with those of the statement, within its dates.
+    """Validate the entire window before replacing any account's history."""
+    if not statements:
+        raise FlexParseError()
+    accounts = {
+        account.external_account_id: account
+        for account in await db.scalars(
+            select(InvestmentAccount).where(InvestmentAccount.connection_id == conn.id)
+        )
+    }
+    incoming = {st.account.external_account_id for st in statements}
+    if len(incoming) != len(statements):
+        raise FlexParseError()
+    currencies = {st.account.base_currency for st in statements}
+    currencies.update(account.base_currency for account in accounts.values())
+    if len(currencies) != 1:
+        raise FlexError(
+            None,
+            "Tus cuentas de Interactive Brokers usan divisas base distintas y "
+            "Wallo todavía no puede sumarlas.",
+        )
+    # Older windows can predate an account. A different portfolio must never
+    # silently replace or extend the one whose NAV we already report.
+    if accounts and (
+        not incoming.issubset(accounts) or (is_latest and incoming != accounts.keys())
+    ):
+        raise FlexError(
+            None,
+            "La consulta no coincide con las cuentas guardadas. Revisa las cuentas "
+            "seleccionadas en Client Portal. Se conserva el histórico anterior.",
+        )
 
-    The caller commits.
-    """
-    account = await _upsert_account(db, conn, st, is_latest=is_latest)
+    # A query selects the same sections for every account. Missing tags are
+    # different from explicitly empty sections (e.g. a cancelled trade).
+    missing = statements[0].empty_sections
+    if any(st.empty_sections != missing for st in statements):
+        raise FlexParseError("El informe trae secciones distintas para cada cuenta.")
+    if accounts and (lost := set(missing) - set(conn.empty_sections)):
+        raise FlexQueryIncompleteError(tuple(sorted(lost)))
+    for st in statements:
+        account = accounts.get(st.account.external_account_id)
+        await _store_account(db, conn, account, st, is_latest=is_latest)
+    if is_latest:
+        conn.empty_sections = list(missing)
+    await db.flush()
+
+
+async def _store_account(
+    db: AsyncSession,
+    conn: BrokerConnection,
+    account: InvestmentAccount | None,
+    st: ParsedStatement,
+    *,
+    is_latest: bool,
+) -> None:
+    if account is None:
+        account = InvestmentAccount(
+            id=uuid.uuid4(),
+            connection_id=conn.id,
+            user_id=conn.user_id,
+            external_account_id=st.account.external_account_id,
+            base_currency=st.account.base_currency,
+        )
+        db.add(account)
+    account.alias = st.account.alias
+    account.account_type = st.account.account_type
+    account.date_opened = st.account.date_opened
+    if is_latest:
+        account.reported_twr = st.reported_twr
+        account.reported_twr_from = st.from_date
+        account.reported_twr_to = st.to_date
+    await db.flush()
     owner = {"account_id": account.id, "user_id": conn.user_id}
 
     for model, rows in (
@@ -219,37 +296,6 @@ async def store_statement(
             )
         )
         await _insert(db, InvestmentDividendAccrual, owner, st.accruals)
-        conn.empty_sections = list(st.empty_sections)
-    await db.flush()
-
-
-async def _upsert_account(
-    db: AsyncSession, conn: BrokerConnection, st: ParsedStatement, *, is_latest: bool
-) -> InvestmentAccount:
-    account = await db.scalar(
-        select(InvestmentAccount).where(
-            InvestmentAccount.connection_id == conn.id,
-            InvestmentAccount.external_account_id == st.account.external_account_id,
-        )
-    )
-    if account is None:
-        account = InvestmentAccount(
-            id=uuid.uuid4(),
-            connection_id=conn.id,
-            user_id=conn.user_id,
-            external_account_id=st.account.external_account_id,
-        )
-        db.add(account)
-    account.alias = st.account.alias
-    account.account_type = st.account.account_type
-    account.base_currency = st.account.base_currency
-    account.date_opened = st.account.date_opened
-    if is_latest:
-        account.reported_twr = st.reported_twr
-        account.reported_twr_from = st.from_date
-        account.reported_twr_to = st.to_date
-    await db.flush()
-    return account
 
 
 async def _insert(
@@ -306,6 +352,7 @@ async def run_sync(
     client: StatementSource,
     connection_id: uuid.UUID,
     *,
+    claim_id: uuid.UUID,
     redis: Any | None = None,
     benchmark: BenchmarkProvider | None = None,
     requested: RequestedStatement | None = None,
@@ -316,71 +363,37 @@ async def run_sync(
     token, so using it brings the first figures several seconds earlier.
     Runs in the background, so it never raises: the connection keeps the error.
     """
+    worker = _Sync(
+        session_factory, client, connection_id, claim_id, redis, benchmark, requested
+    )
     try:
-        await _Sync(
-            session_factory, client, connection_id, redis, benchmark, requested
-        ).run()
-    except _ConnectionDeletedError:
-        logger.info("Investment sync stopped: the connection no longer exists")
+        await worker.run()
+    except _ClaimLostError:
+        logger.info("Investment sync stopped: its claim is no longer valid")
     except FlexError as exc:
         logger.warning(
             "Investment sync failed: %s (code %s)", type(exc).__name__, exc.code
         )
-        await _record_error(
-            session_factory,
-            connection_id,
+        await worker.record_error(
             exc.user_message,
             code=exc.code,
             blocking=not isinstance(exc, FlexTemporaryError),
         )
     except SecretDecryptionError:
         logger.error("Investment sync failed: the stored token cannot be decrypted")
-        await _record_error(
-            session_factory,
-            connection_id,
+        await worker.record_error(
             "No podemos leer el token que guardaste. Vuelve a introducirlo.",
             blocking=True,
         )
     except Exception as exc:
         # Type only: the message could include the token.
         logger.error("Investment sync failed unexpectedly: %s", type(exc).__name__)
-        await _record_error(
-            session_factory,
-            connection_id,
+        await worker.record_error(
             "No hemos podido actualizar tus inversiones. Volveremos a intentarlo.",
             blocking=False,
         )
     finally:
-        await _update_connection(session_factory, connection_id, sync_status="idle")
-
-
-async def _record_error(
-    session_factory: SessionFactory,
-    connection_id: uuid.UUID,
-    message: str,
-    *,
-    code: int | None = None,
-    blocking: bool,
-) -> None:
-    """Keep the error. A blocking one needs the user to change something."""
-    if len(message) > _MAX_ERROR_LENGTH:
-        message = message[: _MAX_ERROR_LENGTH - 1] + "…"
-    values: dict[str, Any] = {"last_error_code": code, "last_error_message": message}
-    if blocking:
-        values["status"] = "error"
-    await _update_connection(session_factory, connection_id, **values)
-
-
-async def _update_connection(
-    session_factory: SessionFactory, connection_id: uuid.UUID, **values: Any
-) -> None:
-    async with session_factory() as db:
-        await db.execute(
-            update(BrokerConnection)
-            .where(BrokerConnection.id == connection_id)
-            .values(**values)
-        )
-        await db.commit()
+        await worker.update_connection(sync_status="idle", sync_claim_id=None)
 
 
 class _Sync:
@@ -391,6 +404,7 @@ class _Sync:
         session_factory: SessionFactory,
         client: StatementSource,
         connection_id: uuid.UUID,
+        claim_id: uuid.UUID,
         redis: Any | None,
         benchmark: BenchmarkProvider | None,
         requested: RequestedStatement | None,
@@ -398,11 +412,38 @@ class _Sync:
         self._session_factory = session_factory
         self._client = client
         self._connection_id = connection_id
+        self._claim_id = claim_id
         self._redis = redis
         self._benchmark = benchmark
         self._requested = requested
         self._token = ""
         self._query_id = ""
+
+    async def record_error(
+        self, message: str, *, blocking: bool, code: int | None = None
+    ) -> None:
+        if len(message) > _MAX_ERROR_LENGTH:
+            message = message[: _MAX_ERROR_LENGTH - 1] + "…"
+        values: dict[str, Any] = {
+            "last_error_code": code,
+            "last_error_message": message,
+        }
+        if blocking:
+            values["status"] = "error"
+        await self.update_connection(**values)
+
+    async def update_connection(self, **values: Any) -> None:
+        # A late error or finally must not mutate a newer worker's reservation.
+        async with self._session_factory() as db:
+            await db.execute(
+                update(BrokerConnection)
+                .where(
+                    BrokerConnection.id == self._connection_id,
+                    BrokerConnection.sync_claim_id == self._claim_id,
+                )
+                .values(**values)
+            )
+            await db.commit()
 
     async def run(self) -> None:
         async with self._session_factory() as db:
@@ -435,8 +476,8 @@ class _Sync:
 
     async def _load(self, db: AsyncSession, *, lock: bool = False) -> BrokerConnection:
         conn = await db.get(BrokerConnection, self._connection_id, with_for_update=lock)
-        if conn is None:
-            raise _ConnectionDeletedError
+        if conn is None or conn.sync_claim_id != self._claim_id:
+            raise _ClaimLostError
         return conn
 
     async def _fetch(self, start: date, end: date) -> Sequence[ParsedStatement]:
@@ -450,14 +491,7 @@ class _Sync:
                 self._token, self._query_id, start, end
             )
         # Reading a year takes long enough to freeze every other request.
-        statements = await asyncio.to_thread(parse_statement, content)
-        if len({st.account.base_currency for st in statements}) > 1:
-            raise FlexError(
-                None,
-                "Tus cuentas de Interactive Brokers usan divisas base distintas y "
-                "Wallo todavía no puede sumarlas.",
-            )
-        return statements
+        return await asyncio.to_thread(parse_statement, content)
 
     async def _sync_latest(self, today: date) -> bool:
         """Store the last year. False if IBKR has nothing for this account yet."""
@@ -475,8 +509,7 @@ class _Sync:
         async with self._session_factory() as db:
             conn = await self._load(db, lock=True)
             missing_before = set(conn.empty_sections)
-            for st in statements:
-                await store_statement(db, conn, st, is_latest=True)
+            await store_window(db, conn, statements, is_latest=True)
             section_added = bool(missing_before - set(conn.empty_sections))
             away_too_long = conn.last_report_date and conn.last_report_date < start
             if section_added or away_too_long:
@@ -519,13 +552,10 @@ class _Sync:
                 return
             async with self._session_factory() as db:
                 conn = await self._load(db, lock=True)
-                for st in statements:
-                    await store_statement(db, conn, st, is_latest=False)
+                await store_window(db, conn, statements, is_latest=False)
                 conn.history_from = start
                 # Renew the claim: five years can take longer than it lasts.
                 conn.sync_started_at = _now()
                 await db.commit()
 
-        await _update_connection(
-            self._session_factory, self._connection_id, history_complete=True
-        )
+        await self.update_connection(history_complete=True)

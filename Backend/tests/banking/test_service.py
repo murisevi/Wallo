@@ -218,10 +218,11 @@ class TestCompleteConnection:
             status="pending",
         )
 
-        # complete_connection calls execute() three times:
+        # complete_connection calls execute() four times:
         #  1. find the pending BankConnection
         #  2. look for a connection that already has this session_id (None)
         #  3. look for accounts that already exist, by external_uid (none)
+        #  4. lock the accounts after the bank downloads
         result_conn = MagicMock()
         result_conn.scalar_one_or_none.return_value = pending_conn
 
@@ -230,6 +231,8 @@ class TestCompleteConnection:
 
         result_no_account = MagicMock()
         result_no_account.scalars.return_value = []
+        locked = MagicMock()
+        locked.scalars.return_value = []
 
         db = _make_db()
 
@@ -237,9 +240,15 @@ class TestCompleteConnection:
         def _assign_id(obj: object) -> None:
             if isinstance(obj, BankAccount) and obj.id is None:
                 obj.id = uuid.uuid4()
+                locked.scalars.return_value.append(obj.id)
 
         db.add = MagicMock(side_effect=_assign_id)
-        db.execute.side_effect = [result_conn, result_no_session, result_no_account]
+        db.execute.side_effect = [
+            result_conn,
+            result_no_session,
+            result_no_account,
+            locked,
+        ]
 
         eb = _make_eb()
         eb.create_session.return_value = {

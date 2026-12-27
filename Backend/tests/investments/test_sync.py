@@ -15,8 +15,8 @@ from sqlalchemy import func, select, update
 
 from app.config import settings
 from app.core.crypto import encrypt_secret
-from app.investments import sync
-from app.investments.demo import build_demo_statement
+from app.investments import metrics, service, sync
+from app.investments.demo import DemoFlexClient, build_demo_statement
 from app.investments.exceptions import error_for_code
 from app.investments.flex_parser import ParsedStatement, parse_statement
 from app.investments.models import (
@@ -29,6 +29,8 @@ from app.investments.models import (
     InvestmentPosition,
     InvestmentTrade,
 )
+from app.investments.portfolio import Need, load_book
+from app.investments.schemas import InvestmentConnectionUpdate
 from app.investments.sync import (
     claim_sync,
     latest_window,
@@ -36,7 +38,7 @@ from app.investments.sync import (
     older_windows,
     previous_business_day,
     run_sync,
-    store_statement,
+    store_window,
 )
 from tests.conftest import TestSessionLocal
 from tests.investments.factories import TEST_KEY, TEST_TOKEN, add_connection, add_user
@@ -149,7 +151,7 @@ async def _connect(**values: Any) -> uuid.UUID:
         return connection.id
 
 
-async def _claim(connection_id: uuid.UUID, now: datetime = NOW) -> bool:
+async def _claim(connection_id: uuid.UUID, now: datetime = NOW) -> uuid.UUID | None:
     async with TestSessionLocal() as db:
         claimed = await claim_sync(db, connection_id, now)
         await db.commit()
@@ -185,7 +187,7 @@ async def _store(
 ) -> None:
     async with TestSessionLocal() as db:
         connection = await db.get_one(BrokerConnection, connection_id)
-        await store_statement(db, connection, st, is_latest=is_latest)
+        await store_window(db, connection, [st], is_latest=is_latest)
         await db.commit()
 
 
@@ -326,6 +328,7 @@ class FakeFlex:
     """Serves the demo account and lets each test break or observe a request."""
 
     def __init__(self) -> None:
+        self.expected_query = "1"
         self.windows: list[Window] = []
         self.before: Callable[[Window], Awaitable[None]] | None = None
         self.content: Callable[[Window], bytes] = lambda w: build_demo_statement(*w)
@@ -333,7 +336,7 @@ class FakeFlex:
     async def fetch_statement(
         self, token: str, query_id: str, from_date: date, to_date: date
     ) -> bytes:
-        assert (token, query_id) == (TEST_TOKEN, "1")
+        assert (token, query_id) == (TEST_TOKEN, self.expected_query)
         self.windows.append((from_date, to_date))
         if self.before is not None:
             await self.before((from_date, to_date))
@@ -370,13 +373,136 @@ def flex() -> FakeFlex:
 
 
 async def _sync(connection_id: uuid.UUID, flex: FakeFlex, **kwargs: Any) -> None:
-    assert await _claim(connection_id)
-    await run_sync(TestSessionLocal, flex, connection_id, **kwargs)
+    claim_id = await _claim(connection_id)
+    assert claim_id
+    await run_sync(TestSessionLocal, flex, connection_id, claim_id=claim_id, **kwargs)
 
 
 async def _get(connection_id: uuid.UUID) -> BrokerConnection:
     async with TestSessionLocal() as db:
         return await db.get_one(BrokerConnection, connection_id)
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        "CashTransactions",
+        "Transfers",
+        "Trades",
+        "OpenPositions",
+        "OpenDividendAccruals",
+        "ConversionRates",
+    ],
+)
+async def test_missing_section_keeps_previous_window_and_returns(
+    flex: FakeFlex, tag: str
+) -> None:
+    connection_id = await _connect(history_complete=True)
+    await _store(connection_id, _fixture())
+    before = await _counts()
+    partial = re.sub(rf"(?s)<{tag}>.*?</{tag}>".encode(), b"", FIXTURE)
+    flex.content = lambda _: partial.replace(b'total="1120"', b'total="9999"')
+    await _sync(connection_id, flex)
+
+    conn = await _get(connection_id)
+    assert conn.status == "error"
+    assert await _counts() == before
+    async with TestSessionLocal() as db:
+        book = await load_book(db, conn.user_id, Need.NOTHING_ELSE)
+        assert metrics.time_weighted_return(book.points()) == pytest.approx(
+            1120 / 1100 - 1
+        )
+
+
+async def test_selected_empty_cash_section_can_clear_cash_but_keep_transfers() -> None:
+    connection_id = await _connect()
+    await _store(connection_id, _fixture())
+    empty = re.sub(
+        rb"(?s)<CashTransactions>.*?</CashTransactions>",
+        b"<CashTransactions/>",
+        FIXTURE,
+    )
+    await _store(connection_id, parse_statement(empty)[0])
+    assert await _values(InvestmentCashMovement.kind) == ["asset_transfer"]
+
+
+@pytest.mark.parametrize(
+    ("account_id", "currency"),
+    [("U0000002", "USD"), ("U0000002", "EUR"), ("U0000001", "USD")],
+)
+async def test_changed_query_cannot_mix_portfolios(
+    flex: FakeFlex, account_id: str, currency: str
+) -> None:
+    connection_id = await _connect()
+    await _store(connection_id, _fixture())
+    conn = await _get(connection_id)
+    async with TestSessionLocal() as db:
+        await service.update_connection(
+            db, DemoFlexClient(), conn.user_id, InvestmentConnectionUpdate(query_id="2")
+        )
+        await db.commit()
+    incoming = FIXTURE.replace(b"U0000001", account_id.encode()).replace(
+        b'acctAlias="Principal" currency="EUR"',
+        f'acctAlias="Principal" currency="{currency}"'.encode(),
+    )
+    flex.expected_query = "2"
+    flex.content = lambda _: incoming
+    await _sync(connection_id, flex)
+
+    assert (await _get(connection_id)).status == "error"
+    assert await _values(InvestmentAccount.external_account_id) == ["U0000001"]
+    assert await _values(InvestmentAccount.base_currency) == ["EUR"]
+    assert await _values(InvestmentNavSnapshot.total) == [1000, 1110, 1120]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_old_worker_cannot_write_or_release_new_query(
+    flex: FakeFlex, fail: bool
+) -> None:
+    connection_id = await _connect()
+    conn = await _get(connection_id)
+    new_claim = None
+
+    async def change_query(_: Window) -> None:
+        nonlocal new_claim
+        async with TestSessionLocal() as db:
+            await service.update_connection(
+                db,
+                DemoFlexClient(),
+                conn.user_id,
+                InvestmentConnectionUpdate(query_id="2"),
+            )
+            await db.commit()
+        new_claim = await _claim(connection_id)
+        if fail:
+            raise error_for_code(1012)
+
+    flex.before = change_query
+    await _sync(connection_id, flex)
+    current = await _get(connection_id)
+    assert new_claim is not None
+    assert current.sync_claim_id == new_claim
+    assert (current.query_id, current.sync_status) == ("2", "running")
+    assert (current.status, current.last_error_message) == ("active", None)
+    assert not current.history_complete
+    assert current.last_report_date is None
+    assert await _counts() == [0] * 6
+
+
+async def test_reclaimed_backfill_cannot_publish_or_finish(flex: FakeFlex) -> None:
+    connection_id = await _connect()
+
+    async def reclaim(window: Window) -> None:
+        if window == OLDER:
+            await _claim(connection_id, NOW + timedelta(minutes=16))
+
+    flex.before = reclaim
+    await _sync(connection_id, flex)
+    current = await _get(connection_id)
+    assert current.sync_status == "running"
+    assert current.history_from == LATEST[0]
+    assert not current.history_complete
+    assert min(await _values(InvestmentNavSnapshot.report_date)) == LATEST[0]
 
 
 async def test_history_is_fetched_newest_first_and_committed_per_window(
@@ -529,7 +655,7 @@ async def test_long_backfill_keeps_its_claim(flex: FakeFlex) -> None:
                 )
                 await db.commit()
         else:
-            claims.append(await _claim(connection_id))
+            claims.append(bool(await _claim(connection_id)))
 
     flex.before = another_tab
     await _sync(connection_id, flex)

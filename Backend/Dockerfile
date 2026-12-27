@@ -17,7 +17,7 @@ FROM base AS prod
 # The model is trained again from the user's corrections, so its folder is writable.
 RUN useradd --uid 1000 --create-home wallo
 COPY . .
-RUN python -m compileall -q app alembic && chown -R wallo data/models
+RUN python -m compileall -q app alembic && mkdir -p data/models && chown -R wallo data/models
 USER wallo
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=1s --retries=3 \
