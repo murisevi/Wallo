@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
@@ -23,6 +24,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Startup — initialise the Enable Banking client once and share via app.state
     from app.banking.client import EnableBankingClient
     from app.banking.exceptions import EnableBankingAuthError
+    from app.banking.sync import run_daily_syncs
     from app.categories.seed import seed_default_categories
     from app.config import settings
     from app.database import AsyncSessionLocal
@@ -77,9 +79,18 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Redis unavailable — cache disabled: %s", type(exc).__name__)
         app.state.redis = None
 
+    daily_syncs: asyncio.Task[None] | None = None
+    if app.state.eb_client is not None and settings.banking_auto_sync:
+        daily_syncs = asyncio.create_task(
+            run_daily_syncs(AsyncSessionLocal, app.state.eb_client, app.state.redis)
+        )
+
     yield
 
     # Shutdown
+    if daily_syncs is not None:
+        daily_syncs.cancel()
+        await asyncio.gather(daily_syncs, return_exceptions=True)
     if getattr(app.state, "eb_client", None) is not None:
         await app.state.eb_client.close()
     await app.state.flex_client.close()

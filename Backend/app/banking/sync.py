@@ -1,0 +1,227 @@
+"""When to ask the banks for new data, within what they allow.
+
+Without the user asking for it, a bank serves each account 4 times a day at most
+(article 36(5) of the EU Regulation 2018/389). Opening the app does not count as asking,
+according to the European Banking Authority, but pressing "Actualizar" does. So the
+automatic syncs share those 4: one early every day, so that the figures of the morning
+are ready, and the rest when the user opens the app and the data is no longer recent.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import uuid
+from collections.abc import Sequence
+from datetime import datetime, time, timedelta, timezone
+from enum import Enum, auto
+from typing import Any
+from weakref import WeakValueDictionary
+
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.banking.client import EnableBankingClient
+from app.banking.models import BankConnection, BankSyncAttempt
+from app.banking.schemas import SyncError
+from app.banking.service import BankingService, as_aware, has_expired
+from app.core.cache import commit_and_invalidate_dashboard
+
+logger = logging.getLogger(__name__)
+
+MAX_UNATTENDED_SYNCS = 4
+# Slightly over a day: the requests go out a little after the sync starts.
+LIMIT_WINDOW = timedelta(hours=24, minutes=10)
+# Data newer than this is recent enough for someone who opens the app.
+RECENT = timedelta(hours=2)
+# What Enable Banking recommends waiting after a bank reaches its limit.
+AFTER_LIMIT_REACHED = timedelta(hours=6)
+# 5 or 6 in the morning in Spain, once the banks have closed the day.
+DAILY_SYNC_AT = time(4, tzinfo=timezone.utc)
+CHECK_EVERY = timedelta(minutes=15)
+
+
+class Trigger(Enum):
+    USER = auto()  # Pressed the button
+    VISIT = auto()  # Opened the app
+    DAILY = auto()  # Nobody did anything
+
+
+# One sync at a time for each user. An entry disappears when nobody holds its lock.
+_locks: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _last_daily_sync_time(now: datetime) -> datetime:
+    today = datetime.combine(now.date(), DAILY_SYNC_AT)
+    return today if today <= now else today - timedelta(days=1)
+
+
+def is_due(
+    trigger: Trigger, attempts: Sequence[BankSyncAttempt], now: datetime
+) -> bool:
+    """Whether to sync a connection now.
+
+    ``attempts`` are those within LIMIT_WINDOW, oldest first.
+    """
+    if trigger is Trigger.USER:
+        return True
+    if sum(not attempt.is_attended for attempt in attempts) >= MAX_UNATTENDED_SYNCS:
+        return False
+    if not attempts:
+        return True
+    last = attempts[-1]
+    last_start = as_aware(last.started_at)
+    if trigger is Trigger.DAILY and last_start >= _last_daily_sync_time(now):
+        return False
+    wait = AFTER_LIMIT_REACHED if last.error == "rate_limited" else RECENT
+    return now - last_start >= wait
+
+
+async def _claim(
+    db: AsyncSession, user_id: uuid.UUID, trigger: Trigger, requested_at: datetime
+) -> tuple[list[uuid.UUID], bool]:
+    """Log an attempt for each connection to sync, before sending any request.
+
+    Also returns whether another sync has finished since this one was requested.
+    """
+    now = _now()
+    # Locked, so that two servers cannot both take the last attempt of the day.
+    connections = await db.scalars(
+        select(BankConnection)
+        .where(BankConnection.user_id == user_id, BankConnection.status == "active")
+        .order_by(BankConnection.id)
+        .with_for_update()
+    )
+    usable = [conn.id for conn in connections if not has_expired(conn, now)]
+    attempts: dict[uuid.UUID, list[BankSyncAttempt]] = {id_: [] for id_ in usable}
+    for attempt in await db.scalars(
+        select(BankSyncAttempt)
+        .where(
+            BankSyncAttempt.connection_id.in_(usable),
+            BankSyncAttempt.started_at > now - LIMIT_WINDOW,
+        )
+        .order_by(BankSyncAttempt.started_at)
+        .execution_options(populate_existing=True)
+    ):
+        attempts[attempt.connection_id].append(attempt)
+
+    claimed = []
+    already_updated = False
+    for connection_id, previous in attempts.items():
+        if any(
+            attempt.finished_at and as_aware(attempt.finished_at) >= requested_at
+            for attempt in previous
+        ):
+            already_updated = True
+        elif is_due(trigger, previous, now):
+            claimed.append(connection_id)
+    db.add_all(
+        BankSyncAttempt(
+            connection_id=connection_id,
+            is_attended=trigger is Trigger.USER,
+            started_at=now,
+        )
+        for connection_id in claimed
+    )
+    await db.commit()
+    return claimed, already_updated
+
+
+async def _finish(
+    db: AsyncSession, errors: dict[uuid.UUID, SyncError | None], started_after: datetime
+) -> None:
+    for connection_id, error in errors.items():
+        await db.execute(
+            update(BankSyncAttempt)
+            .where(
+                BankSyncAttempt.connection_id == connection_id,
+                BankSyncAttempt.started_at >= started_after,
+                BankSyncAttempt.finished_at.is_(None),
+            )
+            .values(finished_at=_now(), error=error)
+            .execution_options(synchronize_session=False)
+        )
+
+
+async def sync_user(
+    db: AsyncSession,
+    eb_client: EnableBankingClient,
+    user_id: uuid.UUID,
+    trigger: Trigger,
+    *,
+    redis: Any | None = None,
+    psu_ip: str | None = None,
+    psu_user_agent: str | None = None,
+) -> bool:
+    """Bring the user's banks up to date, if it is time to. Commits.
+
+    Returns whether there may be new data since the call. The PSU headers tell the bank
+    that the user is asking, so only that trigger may send them.
+    """
+    if trigger is not Trigger.USER:
+        psu_ip = psu_user_agent = None
+    requested_at = _now()
+    await db.commit()  # No transaction stays open while it waits for its turn
+    async with _locks.setdefault(user_id, asyncio.Lock()):
+        claimed, already_updated = await _claim(db, user_id, trigger, requested_at)
+        if not claimed:
+            return already_updated
+        try:
+            errors = await BankingService(db, eb_client).sync_all(
+                user_id,
+                psu_ip=psu_ip,
+                psu_user_agent=psu_user_agent,
+                connection_ids=claimed,
+            )
+        except Exception:
+            await db.rollback()
+            await _finish(db, dict.fromkeys(claimed, "failed"), requested_at)
+            await db.commit()
+            raise
+        # A connection without accounts has nothing to go wrong.
+        await _finish(db, dict.fromkeys(claimed) | errors, requested_at)
+        await commit_and_invalidate_dashboard(db, redis, user_id)
+        return True
+
+
+async def sync_every_user(
+    session_factory: async_sessionmaker[AsyncSession],
+    eb_client: EnableBankingClient,
+    redis: Any | None = None,
+) -> None:
+    """Do the daily sync of those who have not had one yet."""
+    async with session_factory() as db:
+        user_ids = await db.scalars(
+            select(BankConnection.user_id)
+            .where(BankConnection.status == "active")
+            .distinct()
+        )
+        pending = user_ids.all()
+    for user_id in pending:
+        try:
+            async with session_factory() as db:
+                await sync_user(db, eb_client, user_id, Trigger.DAILY, redis=redis)
+        except Exception:
+            logger.exception("Daily bank sync failed for user %s", user_id)
+
+
+async def run_daily_syncs(
+    session_factory: async_sessionmaker[AsyncSession],
+    eb_client: EnableBankingClient,
+    redis: Any | None = None,
+) -> None:
+    """Runs as long as the server does.
+
+    It checks often what is pending instead of waiting for the exact time, so a server
+    that was off at that time catches up as soon as it starts.
+    """
+    while True:
+        try:
+            await sync_every_user(session_factory, eb_client, redis)
+        except Exception:
+            logger.exception("Could not check the daily bank syncs")
+        await asyncio.sleep(CHECK_EVERY.total_seconds())

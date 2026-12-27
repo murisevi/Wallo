@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import logging
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.banking.client import EnableBankingClient
-from app.banking.exceptions import EnableBankingAPIError, EnableBankingAuthError
+from app.banking.exceptions import (
+    EnableBankingAPIError,
+    EnableBankingAuthError,
+    EnableBankingError,
+)
 from app.banking.schemas import (
     ASPSPResponse,
+    AutomaticSyncResponse,
     BankAccountResponse,
     BankConnectionResponse,
     CallbackRequest,
@@ -19,6 +24,8 @@ from app.banking.schemas import (
     ConnectBankResponse,
 )
 from app.banking.service import BankingService
+from app.banking.sync import Trigger, sync_user
+from app.config import settings
 from app.core.cache import cached_response, commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
 
@@ -101,6 +108,41 @@ def get_banking_service(db: DbSession, eb_client: EBClient) -> BankingService:
 BankingSvc = Annotated[BankingService, Depends(get_banking_service)]
 
 
+class PsuHeaders(TypedDict):
+    psu_ip: str | None
+    psu_user_agent: str | None
+
+
+def get_psu_headers(request: Request) -> PsuHeaders:
+    """What tells the bank that the user is asking for the data right now.
+
+    With them, the limit of 4 downloads a day does not apply. Use them only for what
+    the user asks for explicitly.
+    """
+    forwarded_for = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    client_host = request.client.host if request.client else None
+    return {
+        "psu_ip": forwarded_for or client_host or None,
+        "psu_user_agent": request.headers.get("User-Agent") or None,
+    }
+
+
+Psu = Annotated[PsuHeaders, Depends(get_psu_headers)]
+
+
+async def _get_institutions(
+    svc: BankingService, redis: Any | None, country: str
+) -> list[dict[str, Any]]:
+    # The same public list for everyone, and it takes the provider a while.
+    return await cached_response(
+        redis,
+        f"institutions:{country}",
+        INSTITUTIONS_TTL,
+        lambda: svc.list_aspsps(country),
+        should_cache=bool,
+    )
+
+
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
@@ -133,14 +175,7 @@ async def list_institutions(
     # ── Real API path ─────────────────────────────────────────────────────────
     svc = BankingService(db=db, eb_client=eb_client)
     try:
-        # The same public list for everyone, and it takes the provider a while.
-        aspsps = await cached_response(
-            redis,
-            f"institutions:{country_upper}",
-            INSTITUTIONS_TTL,
-            lambda: svc.list_aspsps(country),
-            should_cache=bool,
-        )
+        aspsps = await _get_institutions(svc, redis, country_upper)
     except EnableBankingAuthError as exc:
         logger.error(
             "Enable Banking auth failed while listing institutions: %s — "
@@ -195,19 +230,27 @@ async def connect_bank(
     body: ConnectBankRequest,
     current_user: CurrentUser,
     svc: BankingSvc,
+    redis: RedisClient,
 ) -> ConnectBankResponse:
-    """Initiate PSD2 bank authorization.
+    """Initiate PSD2 bank authorization, for a new bank or to renew its consent.
 
     Returns a redirect URL — the frontend must redirect the user there.
     After bank authentication, Enable Banking redirects to the configured
     callback URL with `?code=xxx`.
     """
     try:
+        institutions = await _get_institutions(svc, redis, body.bank_country.upper())
+    except EnableBankingError as exc:
+        # Only to know how long the consent can last: there is a safe default.
+        logger.warning("Could not read the longest consent of the bank: %s", exc)
+        institutions = []
+    try:
         result = await svc.initiate_connection(
             user_id=current_user.id,
             bank_name=body.bank_name,
             bank_country=body.bank_country,
             redirect_url=body.redirect_url,
+            institutions=institutions,
         )
     except EnableBankingAuthError as exc:
         logger.error("Enable Banking auth error on /connect: %s", exc)
@@ -231,6 +274,7 @@ async def bank_callback(
     svc: BankingSvc,
     db: DbSession,
     redis: RedisClient,
+    psu: Psu,
 ) -> list[BankAccountResponse]:
     """Complete bank connection after OAuth redirect.
 
@@ -241,6 +285,7 @@ async def bank_callback(
         accounts = await svc.complete_connection(
             user_id=current_user.id,
             code=body.code,
+            **psu,
         )
     except EnableBankingAuthError as exc:
         logger.error("Enable Banking auth error on /callback: %s", exc)
@@ -269,29 +314,37 @@ async def list_accounts(
 
 @router.post("/sync", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def sync_all(
-    request: Request,
     current_user: CurrentUser,
-    svc: BankingSvc,
+    eb_client: EBClient,
     db: DbSession,
     redis: RedisClient,
+    psu: Psu,
 ) -> None:
-    """Refresh balances and transactions for all connected accounts.
+    """Refresh balances and transactions for all connected accounts, now.
 
-    Forwards PSU headers (user IP + User-Agent) to Enable Banking so that
-    the request is treated as a PSU-triggered fetch, bypassing the 4/day
-    background fetch rate limit.
+    Only for when the user asks for it: it forwards the PSU headers. What went wrong
+    with each bank is in GET /connections.
     """
-    psu_ip: str | None = (
-        request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-        or (request.client.host if request.client else None)
+    await sync_user(db, eb_client, current_user.id, Trigger.USER, redis=redis, **psu)
+
+
+@router.post("/sync/automatic", response_model=AutomaticSyncResponse)
+async def sync_automatically(
+    current_user: CurrentUser,
+    eb_client: EBClient,
+    db: DbSession,
+    redis: RedisClient,
+) -> AutomaticSyncResponse:
+    """Refresh what is no longer recent, within the daily limit of the banks.
+
+    For the app to call when it is opened. Answers once the new data is stored.
+    """
+    if not settings.banking_auto_sync:
+        return AutomaticSyncResponse(updated=False)
+    updated = await sync_user(
+        db, eb_client, current_user.id, Trigger.VISIT, redis=redis
     )
-    psu_user_agent: str | None = request.headers.get("User-Agent")
-    await svc.sync_all(
-        current_user.id,
-        psu_ip=psu_ip or None,
-        psu_user_agent=psu_user_agent or None,
-    )
-    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+    return AutomaticSyncResponse(updated=updated)
 
 
 @router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

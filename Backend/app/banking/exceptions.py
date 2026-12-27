@@ -6,6 +6,10 @@ class EnableBankingAuthError(EnableBankingError):
     """JWT generation or authentication failure (401/403)."""
 
 
+class EnableBankingSessionError(EnableBankingAuthError):
+    """The user's consent has ended. Only authorising the bank again renews it."""
+
+
 class EnableBankingAPIError(EnableBankingError):
     """Non-retryable API error (4xx other than 401/403/429)."""
 

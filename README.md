@@ -309,6 +309,19 @@ docker compose down -v
 8. When you return to Wallo, the backend will synchronize accounts, balances,
    and transactions.
 
+## Bank Data Updates
+
+- The server downloads new data early every day (04:00 UTC). If it was off at that
+  time, it does so when it starts.
+- Opening the app, or coming back to its tab, asks for new data when what is stored is
+  more than 2 hours old. The stored figures stay on screen meanwhile.
+- Banks serve at most 4 downloads a day without the user asking for them (PSD2, RTS
+  art. 36). Both of the above share that limit.
+- The "Actualizar" button always asks the bank, as the user is present.
+- Banks give access for a limited time, 180 days at most. The dashboard warns 14 days
+  before it ends, and "Renovar" gives access again and keeps the accounts, movements and
+  categories.
+
 ## Local Development Without Running the Full App in Docker
 
 You can use Docker only for PostgreSQL and Redis, and run the backend/frontend
@@ -468,6 +481,7 @@ findings, so run `make lint-backend` and `make format-check` locally.
 | `ENABLE_BANKING_PRIVATE_KEY_PATH` | Path to the `.pem` key, relative to `Backend/`. |
 | `ENABLE_BANKING_ENVIRONMENT` | Usually `sandbox` during development. |
 | `ENABLE_BANKING_REDIRECT_URL` | URL where Enable Banking returns the `code`. |
+| `BANKING_AUTO_SYNC` | Download new bank data early every day (default `true`). |
 | `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend outside Docker. Docker sets it to `/api/v1`. |
 | `WALLO_PORT` | Port of production mode (default `3000`). |
 | `CORS_ORIGINS` | Origins allowed by FastAPI, separated by commas. |

@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     enable_banking_private_key_path: str = "keys/private.pem"
     enable_banking_environment: str = "sandbox"
     enable_banking_redirect_url: str = "https://localhost:3000/banking/callback"
+    # Sync every day and when the app is opened. Turn it off in copies of a database
+    # in use: both would spend the same 4 downloads a day that the banks allow.
+    banking_auto_sync: bool = True
 
     # ── Frontend ──────────────────────────────────────────────────────────────
     next_public_api_url: str = "http://localhost:8000/api/v1"

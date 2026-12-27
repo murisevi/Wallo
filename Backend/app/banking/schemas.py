@@ -1,9 +1,11 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
+
+SyncError = Literal["session_expired", "rate_limited", "failed"]
 
 
 class ASPSPResponse(BaseModel):
@@ -53,4 +55,12 @@ class BankConnectionResponse(BaseModel):
     status: str
     accounts_count: int = 0
     last_synced_at: datetime | None = None
+    session_valid_until: datetime | None = None
+    # Why the last sync could not bring everything, or None if it did.
+    sync_error: SyncError | None = None
     created_at: datetime
+
+
+class AutomaticSyncResponse(BaseModel):
+    # False if the data was recent enough, or the banks accept no more requests today.
+    updated: bool

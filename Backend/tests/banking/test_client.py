@@ -12,7 +12,9 @@ from app.banking.client import EnableBankingClient
 from app.banking.exceptions import (
     EnableBankingAPIError,
     EnableBankingAuthError,
+    EnableBankingError,
     EnableBankingRateLimitError,
+    EnableBankingSessionError,
 )
 
 
@@ -355,6 +357,38 @@ async def test_client_error_no_retry(client):
 
     assert exc_info.value.status_code == 404
     assert client._http.request.call_count == 1  # no retry
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [401, 422])
+async def test_ended_session_is_told_apart_by_its_code(client, status_code):
+    client._http.request = AsyncMock(
+        return_value=_mock_response(status_code, {"error": "EXPIRED_SESSION"})
+    )
+    with pytest.raises(EnableBankingSessionError):
+        await client.get_account_balances("uid", psu_ip="203.0.113.7")
+
+
+@pytest.mark.asyncio
+async def test_daily_limit_of_the_bank_is_not_retried(client, timeline):
+    timeline.request.return_value = _mock_response(
+        429, {"error": "ASPSP_RATE_LIMIT_EXCEEDED"}
+    )
+    with pytest.raises(EnableBankingRateLimitError):
+        await client.get_account_balances("uid", psu_ip="203.0.113.7")
+    assert _steps(timeline) == ["request"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_code", [429, 500])
+async def test_without_the_user_there_are_no_retries(client, timeline, status_code):
+    """Each one would count towards the 4 daily requests that the bank allows."""
+    timeline.request.return_value = _mock_response(status_code, text="Error")
+    for fetch in (client.get_account_balances, client.get_account_transactions):
+        timeline.reset_mock()
+        with pytest.raises(EnableBankingError):
+            await fetch("uid")
+        assert _steps(timeline) == ["request"]
 
 
 # ── JWT generation ───────────────────────────────────────────────────────────

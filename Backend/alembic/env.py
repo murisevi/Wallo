@@ -12,7 +12,11 @@ from app.database import Base
 # Add each new models.py import as domains are created:
 # ---------------------------------------------------------------------------
 from app.auth.models import User  # noqa: F401
-from app.banking.models import BankAccount, BankConnection  # noqa: F401
+from app.banking.models import (  # noqa: F401
+    BankAccount,
+    BankConnection,
+    BankSyncAttempt,
+)
 from app.budgets.models import Budget  # noqa: F401
 from app.categories.models import Category, CategoryCorrection  # noqa: F401
 from app.categories.merchant_mapping import MerchantMapping  # noqa: F401

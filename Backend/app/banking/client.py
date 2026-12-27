@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -20,6 +20,7 @@ from app.banking.exceptions import (
     EnableBankingAPIError,
     EnableBankingAuthError,
     EnableBankingRateLimitError,
+    EnableBankingSessionError,
 )
 from app.config import settings
 
@@ -28,6 +29,20 @@ logger = logging.getLogger(__name__)
 BASE_URL = "https://api.enablebanking.com"
 MAX_RETRIES = 3
 INITIAL_BACKOFF_S = 1.0
+
+# Longest consent that every bank accepts. Most of them allow 180 days.
+DEFAULT_CONSENT = timedelta(days=90)
+# The bank counts from its own clock, which may be behind ours.
+CLOCK_MARGIN = timedelta(minutes=5)
+
+# https://enablebanking.com/docs/api/reference/#errorcode
+_SESSION_ENDED = {
+    "EXPIRED_SESSION",
+    "CLOSED_SESSION",
+    "REVOKED_SESSION",
+    "SESSION_DOES_NOT_EXIST",
+}
+_BANK_LIMIT_REACHED = "ASPSP_RATE_LIMIT_EXCEEDED"
 
 
 # ---------------------------------------------------------------------------
@@ -55,12 +70,26 @@ def _build_psu_headers(
     return headers
 
 
+def _attempts_for(psu_headers: dict[str, str]) -> int:
+    """Without the user, every retry would use up one of the 4 daily requests."""
+    return MAX_RETRIES if psu_headers else 1
+
+
 def _parse_amount(raw: dict[str, str]) -> dict[str, Decimal | str]:
     """Convert Enable Banking amount {amount: str, currency: str} → Decimal."""
     return {
         "amount": Decimal(raw["amount"]),
         "currency": raw["currency"],
     }
+
+
+def _error_code(resp: httpx.Response) -> str | None:
+    """Enable Banking recommends deciding on this code, not on the HTTP status."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    return body.get("error") if isinstance(body, dict) else None
 
 
 class EnableBankingClient:
@@ -136,6 +165,7 @@ class EnableBankingClient:
         params: dict[str, str] | None = None,
         json: dict[str, Any] | None = None,
         extra_headers: dict[str, str] | None = None,
+        max_attempts: int = MAX_RETRIES,
     ) -> Any:
         """Send a request with JWT auth, retries and error handling.
 
@@ -146,13 +176,13 @@ class EnableBankingClient:
         last_exc: Exception | None = None
         backoff = INITIAL_BACKOFF_S
 
-        for attempt in range(1, MAX_RETRIES + 1):
+        for attempt in range(1, max_attempts + 1):
             logger.debug(
                 "Enable Banking %s %s (attempt %d/%d)",
                 method,
                 path,
                 attempt,
-                MAX_RETRIES,
+                max_attempts,
             )
             headers = self._auth_headers()
             if extra_headers:
@@ -176,6 +206,18 @@ class EnableBankingClient:
                 )
                 return data
 
+            error_code = _error_code(resp)
+
+            # ── The bank accepts no more requests for hours ──────────
+            if error_code == _BANK_LIMIT_REACHED:
+                logger.warning("The bank's daily limit was reached on %s", path)
+                raise EnableBankingRateLimitError
+
+            # ── The consent has ended ────────────────────────────────
+            if error_code in _SESSION_ENDED:
+                logger.warning("Bank session ended on %s: %s", path, error_code)
+                raise EnableBankingSessionError(error_code)
+
             # ── Rate limit ───────────────────────────────────────────
             if resp.status_code == 429:
                 retry_after = int(resp.headers.get("retry-after", "5"))
@@ -185,7 +227,7 @@ class EnableBankingClient:
                     path,
                     retry_after,
                 )
-                if attempt < MAX_RETRIES:
+                if attempt < max_attempts:
                     await asyncio.sleep(retry_after)
                     last_exc = EnableBankingRateLimitError(retry_after)
                     continue
@@ -215,7 +257,7 @@ class EnableBankingClient:
                     attempt,
                     detail,
                 )
-                if attempt < MAX_RETRIES:
+                if attempt < max_attempts:
                     await asyncio.sleep(backoff)
                     backoff *= 2
                     last_exc = EnableBankingAPIError(resp.status_code, detail)
@@ -257,24 +299,17 @@ class EnableBankingClient:
         bank_name: str,
         bank_country: str,
         redirect_url: str,
-        valid_days: int = 90,
+        valid_for: timedelta = DEFAULT_CONSENT,
         state: str | None = None,
     ) -> dict[str, str]:
         """POST /auth — start PSD2 authorization with a bank.
 
+        ``valid_for`` cannot exceed the bank's ``maximum_consent_validity``.
+
         Returns:
             {"url": "https://...", "authorization_id": "uuid"}
         """
-        valid_until = datetime.now(timezone.utc).replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        # Add valid_days worth of days
-        from datetime import timedelta
-
-        valid_until += timedelta(days=valid_days)
+        valid_until = datetime.now(timezone.utc) + valid_for - CLOCK_MARGIN
 
         body: dict[str, Any] = {
             "aspsp": {"name": bank_name, "country": bank_country},
@@ -301,7 +336,7 @@ class EnableBankingClient:
         Returns:
             {
                 "session_id": "uuid",
-                "accounts": [{"uid", "iban", "name", "currency", ...}],
+                "accounts": [{"uid", "identification_hash", "iban", ...}],
                 "aspsp": {"name", "country"},
                 "access": {"valid_until": "..."},
             }
@@ -314,6 +349,7 @@ class EnableBankingClient:
             accounts.append(
                 {
                     "uid": acc["uid"],
+                    "identification_hash": acc.get("identification_hash"),
                     "iban": account_id_obj.get("iban"),
                     "name": acc.get("name"),
                     "currency": acc.get("currency"),
@@ -348,6 +384,7 @@ class EnableBankingClient:
             "GET",
             f"/accounts/{account_uid}/balances",
             extra_headers=psu_headers or None,
+            max_attempts=_attempts_for(psu_headers),
         )
 
         balances = []
@@ -399,6 +436,7 @@ class EnableBankingClient:
             f"/accounts/{account_uid}/transactions",
             params=params,
             extra_headers=psu_headers or None,
+            max_attempts=_attempts_for(psu_headers),
         )
 
         transactions = []

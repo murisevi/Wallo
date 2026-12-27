@@ -43,7 +43,7 @@ MOCK_SESSION_RESPONSE = {
         }
     ],
     "aspsp": {"name": "Mock Bank", "country": "ES"},
-    "access": {"valid_until": "2026-07-01T00:00:00.000Z"},
+    "access": {"valid_until": "2099-07-01T00:00:00.000Z"},
 }
 
 MOCK_BALANCES = [
@@ -250,7 +250,11 @@ async def test_callback_completes_connection(
     resp = await client.post(
         "/api/v1/banking/callback",
         json={"code": "oauth-code-xyz"},
-        headers=headers,
+        headers={
+            **headers,
+            "X-Forwarded-For": "203.0.113.7",
+            "User-Agent": "test-browser",
+        },
     )
     assert resp.status_code == 200
     accounts = resp.json()
@@ -265,9 +269,9 @@ async def test_callback_completes_connection(
     assert acc["balance_type"] == "ITAV"
 
     override_eb_client.create_session.assert_called_once_with("oauth-code-xyz")
-    # The callback does not forward PSU headers, unlike POST /sync
+    # The user has just come back from the bank: this does not spend the daily limit
     override_eb_client.get_account_balances.assert_called_once_with(
-        "acc-uid-001", psu_ip=None, psu_user_agent=None
+        "acc-uid-001", psu_ip="203.0.113.7", psu_user_agent="test-browser"
     )
     override_eb_client.get_all_transactions.assert_awaited_once()
     assert override_eb_client.get_all_transactions.call_args.args == ("acc-uid-001",)
