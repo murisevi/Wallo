@@ -7,18 +7,23 @@ import { ApiError, NetworkError } from '@/lib/api';
 
 export default function RegisterPage() {
   const { register } = useAuth();
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  async function handleSubmit(e: FormEvent) {
+  // The inputs are uncontrolled so that whatever is typed or autofilled before React
+  // loads is kept. They have no "name": a native submit would put them in the URL.
+  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const fields = e.currentTarget.elements;
+    const valueOf = (id: string) => (fields.namedItem(id) as HTMLInputElement).value;
     setError('');
     setLoading(true);
     try {
-      await register({ email, name, password });
+      await register({
+        email: valueOf('email'),
+        name: valueOf('name'),
+        password: valueOf('password'),
+      });
     } catch (err) {
       if (err instanceof ApiError || err instanceof NetworkError) {
         setError(err.message);
@@ -53,8 +58,6 @@ export default function RegisterPage() {
               type="text"
               required
               autoComplete="name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
               className="block w-full rounded-xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#303333] placeholder:text-[#5d605f]/60 outline-none ring-1 ring-transparent focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
               placeholder="Tu nombre"
             />
@@ -69,8 +72,6 @@ export default function RegisterPage() {
               type="email"
               required
               autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
               className="block w-full rounded-xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#303333] placeholder:text-[#5d605f]/60 outline-none ring-1 ring-transparent focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
               placeholder="tu@email.com"
             />
@@ -85,8 +86,6 @@ export default function RegisterPage() {
               type="password"
               required
               autoComplete="new-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
               className="block w-full rounded-xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#303333] placeholder:text-[#5d605f]/60 outline-none ring-1 ring-transparent focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
             />
           </div>

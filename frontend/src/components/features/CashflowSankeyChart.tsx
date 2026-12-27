@@ -11,6 +11,7 @@ interface LayoutNode {
   id: string;
   label: string;
   color: string;
+  amount: number;
   column: 'left' | 'center' | 'right';
   // filled by d3-sankey
   x0: number;
@@ -115,7 +116,14 @@ const MIN_EXPENSE_PCT = 0.015;
 const CENTER_ID = 'center_flujo';
 
 interface TransformedGraph {
-  nodes: { id: string; label: string; column: 'left' | 'center' | 'right'; color: string }[];
+  // `amount` is the real money. The links carry the drawn width, which may differ.
+  nodes: {
+    id: string;
+    label: string;
+    amount: number;
+    column: 'left' | 'center' | 'right';
+    color: string;
+  }[];
   links: { source: string; target: string; value: number }[];
 }
 
@@ -156,20 +164,14 @@ function buildGraph(data: CashflowResponse): TransformedGraph | null {
   const totalIncome = sum(income);
   const totalSpent = sum(spent);
 
-  // The chart shows how the income is shared out among the categories.
-  const expenses = spent.map((item) => ({
-    ...item,
-    value: (totalIncome * item.value) / totalSpent,
-  }));
-
   const mainIncome = mergeSmall(
     income,
     (item, index) => index < MAX_INCOME && item.value / totalIncome >= MIN_INCOME_PCT,
     { id: 'income_otros', label: 'Otros ingresos' },
   );
   const mainExpense = mergeSmall(
-    expenses,
-    (item) => item.value / totalIncome >= MIN_EXPENSE_PCT,
+    spent,
+    (item) => item.value / totalSpent >= MIN_EXPENSE_PCT,
     { id: 'cat_otros', label: 'Otros gastos' },
   );
 
@@ -179,26 +181,34 @@ function buildGraph(data: CashflowResponse): TransformedGraph | null {
     ...mainIncome.map((s, i) => ({
       id: s.id,
       label: s.label,
+      amount: s.value,
       column: 'left' as const,
       color: INCOME_PALETTE[i % INCOME_PALETTE.length],
     })),
-    { id: CENTER_ID, label: centerLabel, column: 'center' as const, color: CENTER_COLOR },
+    {
+      id: CENTER_ID,
+      label: centerLabel,
+      amount: totalIncome,
+      column: 'center' as const,
+      color: CENTER_COLOR,
+    },
     ...mainExpense.map((e) => ({
       id: e.id,
       label: e.label,
+      amount: e.value,
       column: 'right' as const,
       color: expenseColor(e.label),
     })),
   ];
 
-  // Links: income → center (their actual total), center → expenses (their actual total)
-  // d3-sankey accepts unbalanced nodes — it uses max(in, out) as node height
+  // The ribbons show how the income is shared out among the categories, so the expenses
+  // are scaled to fill the center node.
   const links: TransformedGraph['links'] = [
     ...mainIncome.map((s) => ({ source: s.id, target: CENTER_ID, value: s.value })),
     ...mainExpense.map((e) => ({
       source: CENTER_ID,
       target: e.id,
-      value: Math.min(e.value, totalIncome),
+      value: (totalIncome * e.value) / totalSpent,
     })),
   ];
 
@@ -234,6 +244,11 @@ const LABEL_GAP = 10;
 const NODE_WIDTH = 20;
 const NODE_PADDING = 18;
 const H_MARGIN = 168; // horizontal margin reserved for labels on each side
+const TOP_MARGIN = 36; // room for the center label, above its node
+// Below this width there is no room for margins: the labels go over the ribbons.
+const COMPACT_WIDTH = 560;
+const COMPACT_NODE_WIDTH = 12;
+const COMPACT_LABEL_GAP = 6;
 
 export default function CashflowSankeyChart({ data }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -247,6 +262,10 @@ export default function CashflowSankeyChart({ data }: Props) {
 
   const leftCount = graph?.nodes.filter((n) => n.column === 'left').length ?? 0;
   const rightCount = graph?.nodes.filter((n) => n.column === 'right').length ?? 0;
+  const compact = svgWidth < COMPACT_WIDTH;
+  const labelGap = compact ? COMPACT_LABEL_GAP : LABEL_GAP;
+  // About 6 px per character, between an outer node and the center one.
+  const maxLabel = compact ? Math.min(22, Math.floor(svgWidth / 12) - 4) : 22;
   const HEIGHT = Math.max(500, Math.max(leftCount, rightCount) * 58 + 100);
 
   // Track container width
@@ -267,6 +286,8 @@ export default function CashflowSankeyChart({ data }: Props) {
       setLayout(null);
       return;
     }
+
+    const margin = compact ? 0 : H_MARGIN;
 
     import('d3-sankey').then((d3s: D3SankeyModule) => {
       const colorMap = new Map(graph.nodes.map((n) => [n.id, n.color]));
@@ -299,17 +320,17 @@ export default function CashflowSankeyChart({ data }: Props) {
       const sankeyLayout = d3s
         .sankey()
         .nodeId((d: LayoutNode) => d.id)
-        .nodeWidth(NODE_WIDTH)
+        .nodeWidth(compact ? COMPACT_NODE_WIDTH : NODE_WIDTH)
         .nodePadding(NODE_PADDING)
         .extent([
-          [H_MARGIN, 20],
-          [svgWidth - H_MARGIN, HEIGHT - 20],
+          [margin, TOP_MARGIN],
+          [svgWidth - margin, HEIGHT - 20],
         ]);
 
       const computed = sankeyLayout({ nodes, links: validLinks });
       setLayout(computed as LayoutGraph);
     });
-  }, [graph, svgWidth, HEIGHT]);
+  }, [graph, svgWidth, HEIGHT, compact]);
 
   if (!graph) {
     return (
@@ -370,7 +391,9 @@ export default function CashflowSankeyChart({ data }: Props) {
                   setTooltip({
                     x: e.clientX,
                     y: e.clientY,
-                    text: `${link.source.label} → ${link.target.label}  ${fmt.format(link.value)}`,
+                    text: `${link.source.label} → ${link.target.label}  ${fmt.format(
+                      link.source.id === CENTER_ID ? link.target.amount : link.source.amount,
+                    )}`,
                   });
                 }}
                 onMouseMove={(e) =>
@@ -392,22 +415,19 @@ export default function CashflowSankeyChart({ data }: Props) {
             const isCenter = node.id === CENTER_ID;
             const isLeft = node.column === 'left';
 
-            // Total value: for left nodes = outgoing, for center/right = incoming
-            const nodeValue = layout.links
-              .filter((l) => (isLeft ? l.source.id === node.id : l.target.id === node.id))
-              .reduce((s, l) => s + l.value, 0);
-
-            // Label placement
-            const labelX = isLeft
-              ? node.x0 - LABEL_GAP
-              : isCenter
-                ? (node.x0 + node.x1) / 2
-                : node.x1 + LABEL_GAP;
-            const anchor = isLeft ? 'end' : isCenter ? 'middle' : 'start';
+            // Label placement: outside the chart, or inside it when compact
+            const labelOnLeft = isLeft !== compact;
+            const labelX = isCenter
+              ? (node.x0 + node.x1) / 2
+              : labelOnLeft
+                ? node.x0 - labelGap
+                : node.x1 + labelGap;
+            const labelY = isCenter ? node.y0 - 18 : midY;
+            const anchor = isCenter ? 'middle' : labelOnLeft ? 'end' : 'start';
 
             const rawLabel = node.label;
             const displayLabel =
-              rawLabel.length > 22 ? `${rawLabel.slice(0, 20)}…` : rawLabel;
+              rawLabel.length > maxLabel ? `${rawLabel.slice(0, maxLabel - 2)}…` : rawLabel;
 
             return (
               <g
@@ -415,7 +435,7 @@ export default function CashflowSankeyChart({ data }: Props) {
                 style={{ cursor: 'pointer' }}
                 onMouseEnter={(e) => {
                   setHoveredNodeId(node.id);
-                  setTooltip({ x: e.clientX, y: e.clientY, text: `${node.label}: ${fmt.format(nodeValue)}` });
+                  setTooltip({ x: e.clientX, y: e.clientY, text: `${node.label}: ${fmt.format(node.amount)}` });
                 }}
                 onMouseMove={(e) =>
                   setTooltip((t) => (t ? { ...t, x: e.clientX, y: e.clientY } : null))
@@ -439,7 +459,7 @@ export default function CashflowSankeyChart({ data }: Props) {
                 {/* Name */}
                 <text
                   x={labelX}
-                  y={midY - 7}
+                  y={labelY - 7}
                   dominantBaseline="middle"
                   textAnchor={anchor}
                   fontSize={isCenter ? 12 : 11}
@@ -451,14 +471,14 @@ export default function CashflowSankeyChart({ data }: Props) {
                 {/* Amount */}
                 <text
                   x={labelX}
-                  y={midY + 7}
+                  y={labelY + 7}
                   dominantBaseline="middle"
                   textAnchor={anchor}
                   fontSize={10}
                   fontWeight={400}
                   fill="#6b7280"
                 >
-                  {fmt.format(nodeValue)}
+                  {fmt.format(node.amount)}
                 </text>
               </g>
             );

@@ -54,7 +54,8 @@ export function BudgetDonutChart({ budgets, totalSpent }: BudgetDonutChartProps)
   const segments = [];
   for (const d of chartData) {
     const arc = (d.value / total) * circumference;
-    const dashOffset = circumference - cumulativeArc;
+    // Negative: a positive offset moves the arc backwards.
+    const dashOffset = -cumulativeArc;
     segments.push({ ...d, arc, dashOffset });
     cumulativeArc += arc;
   }

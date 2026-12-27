@@ -76,7 +76,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           {/* Logo + nav links */}
           <div className="flex items-center gap-8">
             <span className="text-xl font-extrabold tracking-tight text-[#0060ad]">Wallo</span>
-            <nav className="hidden sm:flex items-center gap-1">
+            <nav className="hidden lg:flex items-center gap-1">
               {navLinks.map(({ href, label }) => {
                 const isActive = pathname === href || pathname.startsWith(href + '/');
                 return (
@@ -98,7 +98,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
 
           {/* User info + logout */}
           <div className="flex items-center gap-3">
-            <span className="hidden text-sm font-medium text-[#303333] sm:block">{user?.name}</span>
+            {/* Hidden at lg: the seven links leave no room for it */}
+            <span className="hidden max-w-48 truncate text-sm font-medium text-[#303333] sm:block lg:hidden xl:block">
+              {user?.name}
+            </span>
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#e8f0f8] text-xs font-bold text-[#0060ad]">
               {initials}
             </div>
@@ -112,8 +115,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {/* Mobile nav */}
-        <div className="flex sm:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4">
+        {/* Mobile and tablet nav */}
+        <div className="flex lg:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4 sm:px-6">
           {navLinks.map(({ href, label }) => {
             const isActive = pathname === href || pathname.startsWith(href + '/');
             return (

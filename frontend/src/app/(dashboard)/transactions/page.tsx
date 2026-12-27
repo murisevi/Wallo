@@ -740,7 +740,7 @@ export default function TransactionsPage() {
   }
 
   const { data: categories } = useCategories();
-  const { data: accounts } = useAccounts();
+  const { data: accounts, isError: accountsFailed, refetch: refetchAccounts } = useAccounts();
 
   const totalPages = data?.total_pages ?? 1;
   const visibleSuggestionIds =
@@ -904,6 +904,18 @@ export default function TransactionsPage() {
                   );
                 })}
               </select>
+              {!accounts && accountsFailed && (
+                <p className="mt-1.5 text-xs text-red-600">
+                  No se pudieron cargar tus cuentas.{' '}
+                  <button
+                    type="button"
+                    onClick={() => refetchAccounts()}
+                    className="font-semibold text-[#0060ad] hover:underline"
+                  >
+                    Reintentar
+                  </button>
+                </p>
+              )}
             </div>
 
             {/* Date from */}

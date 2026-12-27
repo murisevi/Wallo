@@ -79,7 +79,7 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
       className="block cursor-pointer rounded-2xl bg-white p-4 shadow-sm hover:shadow-md transition-shadow"
     >
       {/* Top row: icon + name + amounts */}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <div
           className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${colors.bg}`}
         >
@@ -88,7 +88,7 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
 
         <p className="flex-1 text-sm font-bold text-[#303333]">{budget.category_name}</p>
 
-        <p className="shrink-0 text-xs text-[#5d605f]">
+        <p className="ml-auto shrink-0 text-xs text-[#5d605f]">
           Gastado{' '}
           <span className="font-semibold text-[#303333]">{formatEur(budget.amount_spent)}</span>
           {' / '}

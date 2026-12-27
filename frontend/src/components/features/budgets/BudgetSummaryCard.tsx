@@ -29,7 +29,7 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
 
   return (
     <div className="rounded-2xl bg-gray-50 p-5 shadow-card">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-stretch">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
 
         {/* Left: gasto total + barra + donut */}
         <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
@@ -40,7 +40,7 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
           <div className="flex-1 space-y-3">
             <div>
               <p className="text-xs font-semibold text-[#5d605f]">Gasto Total</p>
-              <div className="mt-0.5 flex items-center gap-3">
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-3xl font-extrabold tracking-tight text-[#303333]">
                   {formatEur(data.total_spent)}
                 </span>
@@ -72,7 +72,7 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
         </div>
 
         {/* Right: disponible + mensaje */}
-        <div className="shrink-0 rounded-xl border border-[#e8e9e8] bg-white p-4 sm:w-64">
+        <div className="shrink-0 rounded-xl border border-[#e8e9e8] bg-white p-4 lg:w-64">
           <p className="text-xs font-semibold text-[#5d605f]">Disponible</p>
           <p className={`mt-0.5 text-2xl font-extrabold ${isOverBudget ? 'text-red-600' : 'text-green-600'}`}>
             {isOverBudget ? '' : '+'}{formatEur(data.total_available)}

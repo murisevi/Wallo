@@ -12,6 +12,7 @@ from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
 from app.goals.models import GoalContribution, SavingsGoal
 from app.goals.schemas import (
@@ -135,6 +136,18 @@ def _build_goal_response(
 # ---------------------------------------------------------------------------
 # Service functions
 # ---------------------------------------------------------------------------
+
+
+async def _lock_goals(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Make the other writers of this user's goals wait until this one commits.
+
+    Call it before reading any amount. The limit is the sum of every goal, so locking
+    a single goal is not enough. ``key_share`` (FOR NO KEY UPDATE) does not block the
+    rows of a bank sync, whose foreign keys take a shared lock on the user.
+    """
+    await db.execute(
+        select(User.id).where(User.id == user_id).with_for_update(key_share=True)
+    )
 
 
 async def _get_goal_or_404(
@@ -319,6 +332,7 @@ async def create_goal(
 async def update_goal(
     db: AsyncSession, goal_id: uuid.UUID, user_id: uuid.UUID, data: GoalUpdate
 ) -> GoalResponse:
+    await _lock_goals(db, user_id)
     goal = await _get_goal_or_404(db, goal_id, user_id)
     updates = data.model_dump(exclude_unset=True)
 
@@ -340,6 +354,7 @@ async def update_goal(
 
 
 async def delete_goal(db: AsyncSession, goal_id: uuid.UUID, user_id: uuid.UUID) -> None:
+    await _lock_goals(db, user_id)
     goal = await _get_goal_or_404(db, goal_id, user_id)
     # Explicitly delete child contributions before the goal so the cascade
     # works correctly across both PostgreSQL (FK ON DELETE CASCADE) and
@@ -361,6 +376,7 @@ async def add_contribution(
     data: ContributionCreate,
     user_currency: str = "EUR",
 ) -> GoalResponse:
+    await _lock_goals(db, user_id)
     goal = await _get_goal_or_404(db, goal_id, user_id)
 
     if goal.status != "active":

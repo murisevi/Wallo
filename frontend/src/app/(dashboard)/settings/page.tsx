@@ -213,7 +213,12 @@ export default function SettingsPage() {
   }, [profile]);
 
   // Connections
-  const { data: connections, isLoading: connectionsLoading } = useConnections();
+  const {
+    data: connections,
+    isLoading: connectionsLoading,
+    isError: connectionsFailed,
+    refetch: refetchConnections,
+  } = useConnections();
   const disconnectBank = useDisconnectBank();
 
   // UI state
@@ -335,7 +340,19 @@ export default function SettingsPage() {
       ) : (
         <SectionCard title="Cuentas Conectadas">
           <div className="space-y-3">
-            {(connections ?? []).length === 0 ? (
+            {!connections && connectionsFailed ? (
+              <div className="py-4 text-center">
+                <p className="text-sm font-medium text-red-600">
+                  No se pudieron cargar tus bancos.
+                </p>
+                <button
+                  onClick={() => refetchConnections()}
+                  className="mt-2 text-sm font-semibold text-[#0060ad] hover:underline"
+                >
+                  Reintentar
+                </button>
+              </div>
+            ) : (connections ?? []).length === 0 ? (
               <p className="py-4 text-center text-sm text-gray-400">
                 No tienes bancos conectados todavía.
               </p>
@@ -346,7 +363,7 @@ export default function SettingsPage() {
                 return (
                   <div
                     key={conn.id}
-                    className="flex items-center gap-4 rounded-xl border border-gray-100 bg-[#FAFAFA] px-4 py-3"
+                    className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-gray-100 bg-[#FAFAFA] px-4 py-3"
                   >
                     {/* Bank icon */}
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#0060ad]/10 text-base font-bold text-[#0060ad]">
@@ -362,23 +379,26 @@ export default function SettingsPage() {
                       </p>
                     </div>
 
-                    {/* Status badge */}
-                    <span
-                      className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
-                        synced
-                          ? 'bg-green-50 text-green-700'
-                          : 'bg-gray-100 text-gray-500'
-                      }`}
-                    >
-                      {synced ? 'Sincronizado' : `Última vez: ${relativeTime(conn.last_synced_at)}`}
-                    </span>
+                    {/* On mobile, a second line: the name needs the first one */}
+                    <div className="flex w-full items-center justify-between gap-4 pl-14 sm:w-auto sm:pl-0">
+                      {/* Status badge */}
+                      <span
+                        className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                          synced
+                            ? 'bg-green-50 text-green-700'
+                            : 'bg-gray-100 text-gray-500'
+                        }`}
+                      >
+                        {synced ? 'Sincronizado' : `Última vez: ${relativeTime(conn.last_synced_at)}`}
+                      </span>
 
-                    <button
-                      onClick={() => setDisconnectTarget(conn)}
-                      className="shrink-0 text-xs font-semibold text-[#0060ad] hover:underline"
-                    >
-                      Desvincular
-                    </button>
+                      <button
+                        onClick={() => setDisconnectTarget(conn)}
+                        className="shrink-0 text-xs font-semibold text-[#0060ad] hover:underline"
+                      >
+                        Desvincular
+                      </button>
+                    </div>
                   </div>
                 );
               })

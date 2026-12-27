@@ -168,7 +168,7 @@ export default function DashboardPage() {
       </div>
 
       {/* Hero balance card — soft mint green */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-8 py-12 text-center shadow-card-md">
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-4 py-12 text-center sm:px-8 shadow-card-md">
         {/* Decorative rings */}
         <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/30" />
         <div className="pointer-events-none absolute -bottom-20 -left-20 h-72 w-72 rounded-full bg-white/20" />
@@ -176,7 +176,7 @@ export default function DashboardPage() {
         <p className="relative text-xs font-bold uppercase tracking-[0.22em] text-[#5d605f]">
           Dinero libre disponible
         </p>
-        <p className="relative mt-4 text-6xl font-extrabold tabular-nums tracking-tight text-[#1a3a2a] lg:text-7xl">
+        <p className="relative mt-4 text-[clamp(2.25rem,11vw,3.75rem)] font-extrabold tabular-nums tracking-tight text-[#1a3a2a] lg:text-7xl">
           {availableBalance}
         </p>
         <div className="relative mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/60 px-4 py-1.5 backdrop-blur-sm">
@@ -281,7 +281,7 @@ export default function DashboardPage() {
 
       {/* Two-column: recent transactions + próximos cobros */}
       {hasAccounts && (
-        <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
           {/* Últimos movimientos */}
           <div className="rounded-2xl bg-white p-6 shadow-card-md">
             <div className="mb-5 flex items-center justify-between">
