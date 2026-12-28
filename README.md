@@ -53,16 +53,21 @@ Copy-Item .env.example .env
 Edit `.env` and review these values:
 
 ```env
-JWT_SECRET_KEY=put-a-long-random-secret-here
-ENABLE_BANKING_APP_ID=your-application-id
+# Generate a random 32+ byte secret with:
+#   python -c "import secrets; print(secrets.token_urlsafe(48))"
+JWT_SECRET_KEY=
+ENABLE_BANKING_APP_ID=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
 ENABLE_BANKING_PRIVATE_KEY_PATH=keys/private.pem
 ENABLE_BANKING_ENVIRONMENT=sandbox
 ENABLE_BANKING_REDIRECT_URL=https://localhost:3000/banking/callback
+ALLOW_REGISTRATION=false
 CORS_ORIGINS=http://localhost:3000,https://localhost:3000
 ```
 
-In Docker the frontend always calls the API through nginx (`/api/v1`), so
-`NEXT_PUBLIC_API_URL` only matters when you run the frontend on your machine.
+Docker Compose does not mount `.env` into any container: it interpolates only
+the explicit variables listed per service (`backend`, `db`, `roles`, `migrate`,
+`nginx`), while `frontend` receives only public settings (`NEXT_PUBLIC_API_URL=/api/v1`).
+Outside Docker, set `NEXT_PUBLIC_API_URL` when running the frontend directly on your machine.
 
 The Enable Banking `.pem` private key must be stored at:
 
@@ -168,42 +173,92 @@ The backend downloads the rates when it starts and checks for new ones every six
 hours. If the ECB does not answer, it goes on with the stored ones. Money in a
 currency without a rate is left out of the totals, and the app says so.
 
-## Two Ways to Run It in Docker
+## Three Ways to Run It in Docker
 
-| | Development | Production mode |
-| --- | --- | --- |
-| File | `docker-compose.yml` | `docker-compose.prod.yml` |
-| Start | `make up` | `make prod-up` |
-| Stop, keeping the data | `make down` | `make prod-down` |
-| Code | Hot reload, compiled on request | Compiled once, optimized |
-| Database | Volume `wallo_postgres_data` | Volume `wallo-prod_postgres_data` |
-| Open ports | 3000, 8000, 5432, 6379 (and 5050) | 3000 |
+| | Development | Isolated Demo | Production mode |
+| --- | --- | --- | --- |
+| File | `docker-compose.yml` | `docker-compose.demo.yml` | `docker-compose.prod.yml` |
+| Start | `make up` | `make demo` | `make prod-up` |
+| Stop, keeping data | `make down` | `make demo-down` | `make prod-down` |
+| Reset data | `docker compose down -v` | `make demo-reset` | Manual volume removal |
+| Code | Hot reload, compiled on request | Compiled once, synthetic providers | Compiled once, optimized |
+| Database | Volume `wallo_postgres_data` | Volume `wallo-demo_demo_postgres_data` | Volume `wallo-prod_postgres_data` |
+| Outbound egress | Standard bridge | **None** (`internal: true` on backend/frontend) | **Backend only** |
+| Open ports (`127.0.0.1`) | 3000, 8000, 5432, 6379 (5050 with `make tools`) | 3100 (nginx only) | 3000 (nginx only) |
 
-Use development to change code, and production mode to use the application or to
-measure how fast it is. The first visits in development are slow because Next.js
-compiles each page when it is opened.
+Use **development** to change code, **isolated demo** to evaluate or test without
+`.env` or external connectivity, and **production mode** for personal day-to-day use.
+The first visits in development are slow because Next.js compiles each page on demand.
 
-Neither can touch the images, network, or data of the other. Both use port 3000,
-the one registered in Enable Banking, so stop one before starting the other. To
-have both at once, start production mode on another port; everything works except
-the return from the bank:
+Neither project can touch the images, network, or data of another. Development and
+production both use port 3000, the one registered in Enable Banking, so stop one before
+starting the other. To run production on another port (everything works except the bank
+callback):
 
 ```bash
 WALLO_PORT=3443 make prod-up                             # Bash
-$env:WALLO_PORT=3443; docker compose -f docker-compose.prod.yml up -d --build --wait   # PowerShell
+$env:WALLO_PORT=3443; docker compose -p wallo-prod -f docker-compose.prod.yml up -d --build --wait   # PowerShell
+```
+
+### Isolated synthetic demo (`make demo`)
+
+`make demo` runs a completely self-contained instance at https://localhost:3100 without
+reading `.env` (`--env-file /dev/null` and `WALLO_DISABLE_DOTENV=1`). Both `backend` and
+`frontend` live exclusively on `internal: true` networks with zero outbound internet
+egress, using synthetic banks, synthetic IBKR Flex portfolios and synthetic ECB rates.
+
+```bash
+make demo        # build, migrate, seed synthetic users, wait until healthy
+make demo-down   # stop while keeping demo data
+make demo-reset  # stop and delete the demo database (only wallo-demo or wallo-demo-*)
+```
+
+Two synthetic users are seeded automatically (`demo-a@example.com` and
+`demo-b@example.com`; see `Backend/scripts/seed_demo.py` for their demo passwords).
+To run a second demo instance in parallel on another port and subnet:
+
+```bash
+make demo DEMO_PROJECT=wallo-demo-2 WALLO_DEMO_PORT=3101 WALLO_DEMO_PROXY_NET=10.231.43
 ```
 
 ### Production mode
 
+Before running `make prod-up`, set these **required** variables in `.env` (in addition to
+`JWT_SECRET_KEY` or `JWT_SECRET_KEY_FILE` and your banking/investment settings):
+
+- `POSTGRES_PASSWORD`, `MIGRATION_DB_PASSWORD`, `APP_DB_PASSWORD`: three **distinct**
+  passwords of at least 24 URL-safe characters (`[A-Za-z0-9_-]`), generated with
+  `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+- `WALLO_TLS_CERTS_DIR`: host directory **outside the repository** containing
+  `localhost.crt` and `localhost.key`. Production enforces `WALLO_TLS_MODE=required` and
+  refuses to start if either file is missing or unreadable.
+
+Production separates PostgreSQL privileges into three roles managed automatically before
+migrations by the `roles` service (`Backend/scripts/init_db_roles.sql`):
+
+- `wallo`: database administrator used only by `roles`.
+- `wallo_migrator`: owns tables and runs Alembic migrations in `migrate` (receives no JWT or bank secrets).
+- `wallo_app`: CRUD-only role used by `backend` (cannot `CREATE`, `ALTER`, `DROP`, or `TRUNCATE` tables).
+
+**Upgrading an existing production volume:** PostgreSQL only applies `POSTGRES_PASSWORD`
+when creating a brand-new volume. If your `wallo-prod_postgres_data` volume predates
+`POSTGRES_PASSWORD`, set the administrator password once before the first `make prod-up`:
+
 ```bash
-make down
-make prod-up     # docker compose -f docker-compose.prod.yml up -d --build --wait
+docker compose -p wallo-prod -f docker-compose.prod.yml up -d --wait db
+make prod-admin-password
 ```
 
-It reads the same `.env` and `Backend/keys/`, applies the pending migrations, and
-returns once every service answers at https://localhost:3000. `make prod-logs` and
-`make prod-ps` show its state. Run `make prod-up` again after changing code: the
-images contain a copy of it.
+Then start or update production mode:
+
+```bash
+make down
+make prod-up     # docker compose -p wallo-prod -f docker-compose.prod.yml up -d --build --wait
+```
+
+Nginx binds strictly to `127.0.0.1:3000` (remote access should go through your own
+authorized private channel). `make prod-logs` and `make prod-ps` show its state. Run
+`make prod-up` again after changing code: the images contain a compiled copy.
 
 The categorization model has its own volume, `wallo-prod_model_data`, so an update
 keeps what it learned. The volume is filled from `Backend/data/models/` only when it
@@ -251,43 +306,41 @@ need a real certificate, a database password of your own, and backups.
 
 ## Development Setup with Docker
 
-On the first run, start the infrastructure first, apply migrations, and then
-start the full application:
+On the first run, start the infrastructure first, apply migrations via the dedicated
+`migrate` service (which receives only `DATABASE_URL`, never JWT or banking secrets),
+and then start the full application:
 
 ```bash
 docker compose build
 docker compose up -d db redis
-docker compose run --rm backend alembic upgrade head
+make migrate
 docker compose up -d
 ```
 
 On later runs, this is usually enough:
 
 ```bash
-docker compose up -d
+make up
 ```
 
-After updating the code, build again and apply the new migrations:
+After updating the code, rebuild and apply new migrations:
 
 ```bash
+make migrate
 docker compose up -d --build
-docker compose exec backend alembic upgrade head
 ```
 
-The application will be available at:
+The application will be available on `127.0.0.1` at:
 
 - Frontend: https://localhost:3000
 - Backend API: http://localhost:8000
 - Swagger UI: http://localhost:8000/docs
 - ReDoc: http://localhost:8000/redoc
-- pgAdmin: http://localhost:5050, only after `make tools`
+- pgAdmin: http://localhost:5050, only after setting `PGADMIN_DEFAULT_PASSWORD` in `.env` and running `make tools`
 
-Default pgAdmin credentials:
-
-```text
-Email: admin@wallo.com
-Password: admin
-```
+Default pgAdmin email is `PGADMIN_DEFAULT_EMAIL` (defaults to `admin@example.com`);
+`PGADMIN_DEFAULT_PASSWORD` has no default and must be set in `.env` before running
+`make tools` (development without `make tools` starts normally without it).
 
 To view logs:
 
@@ -299,7 +352,7 @@ docker compose logs -f frontend
 To stop the services without deleting data:
 
 ```bash
-docker compose --profile tools down
+make down
 ```
 
 To stop the services and also delete the PostgreSQL volume:
@@ -308,18 +361,30 @@ To stop the services and also delete the PostgreSQL volume:
 docker compose down -v
 ```
 
-## First Use
+## First Use (Owner Bootstrap)
 
-1. Open https://localhost:3000.
-2. Accept the local certificate if the browser asks you to.
-3. Register a user.
-4. Sign in.
-5. Go to the bank connection option.
-6. Select a sandbox bank, usually BBVA or Mock ASPSP depending on your Enable
-   Banking account.
-7. Complete the authorization flow.
-8. When you return to Wallo, the backend will synchronize accounts, balances,
-   and transactions.
+Public registration is **closed by default** (`ALLOW_REGISTRATION=false`). On a new
+database, create the owner account with a single-use bootstrap token (there is no web
+screen for bootstrap):
+
+1. Open https://localhost:3000 and accept the local certificate if using development/demo.
+2. Issue a one-time bootstrap token from the backend environment:
+
+```bash
+# Development:
+docker compose exec backend python -m app.auth.bootstrap --ttl-minutes 15
+# Production:
+docker compose -p wallo-prod -f docker-compose.prod.yml exec backend python -m app.auth.bootstrap --ttl-minutes 15
+```
+
+3. Submit `POST https://localhost:3000/api/v1/auth/bootstrap` with the issued `token`,
+   `email`, `name`, and a strong `password` (at least 15 characters and at most 72 UTF-8
+   bytes). Once initialized, bootstrap is permanently closed even if the last user is deleted.
+4. Sign in at https://localhost:3000/login.
+5. Go to **Ajustes** or **Conectar banco**, select a bank, and complete the Enable Banking
+   authorization flow.
+6. When you return to Wallo, the backend verifies the one-time OAuth `state` and
+   synchronizes accounts, balances, and transactions.
 
 ## Bank Data Updates
 
@@ -428,7 +493,40 @@ Full checks, before considering a change done:
 | `make test-frontend` | `cd frontend`, then `npm test` |
 | `make typecheck` | `cd frontend`, then `npm run typecheck` |
 | `make lint-frontend` | `cd frontend`, then `npm run lint` |
+| `make guardia-test` | `python -m tools.guardia.probar` |
+| `make permisos-test` | `python -m tools.permisos.probar_permisos` |
+| `make infra-test` | `python nginx/probar_infra.py` |
 | - | `cd frontend`, then `npm run build` |
+
+### Encrypted Backups (`make copia`)
+
+Backups are encrypted with AES-256-GCM + Scrypt without writing plaintext dumps to disk.
+Pass `BACKUP_DB_URL` **only via the environment** (never as a `make` argument):
+
+```bash
+# Development database (published on 127.0.0.1:5432):
+read -rs BACKUP_DB_URL && export BACKUP_DB_URL
+make copia BACKUP_OUT=/outside/the/repo/wallo.copia BACKUP_KEY=/outside/the/repo/wallo.key
+```
+
+To restore into an **empty** target database:
+
+```bash
+read -rs RESTORE_DB_URL && export RESTORE_DB_URL
+python -m tools.copia.copia restore --apply --input /outside/the/repo/wallo.copia --key /outside/the/repo/wallo.key
+```
+
+**Backing up production:** `docker-compose.prod.yml` intentionally does not publish port
+5432 on the host. Keep port 5432 closed and run `tools.copia.copia` from an ephemeral
+container attached temporarily to the `wallo-prod_data` network (mounting only the
+backup/key directory outside the repository and passing `BACKUP_DB_URL` via stdin/env
+for `db:5432/wallo`), then remove the ephemeral container immediately.
+
+To run the backup/restore self-test against a disposable PostgreSQL cluster:
+
+```bash
+WALLO_BACKUP_TEST_PG_URL=postgresql://postgres@127.0.0.1:5432/postgres python -m tools.copia.probar_copia
+```
 
 `make -k lint` runs both linters and the format check without modifying files,
 and shows every report even if one fails. `make format` applies the
@@ -463,39 +561,54 @@ docker compose run --rm backend alembic upgrade head
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on pull requests, on pushes to `main`, and on
-manual dispatch. Three jobs run in parallel without project secrets.
+`.github/workflows/ci.yml` runs on pull requests, on pushes to `main`, on a weekly
+schedule, and on manual dispatch. Four jobs run in parallel without project secrets:
 
-- The backend runs Alembic on a disposable PostgreSQL 16 database, then runs
-  pytest under Python 3.12. Most tests use in-memory SQLite. The bank refresh
-  concurrency tests use two PostgreSQL sessions to exercise real row locks.
-- The production backend image builds from a clean checkout and checks that
-  the unprivileged user can write to `data/models`.
-- The frontend runs `npm ci`, `npm run lint`, `npm test` and `npm run build`
-  under Node 22. The build also type-checks.
+- **`security-guard`:** installs pinned Gitleaks (SHA-256 verified) and scans the full
+  commit range and final tree with `tools/guardia/guard.py` plus its synthetic test suite.
+  On pull requests, detectors, Gitleaks hashes, and `procedencia.json` are loaded from
+  the base branch; because GitHub executes the PR's workflow YAML on `pull_request`
+  events, protect `.github/` and `tools/guardia/` externally via repository rulesets /
+  CODEOWNERS.
+- **`backend`:** runs `pip-audit`, `nginx/probar_infra.py`, `tools.permisos.probar_permisos`,
+  `tools.copia.probar_copia`, Alembic migrations without session/bank secrets, and the
+  full pytest suite against PostgreSQL 16 and Redis 7 (`WALLO_TEST_POSTGRES_URL`,
+  `WALLO_TEST_REDIS_URL`).
+- **`backend-image`:** builds the production backend and nginx images from a clean
+  checkout, checks unprivileged `data/models` write access, and verifies HTTPS redirects.
+- **`frontend`:** runs `npm ci`, `npm audit --omit=dev --audit-level=high`, `npm run lint`,
+  `npm test`, and `npm run build` under Node 22.
 
-To include the bank concurrency tests locally, set `WALLO_TEST_POSTGRES_URL`
-to the asyncpg URL of a dedicated test database migrated to Alembic head.
-Without that variable, pytest skips those cases.
+To include PostgreSQL and Redis integration tests locally, set `WALLO_TEST_POSTGRES_URL`
+(asyncpg URL of a migrated disposable database) and `WALLO_TEST_REDIS_URL` (disposable
+Redis URL). Without those variables, pytest skips only those server-backed cases.
 
 A new push to a pull request cancels its previous run; runs on `main` are never
-cancelled. Ruff is not part of CI yet because the code base has existing
-findings, so run `make lint-backend` and `make format-check` locally.
+cancelled. Ruff is not part of CI yet because legacy files have pre-existing findings,
+so run `make lint-backend` and `make format-check` locally on modified files.
 
 ## Main Environment Variables
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | SQLAlchemy async connection to PostgreSQL. Docker overrides it to use `db`. |
-| `REDIS_URL` | Redis connection. Docker overrides it to use `redis`. |
-| `JWT_SECRET_KEY` | Secret used to sign JWT tokens. Always change it outside demos. |
+| `DATABASE_URL` | SQLAlchemy async connection to PostgreSQL for host commands. Docker overrides it per service. |
+| `DEV_POSTGRES_PASSWORD` | Optional development database password (defaults to `wallo`). |
+| `POSTGRES_PASSWORD` | **Required in production:** database administrator password (24+ URL-safe chars). |
+| `MIGRATION_DB_PASSWORD` | **Required in production:** distinct password for `wallo_migrator` (24+ URL-safe chars). |
+| `APP_DB_PASSWORD` | **Required in production:** distinct password for `wallo_app` (24+ URL-safe chars). |
+| `WALLO_TLS_CERTS_DIR` | **Required in production:** host directory outside the repo with `localhost.crt` and `localhost.key`. |
+| `PGADMIN_DEFAULT_PASSWORD` | Required only when starting pgAdmin with `make tools`. |
+| `REDIS_URL` | Redis connection for host commands. Docker overrides it to `redis://redis:6379/0`. |
+| `JWT_SECRET_KEY` / `JWT_SECRET_KEY_FILE` | **Required:** random 32+ byte signing secret (file takes precedence over env). |
+| `ALLOW_REGISTRATION` | Public registration flag (default `false`; use bootstrap for initial setup). |
+| `TRUSTED_PROXY_IPS` | Proxies trusted for forwarded client IPs on host; Docker pins nginx's fixed IP. |
 | `ENABLE_BANKING_APP_ID` | Application ID in Enable Banking. |
 | `ENABLE_BANKING_PRIVATE_KEY_PATH` | Path to the `.pem` key, relative to `Backend/`. |
-| `ENABLE_BANKING_ENVIRONMENT` | Usually `sandbox` during development. |
-| `ENABLE_BANKING_REDIRECT_URL` | URL where Enable Banking returns the `code`. |
+| `ENABLE_BANKING_ENVIRONMENT` | Usually `sandbox` during development, `demo` in isolated demo. |
+| `ENABLE_BANKING_REDIRECT_URL` | Authorized URL where Enable Banking returns the `code`. |
 | `BANKING_AUTO_SYNC` | Download new bank data early every day (default `true`). |
 | `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend outside Docker. Docker sets it to `/api/v1`. |
-| `WALLO_PORT` | Port of production mode (default `3000`). |
+| `WALLO_PORT` | Port of production mode on `127.0.0.1` (default `3000`). |
 | `CORS_ORIGINS` | Origins allowed by FastAPI, separated by commas. |
 | `INVESTMENTS_ENCRYPTION_KEY` | Fernet key used to encrypt stored IBKR Flex tokens. Required to connect a broker. |
 | `IBKR_FLEX_ENVIRONMENT` | `production` for real IBKR accounts, or `sandbox` for the deterministic demo portfolio. |
