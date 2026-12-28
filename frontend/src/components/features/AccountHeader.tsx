@@ -1,0 +1,45 @@
+import type { ConnectedAccount } from '@/types';
+import { convertedLabel, formatCurrency, maskIban, relativeTime } from '@/lib/format';
+
+interface AccountHeaderProps {
+  account: ConnectedAccount;
+  /** Currency of the totals, shown below a balance held in another one. */
+  mainCurrency: string;
+}
+
+/** Title of the page of movements when it shows those of one account. */
+export function AccountHeader({ account, mainCurrency }: AccountHeaderProps) {
+  const { balance_amount: balance, currency } = account;
+  const converted = convertedLabel(currency, account.converted_balance, mainCurrency);
+  const details = [account.name, account.iban && maskIban(account.iban)].filter(Boolean);
+
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+      <div className="min-w-0">
+        <h1 className="flex flex-wrap items-center gap-x-3 gap-y-1 text-3xl font-extrabold tracking-tight text-[#303333]">
+          {account.bank_name}
+          <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold tracking-normal text-amber-700">
+            {currency}
+          </span>
+        </h1>
+        <p className="mt-1 text-sm text-[#5d605f]">{details.join(' · ')}</p>
+      </div>
+
+      <div className="sm:text-right">
+        <p className="text-xs text-[#5d605f]">
+          Saldo · Actualizado {relativeTime(account.last_synced_at).toLowerCase()}
+        </p>
+        <p
+          className={`text-3xl font-extrabold tabular-nums ${
+            Number(balance) < 0 ? 'text-red-500' : 'text-[#303333]'
+          }`}
+        >
+          {balance === null ? '—' : formatCurrency(balance, currency)}
+        </p>
+        {converted && (
+          <p className="text-sm font-medium tabular-nums text-[#5d605f]">{converted}</p>
+        )}
+      </div>
+    </div>
+  );
+}

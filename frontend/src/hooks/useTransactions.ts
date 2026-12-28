@@ -3,7 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, categoryApi } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
-import { queries, type TransactionFilters } from '@/lib/queries';
+import { queries } from '@/lib/queries';
+import type { TransactionFilters } from '@/lib/transaction-filters';
 import type { Transaction } from '@/types';
 
 export function useTransactions(filters: TransactionFilters = {}) {

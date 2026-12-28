@@ -45,6 +45,14 @@ class BankAccountResponse(BaseModel):
     last_synced_at: datetime | None
 
 
+class ConnectedAccountResponse(BankAccountResponse):
+    """An account with what tells it apart from the others of the user."""
+
+    bank_name: str
+    # In the currency of the user. None without a balance or an exchange rate.
+    converted_balance: Decimal | None
+
+
 class BankConnectionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -52,6 +52,13 @@ export interface BankAccount {
   last_synced_at: string | null;
 }
 
+/** Matches ConnectedAccountResponse from backend banking/schemas.py */
+export interface ConnectedAccount extends BankAccount {
+  bank_name: string;
+  /** Decimal as string, in the user's currency. Null without an exchange rate. */
+  converted_balance: string | null;
+}
+
 export interface Transaction {
   id: string;
   account_id: string;

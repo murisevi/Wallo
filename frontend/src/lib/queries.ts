@@ -11,7 +11,8 @@ import {
   investmentsApi,
   recurringApi,
 } from '@/lib/api';
-import type { AccountSummary, BankInstitution, Dashboard, TransactionList } from '@/types';
+import { filterParams, type TransactionFilters } from '@/lib/transaction-filters';
+import type { BankInstitution, ConnectedAccount, Dashboard, TransactionList } from '@/types';
 import type { GoalStatus } from '@/types/goals';
 import type { InvestmentPeriod } from '@/types/investments';
 import type { CashflowResponse, PeriodEnum, ReportsOverviewResponse } from '@/types/reports';
@@ -19,24 +20,11 @@ import type { BankConnection, UserProfile } from '@/types/settings';
 
 const MINUTE_MS = 60_000;
 
-export interface TransactionFilters {
-  page?: number;
-  pageSize?: number;
-  accountId?: string;
-  search?: string;
-  dateFrom?: string;
-  dateTo?: string;
-  categoryId?: string; // UUID or "uncategorized"
-}
-
 function transactionParams(filters: TransactionFilters): string {
-  const { page = 1, pageSize = 20, accountId, search, dateFrom, dateTo, categoryId } = filters;
-  const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
-  if (accountId) params.set('account_id', accountId);
-  if (search) params.set('search', search);
-  if (dateFrom) params.set('date_from', dateFrom);
-  if (dateTo) params.set('date_to', dateTo);
-  if (categoryId) params.set('category_id', categoryId);
+  const { page = 1, pageSize = 20 } = filters;
+  const params = filterParams(filters);
+  params.set('page', String(page));
+  params.set('page_size', String(pageSize));
   return params.toString();
 }
 
@@ -52,7 +40,7 @@ export const queries = {
   accounts: () =>
     queryOptions({
       queryKey: ['accounts'],
-      queryFn: ({ signal }) => api.get<AccountSummary[]>('/banking/accounts', { signal }),
+      queryFn: ({ signal }) => api.get<ConnectedAccount[]>('/banking/accounts', { signal }),
       staleTime: 5 * MINUTE_MS,
     }),
 

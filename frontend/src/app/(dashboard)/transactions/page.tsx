@@ -34,7 +34,15 @@ import {
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { queries } from '@/lib/queries';
-import { convertedLabel, formatDate as formatWith } from '@/lib/format';
+import { accountLabel, convertedLabel, formatDate as formatWith } from '@/lib/format';
+import {
+  readTransactionFilters,
+  transactionsHref,
+  type TransactionFilters,
+} from '@/lib/transaction-filters';
+import { useAuth } from '@/providers/auth-provider';
+import { AccountHeader } from '@/components/features/AccountHeader';
+import { AccountTabs } from '@/components/features/AccountTabs';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
@@ -126,11 +134,6 @@ function renderCategoryIcon(icon: string | null, className: string) {
   if (iconName === 'repeat') return <Repeat size={15} className={className} />;
   if (iconName === 'trending-up') return <TrendingUp size={15} className={className} />;
   return <CreditCard size={15} className={className} />;
-}
-
-/** With the currency, because a bank can hold several under the same IBAN. */
-function accountLabel(iban: string | null, currency: string): string | null {
-  return iban && `·· ${iban.slice(-4)} · ${currency}`;
 }
 
 function formatDate(value: string | null): string {
@@ -356,7 +359,7 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
   const formattedDate = formatDate(txn.date);
 
   const colours = getCategoryColours(txn.category_name, isCredit);
-  const accountDisplay = accountLabel(txn.account_iban, txn.currency) ?? '—';
+  const accountDisplay = accountLabel({ iban: txn.account_iban, currency: txn.currency });
   const inEuros = convertedLabel(txn.currency, txn.amount_eur, 'EUR');
   const confidenceLabel =
     txn.confidence_score != null ? `${Math.round(txn.confidence_score * 100)}%` : '—';
@@ -661,55 +664,45 @@ function Pagination({ page, totalPages, total, pageSize, onPage, onIntent }: Pag
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+/** What the user has written in the filter bar, applied or not. */
+function draftOf(filters: TransactionFilters) {
+  return {
+    search: filters.search ?? '',
+    categoryId: filters.categoryId ?? '',
+    dateFrom: filters.dateFrom ?? '',
+    dateTo: filters.dateTo ?? '',
+  };
+}
+
+/**
+ * Opens a view of the movements. Every one has its own address, so that going back,
+ * reloading and links from other pages work. Unlike router.push, it asks the server
+ * for nothing.
+ */
+function openView(filters: TransactionFilters) {
+  const href = transactionsHref(filters);
+  const { pathname, search } = window.location;
+  if (href !== pathname + search) window.history.pushState(null, '', href);
+}
+
 export default function TransactionsPage() {
+  const { user } = useAuth();
   const searchParams = useSearchParams();
 
-  // URL params injected when navigating from /budgets category click
-  const categoryIdParam = searchParams.get('category_id') ?? '';
-  const dateFromParam = searchParams.get('date_from') ?? '';
-  const dateToParam = searchParams.get('date_to') ?? '';
+  // The applied filters are those of the address: here or in links from other pages.
+  const filters = readTransactionFilters(searchParams);
+  const { page, accountId } = filters;
 
-  // ── Applied filters (trigger fetch) ───────────────────────────────────────
-  const [page, setPage] = useState(1);
-  const [appliedFilters, setAppliedFilters] = useState<{
-    search: string;
-    categoryId: string;
-    accountId: string;
-    dateFrom: string;
-    dateTo: string;
-  }>({
-    search: '',
-    categoryId: categoryIdParam,
-    accountId: '',
-    dateFrom: dateFromParam,
-    dateTo: dateToParam,
-  });
-
-  // ── Pending (form) filters ─────────────────────────────────────────────────
-  const [pendingSearch, setPendingSearch] = useState('');
-  const [pendingCategory, setPendingCategory] = useState(categoryIdParam);
-  const [pendingAccount, setPendingAccount] = useState('');
-  const [pendingDateFrom, setPendingDateFrom] = useState(dateFromParam);
-  const [pendingDateTo, setPendingDateTo] = useState(dateToParam);
-
-  // Sync filters when URL params change (same-route navigation from /budgets)
-  useEffect(() => {
-    // The filters are mirrored from URL params for budget-to-transaction links.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setPage(1);
-    setPendingSearch('');
-    setPendingCategory(categoryIdParam);
-    setPendingAccount('');
-    setPendingDateFrom(dateFromParam);
-    setPendingDateTo(dateToParam);
-    setAppliedFilters({
-      search: '',
-      categoryId: categoryIdParam,
-      accountId: '',
-      dateFrom: dateFromParam,
-      dateTo: dateToParam,
-    });
-  }, [categoryIdParam, dateFromParam, dateToParam]);
+  // The filter bar follows them, and keeps what is not applied yet when only the
+  // account or the page changes.
+  const applied = draftOf(filters);
+  const appliedKey = JSON.stringify(applied);
+  const [draft, setDraft] = useState(applied);
+  const [draftKey, setDraftKey] = useState(appliedKey);
+  if (draftKey !== appliedKey) {
+    setDraftKey(appliedKey);
+    setDraft(applied);
+  }
 
   // ── Editing modal ──────────────────────────────────────────────────────────
   const [editingTxn, setEditingTxn] = useState<Transaction | null>(null);
@@ -720,22 +713,26 @@ export default function TransactionsPage() {
 
   // ── Data ───────────────────────────────────────────────────────────────────
   const { data, isLoading, isError, isPlaceholderData, refetch } = useTransactions({
-    ...appliedFilters,
-    page,
+    ...filters,
     pageSize: PAGE_SIZE,
   });
   const queryClient = useQueryClient();
 
-  function prefetchPage(nextPage: number) {
-    void queryClient.prefetchQuery(
-      queries.transactions({ ...appliedFilters, page: nextPage, pageSize: PAGE_SIZE }),
-    );
+  function prefetchView(view: TransactionFilters) {
+    void queryClient.prefetchQuery(queries.transactions({ ...view, pageSize: PAGE_SIZE }));
   }
 
   const { data: categories } = useCategories();
   const { data: accounts, isError: accountsFailed, refetch: refetchAccounts } = useAccounts();
+  const account = accounts?.find((candidate) => candidate.id === accountId);
+  const accountsLoading = !accounts && !accountsFailed;
 
   const totalPages = data?.total_pages ?? 1;
+
+  // An old address may lead to an account or a page that no longer exist.
+  const accountGone = Boolean(accountId && accounts && !account);
+  const pageGone = page > totalPages;
+
   const visibleSuggestionIds =
     data?.transactions
       .filter((txn) => !txn.category_id && txn.suggested_category_id)
@@ -747,34 +744,23 @@ export default function TransactionsPage() {
 
   function handleApply(e: React.FormEvent) {
     e.preventDefault();
-    setPage(1);
-    setExpandedTxnId(null);
-    setAppliedFilters({
-      search: pendingSearch.trim(),
-      categoryId: pendingCategory,
-      accountId: pendingAccount,
-      dateFrom: pendingDateFrom,
-      dateTo: pendingDateTo,
-    });
+    openView({ ...draft, search: draft.search.trim(), accountId });
   }
 
   function handleClearFilters() {
-    setPendingSearch('');
-    setPendingCategory('');
-    setPendingAccount('');
-    setPendingDateFrom('');
-    setPendingDateTo('');
-    setPage(1);
-    setExpandedTxnId(null);
-    setAppliedFilters({ search: '', categoryId: '', accountId: '', dateFrom: '', dateTo: '' });
+    setDraft(draftOf({}));
+    openView({ accountId });
   }
 
-  const hasActiveFilters =
-    appliedFilters.search ||
-    appliedFilters.categoryId ||
-    appliedFilters.accountId ||
-    appliedFilters.dateFrom ||
-    appliedFilters.dateTo;
+  const hasActiveFilters = Object.values(applied).some(Boolean);
+
+  function emptyMessage(): string {
+    if (accountGone) return 'Esta cuenta ya no está conectada.';
+    if (pageGone) return 'Esta página ya no tiene movimientos.';
+    if (hasActiveFilters) return 'No se encontraron transacciones con los filtros actuales.';
+    if (accountId) return 'Esta cuenta aún no tiene movimientos.';
+    return 'Aún no hay transacciones. Conecta un banco para empezar.';
+  }
 
   function handleCategorySaved() {
     setToast({ message: 'Categoría actualizada', type: 'success' });
@@ -820,14 +806,45 @@ export default function TransactionsPage() {
 
       <div className="space-y-6">
         {/* Page header */}
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
-            Historial de Transacciones
-          </h1>
-          <p className="mt-1 text-sm text-[#5d605f]">
-            Gestiona y revisa todos tus movimientos financieros en un solo lugar.
+        {account ? (
+          <AccountHeader account={account} mainCurrency={user?.currency ?? 'EUR'} />
+        ) : accountId && accountsLoading ? (
+          <div className="h-[4.25rem] w-64 animate-pulse rounded-2xl bg-[#f3f4f3]" />
+        ) : (
+          <div>
+            <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
+              Historial de Transacciones
+            </h1>
+            <p className="mt-1 text-sm text-[#5d605f]">
+              Gestiona y revisa todos tus movimientos financieros en un solo lugar.
+            </p>
+          </div>
+        )}
+
+        {/* ── Accounts ───────────────────────────────────────────────────── */}
+        {accounts && accounts.length > 1 && (
+          <AccountTabs
+            accounts={accounts}
+            selectedId={accountId}
+            onSelect={(id) => openView({ ...filters, accountId: id, page: 1 })}
+            onIntent={(id) => prefetchView({ ...filters, accountId: id, page: 1 })}
+          />
+        )}
+        {accountsLoading && (
+          <div className="h-16 animate-pulse rounded-2xl bg-[#f3f4f3]" />
+        )}
+        {!accounts && accountsFailed && (
+          <p className="text-xs text-red-600">
+            No se pudieron cargar tus cuentas.{' '}
+            <button
+              type="button"
+              onClick={() => refetchAccounts()}
+              className="font-semibold text-[#0060ad] hover:underline"
+            >
+              Reintentar
+            </button>
           </p>
-        </div>
+        )}
 
         {/* ── Filter bar ─────────────────────────────────────────────────── */}
         <form
@@ -848,8 +865,8 @@ export default function TransactionsPage() {
                 <input
                   type="text"
                   placeholder="Comercio o concepto…"
-                  value={pendingSearch}
-                  onChange={(e) => setPendingSearch(e.target.value)}
+                  value={draft.search}
+                  onChange={(e) => setDraft({ ...draft, search: e.target.value })}
                   className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] placeholder:text-[#5d605f]/60 outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
                 />
               </div>
@@ -861,8 +878,8 @@ export default function TransactionsPage() {
                 Categoría
               </label>
               <select
-                value={pendingCategory}
-                onChange={(e) => setPendingCategory(e.target.value)}
+                value={draft.categoryId}
+                onChange={(e) => setDraft({ ...draft, categoryId: e.target.value })}
                 className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-3 pr-8 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all appearance-none"
               >
                 <option value="">Todas</option>
@@ -873,42 +890,6 @@ export default function TransactionsPage() {
                   </option>
                 ))}
               </select>
-            </div>
-
-            {/* Account */}
-            <div className="min-w-[160px] flex-1">
-              <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-                Cuenta
-              </label>
-              <select
-                value={pendingAccount}
-                onChange={(e) => setPendingAccount(e.target.value)}
-                className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-3 pr-8 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all appearance-none"
-              >
-                <option value="">Todas</option>
-                {(accounts ?? []).map((acc) => {
-                  const label =
-                    accountLabel(acc.iban, acc.currency) ??
-                    `${acc.name ?? acc.id} · ${acc.currency}`;
-                  return (
-                    <option key={acc.id} value={acc.id}>
-                      {label}
-                    </option>
-                  );
-                })}
-              </select>
-              {!accounts && accountsFailed && (
-                <p className="mt-1.5 text-xs text-red-600">
-                  No se pudieron cargar tus cuentas.{' '}
-                  <button
-                    type="button"
-                    onClick={() => refetchAccounts()}
-                    className="font-semibold text-[#0060ad] hover:underline"
-                  >
-                    Reintentar
-                  </button>
-                </p>
-              )}
             </div>
 
             {/* Date from */}
@@ -923,8 +904,8 @@ export default function TransactionsPage() {
                 />
                 <input
                   type="date"
-                  value={pendingDateFrom}
-                  onChange={(e) => setPendingDateFrom(e.target.value)}
+                  value={draft.dateFrom}
+                  onChange={(e) => setDraft({ ...draft, dateFrom: e.target.value })}
                   className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
                 />
               </div>
@@ -942,8 +923,8 @@ export default function TransactionsPage() {
                 />
                 <input
                   type="date"
-                  value={pendingDateTo}
-                  onChange={(e) => setPendingDateTo(e.target.value)}
+                  value={draft.dateTo}
+                  onChange={(e) => setDraft({ ...draft, dateTo: e.target.value })}
                   className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
                 />
               </div>
@@ -1052,10 +1033,17 @@ export default function TransactionsPage() {
                     <tr>
                       <td colSpan={6} className="py-14 text-center">
                         <p className="text-sm text-[#5d605f]">
-                          {hasActiveFilters
-                            ? 'No se encontraron transacciones con los filtros actuales.'
-                            : 'Aún no hay transacciones. Conecta un banco para empezar.'}
+                          {emptyMessage()}
                         </p>
+                        {(accountGone || pageGone) && (
+                          <button
+                            type="button"
+                            onClick={() => openView({ ...filters, accountId: account?.id, page: 1 })}
+                            className="mt-3 text-sm font-semibold text-[#0060ad] hover:underline"
+                          >
+                            {accountGone ? 'Ver todas las cuentas' : 'Ir a la primera página'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -1080,8 +1068,8 @@ export default function TransactionsPage() {
                 totalPages={totalPages}
                 total={data.total}
                 pageSize={PAGE_SIZE}
-                onPage={setPage}
-                onIntent={prefetchPage}
+                onPage={(next) => openView({ ...filters, page: next })}
+                onIntent={(next) => prefetchView({ ...filters, page: next })}
               />
             )}
           </div>
