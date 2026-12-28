@@ -156,13 +156,15 @@ export const queries = {
       queryFn: ({ signal }) => api.get<BankConnection[]>('/banking/connections', { signal }),
     }),
 
-  institutions: (country: string) =>
-    queryOptions({
-      queryKey: ['institutions', country],
+  institutions: (country: string) => {
+    const normalized = country.trim().toUpperCase() || 'ES';
+    return queryOptions({
+      queryKey: ['institutions', normalized],
       queryFn: ({ signal }) =>
-        api.get<BankInstitution[]>(`/banking/institutions?country=${country}`, { signal }),
+        api.get<BankInstitution[]>(`/banking/institutions?country=${normalized}`, { signal }),
       staleTime: 5 * MINUTE_MS,
-    }),
+    });
+  },
 
   // ─── Investments ───────────────────────────────────────────────────────────
 

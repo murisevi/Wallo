@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 SyncError = Literal["session_expired", "rate_limited", "failed"]
 
@@ -18,8 +18,8 @@ class ASPSPResponse(BaseModel):
 
 
 class ConnectBankRequest(BaseModel):
-    bank_name: str
-    bank_country: str
+    bank_name: str = Field(min_length=1)
+    bank_country: str = Field(min_length=2, max_length=2, pattern=r"^[A-Za-z]{2}$")
     redirect_url: str | None = None  # optional override (e.g. /settings/callback)
 
 

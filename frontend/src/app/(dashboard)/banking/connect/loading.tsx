@@ -7,8 +7,11 @@
         <div className="h-4 w-64 animate-pulse rounded-full bg-[#edeeed]" />
       </div>
 
-      {/* Search skeleton */}
-      <div className="h-11 animate-pulse rounded-xl bg-[#f3f4f3]" />
+      {/* Country + search skeleton */}
+      <div className="grid gap-3 sm:grid-cols-[220px_1fr]">
+        <div className="h-11 animate-pulse rounded-xl bg-[#f3f4f3]" />
+        <div className="h-11 animate-pulse rounded-xl bg-[#f3f4f3]" />
+      </div>
 
       {/* Bank grid skeleton */}
       <div className="grid gap-3 sm:grid-cols-2">

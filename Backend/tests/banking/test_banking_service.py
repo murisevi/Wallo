@@ -147,13 +147,56 @@ async def test_list_institutions_custom_country(
     override_eb_client: MagicMock,
 ) -> None:
     override_eb_client.list_aspsps.return_value = [
-        {"name": "Banco Portugal", "country": "PT"}
+        {"name": "Danske Bank", "country": "DK", "logo": None}
     ]
-    resp = await client.get("/api/v1/banking/institutions?country=pt")
+    resp = await client.get("/api/v1/banking/institutions?country=dk")
     assert resp.status_code == 200
     # The supplementary bank is Spanish, so it must not appear here
-    assert [bank["name"] for bank in resp.json()] == ["Banco Portugal"]
-    override_eb_client.list_aspsps.assert_called_once_with("PT")
+    assert [(b["name"], b["country"]) for b in resp.json()] == [("Danske Bank", "DK")]
+    override_eb_client.list_aspsps.assert_called_once_with("DK")
+
+
+@pytest.mark.asyncio
+async def test_list_institutions_all_countries(
+    client: AsyncClient,
+    override_eb_client: MagicMock,
+) -> None:
+    override_eb_client.list_aspsps.return_value = [
+        {
+            "name": "Banco Santander",
+            "country": "PT",
+            "logo": None,
+            "auth_methods": [{"name": "redirect"}],
+        },
+        {
+            "name": "Danske Bank",
+            "country": "DK",
+            "logo": "https://logo.dk",
+            "maximum_consent_validity": 15552000,
+        },
+    ]
+    resp = await client.get("/api/v1/banking/institutions?country=all")
+    assert resp.status_code == 200
+    data = resp.json()
+    # Banco Santander (PT) must not suppress the Spanish sandbox supplement
+    assert [(b["name"], b["country"]) for b in data] == [
+        ("Banco Santander", "PT"),
+        ("Danske Bank", "DK"),
+        ("Banco Santander", "ES"),
+    ]
+    # Heavy auth_methods payloads are stripped when caching/returning ALL
+    assert data[0]["auth_methods"] == []
+    override_eb_client.list_aspsps.assert_called_once_with(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad_country", ["ESP", "1", "D1", ""])
+async def test_list_institutions_rejects_invalid_country(
+    client: AsyncClient,
+    bad_country: str,
+) -> None:
+    resp = await client.get(f"/api/v1/banking/institutions?country={bad_country}")
+    assert resp.status_code == 422
 
 
 @pytest.mark.asyncio
@@ -186,10 +229,23 @@ async def test_list_institutions_sandbox_fallback(client: AsyncClient) -> None:
         names = [b["name"] for b in data]
         assert "BBVA" in names
         assert "Mock ASPSP" in names
+        assert "Danske Bank" not in names  # DK bank excluded from ES query
         # All entries must have at minimum name and country
         for bank in data:
             assert "name" in bank
             assert "country" in bank
+
+        resp_dk = await client.get("/api/v1/banking/institutions?country=DK")
+        assert resp_dk.status_code == 200
+        dk_names = [b["name"] for b in resp_dk.json()]
+        assert "Danske Bank" in dk_names
+        assert "Mock ASPSP" in dk_names
+        assert "BBVA" not in dk_names
+
+        resp_all = await client.get("/api/v1/banking/institutions?country=ALL")
+        assert resp_all.status_code == 200
+        all_names = [b["name"] for b in resp_all.json()]
+        assert {"BBVA", "Danske Bank", "Mock ASPSP"} <= set(all_names)
     finally:
         # Restore the mock client set by the autouse fixture
         mock_client = make_mock_eb_client()
@@ -225,6 +281,17 @@ async def test_connect_bank_requires_auth(client: AsyncClient) -> None:
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
     )
     assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_connect_bank_rejects_invalid_country(client: AsyncClient) -> None:
+    token = await register_and_login(client)
+    resp = await client.post(
+        "/api/v1/banking/connect",
+        json={"bank_name": "Danske Bank", "bank_country": "Denmark"},
+        headers=auth(token),
+    )
+    assert resp.status_code == 422
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +348,37 @@ async def test_callback_completes_connection(
 async def test_callback_requires_auth(client: AsyncClient) -> None:
     resp = await client.post("/api/v1/banking/callback", json={"code": "x"})
     assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_callback_zero_accounts_leaves_no_active_connection(
+    client: AsyncClient, override_eb_client: MagicMock
+) -> None:
+    override_eb_client.create_session.return_value = {
+        "session_id": "session-empty",
+        "accounts": [],
+        "aspsp": {"name": "Danske Bank", "country": "DK"},
+        "access": {},
+    }
+    token = await register_and_login(client)
+    headers = auth(token)
+
+    await client.post(
+        "/api/v1/banking/connect",
+        json={"bank_name": "Danske Bank", "bank_country": "DK"},
+        headers=headers,
+    )
+    resp = await client.post(
+        "/api/v1/banking/callback",
+        json={"code": "code-empty"},
+        headers=headers,
+    )
+    assert resp.status_code == 200
+    assert resp.json() == []
+
+    conns = await client.get("/api/v1/banking/connections", headers=headers)
+    assert conns.status_code == 200
+    assert conns.json() == []
 
 
 # ---------------------------------------------------------------------------

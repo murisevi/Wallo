@@ -17,7 +17,7 @@ export function useConnections() {
   return useQuery(queries.connections());
 }
 
-export function useInstitutions(country = 'es') {
+export function useInstitutions(country = 'ES') {
   return useQuery(queries.institutions(country));
 }
 

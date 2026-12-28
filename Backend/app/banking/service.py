@@ -81,15 +81,27 @@ def has_expired(connection: BankConnection, now: datetime) -> bool:
     )
 
 
+def _find_institution(
+    bank_name: str, country: str, institutions: Sequence[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Find the matching Enable Banking catalogue entry for a bank + country."""
+    country_upper = country.upper()
+    for bank in institutions:
+        if (
+            bank.get("name") == bank_name
+            and str(bank.get("country", "")).upper() == country_upper
+        ):
+            return bank
+    return None
+
+
 def _consent_validity(
     bank_name: str, country: str, institutions: Sequence[dict[str, Any]]
 ) -> timedelta:
     """Longest consent the bank accepts: the user has to renew it by hand."""
-    for bank in institutions:
-        if bank.get("name") == bank_name and bank.get("country") == country:
-            seconds = bank.get("maximum_consent_validity")
-            return timedelta(seconds=seconds) if seconds else DEFAULT_CONSENT
-    return DEFAULT_CONSENT
+    bank = _find_institution(bank_name, country, institutions)
+    seconds = bank.get("maximum_consent_validity") if bank else None
+    return timedelta(seconds=seconds) if seconds else DEFAULT_CONSENT
 
 
 # Ways to recognise an account, from the most to the least reliable. Neither the hash
@@ -174,9 +186,9 @@ class BankingService:
 
     # ── ASPSP listing ─────────────────────────────────────────────────────────
 
-    async def list_aspsps(self, country: str = "es") -> list[dict]:
-        """List available banks from Enable Banking for a country."""
-        return await self._eb.list_aspsps(country.upper())
+    async def list_aspsps(self, country: str | None = "ES") -> list[dict[str, Any]]:
+        """List available banks from Enable Banking (one country or all)."""
+        return await self._eb.list_aspsps(country.upper() if country else None)
 
     # ── Connection lifecycle ──────────────────────────────────────────────────
 
@@ -270,10 +282,13 @@ class BankingService:
             valid_for=_consent_validity(eb_name, eb_country, institutions),
             state=str(user_id),
         )
+        matched = _find_institution(bank_name, country_upper, institutions)
+        bank_logo = matched.get("logo") if matched else None
         connection = BankConnection(
             user_id=user_id,
             bank_name=bank_name,  # store display name, not proxy name
             bank_country=country_upper,
+            bank_logo=bank_logo if isinstance(bank_logo, str) else None,
             authorization_id=result["authorization_id"],
             status="pending",
         )
@@ -357,6 +372,25 @@ class BankingService:
         if existing_session is not None and existing_session.id != connection.id:
             connection.status = "disconnected"
             connection = existing_session
+
+        if not accounts_data:
+            # In Enable Banking Restricted Mode, accounts that have not been
+            # pre-linked in the Control Panel produce an empty list. Do not
+            # leave behind a ghost active connection with 0 accounts.
+            if existing_session is None or existing_session.id != connection.id:
+                connection.status = "disconnected"
+                if aspsp.get("name"):
+                    connection.bank_name = aspsp["name"]
+                if aspsp.get("country"):
+                    connection.bank_country = aspsp["country"]
+            await self._db.flush()
+            logger.warning(
+                "Completed connection for user %s with 0 accounts (bank=%s %s)",
+                user_id,
+                connection.bank_name,
+                connection.bank_country,
+            )
+            return []
 
         # Activate the connection
         connection.session_id = session_id

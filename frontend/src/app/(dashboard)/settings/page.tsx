@@ -1,21 +1,18 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Building2, ChevronDown, Loader2, Plus, X, Check } from 'lucide-react';
-import Image from 'next/image';
+import { ChevronDown, Loader2, Plus, X, Check } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useProfile, useUpdateProfile } from '@/hooks/useProfile';
 import {
   useConnections,
   useDisconnectBank,
-  useInstitutions,
   useRenewConsent,
 } from '@/hooks/useConnections';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
+import { BankPicker } from '@/components/features/banking/BankPicker';
 import { Toast } from '@/components/features/Toast';
-import { bankingApi } from '@/lib/api';
 import { formatDate, relativeTime } from '@/lib/format';
-import type { BankInstitution } from '@/types';
 import type { BankConnection } from '@/types/settings';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -39,89 +36,25 @@ function SectionCard({ title, children }: { title: string; children: React.React
 // ─── Add Bank Modal ──────────────────────────────────────────────────────────
 
 function AddBankModal({ onClose }: { onClose: () => void }) {
-  const [search, setSearch] = useState('');
-  const [connecting, setConnecting] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const { data: institutions, isLoading: loading } = useInstitutions();
-
-  const filtered = (institutions ?? []).filter((b) =>
-    b.name.toLowerCase().includes(search.toLowerCase()),
-  );
-
-  async function handleConnect(bank: BankInstitution) {
-    setConnecting(bank.name);
-    setError(null);
-    try {
-      // Store where to return after the OAuth callback finishes.
-      // The registered redirect_url in Enable Banking must be /banking/callback —
-      // we use sessionStorage so that callback can redirect back here.
-      sessionStorage.setItem('wallo:banking_return_to', '/settings');
-      const { url } = await bankingApi.connect(bank.name, bank.country);
-      window.location.assign(url);
-    } catch (err) {
-      sessionStorage.removeItem('wallo:banking_return_to');
-      setError(err instanceof Error ? err.message : 'Error al conectar con el banco.');
-      setConnecting(null);
-    }
-  }
-
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
       <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
           <h3 className="text-base font-bold text-[#1a1a1a]">Añadir banco</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-gray-600">
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
             <X size={18} />
           </button>
         </div>
 
-        <div className="px-6 pt-4 pb-2">
-          <input
-            type="text"
-            placeholder="Buscar banco…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] placeholder:text-gray-400 outline-none"
+        <div className="px-6 py-4">
+          <BankPicker
+            variant="list"
+            // Store where to return after the OAuth callback finishes.
+            // The registered redirect_url in Enable Banking must be /banking/callback —
+            // we use sessionStorage so that callback can redirect back here.
+            onBeforeConnect={() => sessionStorage.setItem('wallo:banking_return_to', '/settings')}
+            onConnectError={() => sessionStorage.removeItem('wallo:banking_return_to')}
           />
-        </div>
-
-        {error && (
-          <div className="mx-6 mb-2 rounded-xl bg-red-50 px-4 py-2 text-xs text-red-600">
-            {error}
-          </div>
-        )}
-
-        <div className="max-h-72 overflow-y-auto px-6 pb-4">
-          {loading ? (
-            <div className="flex justify-center py-8">
-              <Loader2 size={24} className="animate-spin text-gray-400" />
-            </div>
-          ) : filtered.length === 0 ? (
-            <p className="py-8 text-center text-sm text-gray-400">
-              {search ? 'No se encontraron bancos.' : 'No hay bancos disponibles.'}
-            </p>
-          ) : (
-            <div className="space-y-1.5 pt-1">
-              {filtered.map((bank) => (
-                <button
-                  key={`${bank.name}-${bank.country}`}
-                  onClick={() => handleConnect(bank)}
-                  disabled={connecting !== null}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[#F5F5F5] disabled:opacity-60 transition-colors"
-                >
-                  {bank.logo ? (
-                    <Image src={bank.logo} alt={bank.name} width={28} height={28} className="rounded-lg object-contain" unoptimized />
-                  ) : (
-                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#F5F5F5]">
-                      <Building2 size={14} className="text-gray-400" />
-                    </div>
-                  )}
-                  <span className="flex-1 truncate text-sm font-medium text-[#1a1a1a]">{bank.name}</span>
-                  {connecting === bank.name && <Loader2 size={14} className="animate-spin text-gray-400" />}
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -371,9 +304,16 @@ export default function SettingsPage() {
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-[#1a1a1a]">
-                        {conn.bank_name}
-                      </p>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <p className="truncate text-sm font-semibold text-[#1a1a1a]">
+                          {conn.bank_name}
+                        </p>
+                        {conn.bank_country && (
+                          <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-gray-500">
+                            {conn.bank_country}
+                          </span>
+                        )}
+                      </div>
                       <p className="text-xs text-gray-400">
                         {conn.accounts_count} cuenta{conn.accounts_count !== 1 ? 's' : ''}
                         {!expired &&

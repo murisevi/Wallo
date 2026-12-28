@@ -121,6 +121,18 @@ class TestListAspsps:
         assert len(result) == 2
         assert result[0]["name"] == "BBVA"
 
+    async def test_lists_all_countries_when_none(self) -> None:
+        eb = _make_eb()
+        eb.list_aspsps.return_value = [
+            {"name": "Danske Bank", "country": "DK", "logo": None},
+        ]
+        svc = _make_service(eb=eb)
+
+        result = await svc.list_aspsps(None)
+
+        eb.list_aspsps.assert_called_once_with(None)
+        assert result[0]["country"] == "DK"
+
 
 # ---------------------------------------------------------------------------
 # BankingService.initiate_connection
@@ -188,6 +200,32 @@ class TestInitiateConnection:
 
         _, kwargs = eb.start_authorization.call_args
         assert kwargs["bank_country"] == "ES"
+
+    async def test_persists_bank_logo_from_institutions(self) -> None:
+        eb = _make_eb()
+        eb.start_authorization.return_value = {
+            "url": "https://example.com",
+            "authorization_id": "auth-dk",
+        }
+        db = _make_db()
+        svc = _make_service(db=db, eb=eb)
+
+        await svc.initiate_connection(
+            user_id=uuid.uuid4(),
+            bank_name="Danske Bank",
+            bank_country="dk",
+            institutions=[
+                {
+                    "name": "Danske Bank",
+                    "country": "DK",
+                    "logo": "https://enablebanking.com/brands/DK/Danske%20Bank/",
+                }
+            ],
+        )
+
+        added: BankConnection = db.add.call_args[0][0]
+        assert added.bank_country == "DK"
+        assert added.bank_logo == "https://enablebanking.com/brands/DK/Danske%20Bank/"
 
 
 # ---------------------------------------------------------------------------
@@ -291,22 +329,36 @@ class TestCompleteConnection:
         existing_conn = BankConnection(
             id=uuid.uuid4(), user_id=user_id, status="active", session_id="sess-abc"
         )
-        results = [MagicMock(), MagicMock(), MagicMock()]
+        results = [MagicMock(), MagicMock(), MagicMock(), MagicMock()]
         results[0].scalar_one_or_none.return_value = pending_conn
         results[1].scalar_one_or_none.return_value = existing_conn
         results[2].scalars.return_value = []
+        results[3].scalars.return_value = []
         db = _make_db()
+
+        def _assign_id(obj: object) -> None:
+            if isinstance(obj, BankAccount) and obj.id is None:
+                obj.id = uuid.uuid4()
+                results[3].scalars.return_value.append(obj.id)
+
+        db.add = MagicMock(side_effect=_assign_id)
         db.execute.side_effect = results
 
         eb = _make_eb()
         eb.create_session.return_value = {
             "session_id": "sess-abc",
-            "accounts": [],
+            "accounts": [_mock_account_row()],
             "aspsp": {"name": "BBVA", "country": "ES"},
             "access": {},
         }
+        eb.get_account_balances.return_value = []
+        eb.get_all_transactions.return_value = []
 
-        with patch("app.recurring_charges.service.detect_and_upsert", new=AsyncMock()):
+        mock_sync = AsyncMock(return_value=StorageResult(inserted=0, complete=True))
+        with (
+            patch("app.transactions.service.store_transactions", new=mock_sync),
+            patch("app.recurring_charges.service.detect_and_upsert", new=AsyncMock()),
+        ):
             await _make_service(db=db, eb=eb).complete_connection(
                 user_id=user_id, code="code-again"
             )
@@ -317,33 +369,97 @@ class TestCompleteConnection:
 
     async def test_creates_connection_when_no_pending_exists(self) -> None:
         """complete_connection should recover gracefully if no pending row exists."""
-        db = _make_db(scalar_one_or_none=None)
+        result_none = MagicMock()
+        result_none.scalar_one_or_none.return_value = None
+        result_no_session = MagicMock()
+        result_no_session.scalar_one_or_none.return_value = None
+        result_no_account = MagicMock()
+        result_no_account.scalars.return_value = []
+        locked = MagicMock()
+        locked.scalars.return_value = []
+
+        db = _make_db()
+        added_objs: list[object] = []
+
+        def _assign_id(obj: object) -> None:
+            added_objs.append(obj)
+            if isinstance(obj, BankConnection) and obj.id is None:
+                obj.id = uuid.uuid4()
+            elif isinstance(obj, BankAccount) and obj.id is None:
+                obj.id = uuid.uuid4()
+                locked.scalars.return_value.append(obj.id)
+
+        db.add = MagicMock(side_effect=_assign_id)
+        db.execute.side_effect = [
+            result_none,
+            result_no_session,
+            result_no_account,
+            locked,
+        ]
 
         eb = _make_eb()
         eb.create_session.return_value = {
             "session_id": "sess-new",
-            "accounts": [],
+            "accounts": [_mock_account_row()],
             "aspsp": {"name": "Santander", "country": "ES"},
             "access": {},
         }
+        eb.get_account_balances.return_value = []
+        eb.get_all_transactions.return_value = []
 
         svc = BankingService(db=db, eb_client=eb)
 
         mock_sync = AsyncMock(return_value=StorageResult(inserted=0, complete=True))
-        with patch("app.transactions.service.store_transactions", new=mock_sync):
+        with (
+            patch("app.transactions.service.store_transactions", new=mock_sync),
+            patch("app.recurring_charges.service.detect_and_upsert", new=AsyncMock()),
+        ):
             accounts = await svc.complete_connection(
                 user_id=uuid.uuid4(),
                 code="code-no-pending",
             )
 
+        assert len(accounts) == 1
+        added_conn = next(o for o in added_objs if isinstance(o, BankConnection))
+        assert added_conn.bank_name == "Santander"
+        assert added_conn.status == "active"
+        assert added_conn.session_id == "sess-new"
+
+    async def test_zero_accounts_marks_pending_connection_disconnected(self) -> None:
+        """Unlinked Restricted Mode accounts must not leave an active 0-account row."""
+        user_id = uuid.uuid4()
+        pending_conn = BankConnection(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            bank_name="Danske Bank",
+            bank_country="DK",
+            status="pending",
+        )
+        result_conn = MagicMock()
+        result_conn.scalar_one_or_none.return_value = pending_conn
+        result_no_session = MagicMock()
+        result_no_session.scalar_one_or_none.return_value = None
+
+        db = _make_db()
+        db.execute.side_effect = [result_conn, result_no_session]
+
+        eb = _make_eb()
+        eb.create_session.return_value = {
+            "session_id": "sess-empty",
+            "accounts": [],
+            "aspsp": {"name": "Danske Bank", "country": "DK"},
+            "access": {},
+        }
+
+        accounts = await _make_service(db=db, eb=eb).complete_connection(
+            user_id=user_id, code="code-empty"
+        )
+
         assert accounts == []
-        # A new BankConnection must have been added from the session metadata
-        db.add.assert_called_once()
-        added: BankConnection = db.add.call_args[0][0]
-        assert isinstance(added, BankConnection)
-        assert added.bank_name == "Santander"
-        assert added.status == "active"
-        assert added.session_id == "sess-new"
+        assert pending_conn.status == "disconnected"
+        assert pending_conn.session_id is None
+        eb.get_account_balances.assert_not_called()
+        eb.get_all_transactions.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

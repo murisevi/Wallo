@@ -43,6 +43,7 @@ _SANDBOX_RAW: list[dict[str, Any]] = [
     {"name": "BBVA", "country": "ES", "logo": None, "auth_methods": []},
     {"name": "Banco Santander", "country": "ES", "logo": None, "auth_methods": []},
     {"name": "CaixaBank", "country": "ES", "logo": None, "auth_methods": []},
+    {"name": "Danske Bank", "country": "DK", "logo": None, "auth_methods": []},
 ]
 
 SANDBOX_INSTITUTIONS: list[ASPSPResponse] = [ASPSPResponse(**b) for b in _SANDBOX_RAW]
@@ -130,15 +131,61 @@ def get_psu_headers(request: Request) -> PsuHeaders:
 Psu = Annotated[PsuHeaders, Depends(get_psu_headers)]
 
 
+def _normalize_country_filter(country: str) -> str:
+    """Return an uppercase ISO-2 country code or 'ALL', or raise 422."""
+    normalized = country.strip().upper()
+    if normalized == "ALL":
+        return "ALL"
+    if len(normalized) == 2 and normalized.isascii() and normalized.isalpha():
+        return normalized
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=(
+            "El código de país debe ser un código ISO de 2 letras (ej. ES, DK) o ALL."
+        ),
+    )
+
+
+def _trim_aspsp(aspsp: object) -> dict[str, Any] | None:
+    """Keep only the catalogue fields Wallo uses so 'ALL' stays compact."""
+    if not isinstance(aspsp, dict):
+        return None
+    name = aspsp.get("name")
+    country = aspsp.get("country")
+    if not isinstance(name, str) or not isinstance(country, str):
+        return None
+    entry: dict[str, Any] = {
+        "name": name,
+        "country": country,
+        "logo": aspsp.get("logo"),
+    }
+    if "maximum_consent_validity" in aspsp:
+        entry["maximum_consent_validity"] = aspsp["maximum_consent_validity"]
+    return entry
+
+
 async def _get_institutions(
-    svc: BankingService, redis: Any | None, country: str
+    svc: BankingService, redis: Any | None, country: str | None
 ) -> list[dict[str, Any]]:
+    scope = country.upper() if country else "ALL"
+
+    async def fetch() -> list[dict[str, Any]]:
+        raw = await svc.list_aspsps(country)
+        trimmed: list[dict[str, Any]] = []
+        for item in raw:
+            compact = _trim_aspsp(item)
+            if compact is not None:
+                trimmed.append(compact)
+            else:
+                logger.warning("Skipping malformed ASPSP entry: %r", item)
+        return trimmed
+
     # The same public list for everyone, and it takes the provider a while.
     return await cached_response(
         redis,
-        f"institutions:{country}",
+        f"institutions:personal:AIS:{scope}",
         INSTITUTIONS_TTL,
-        lambda: svc.list_aspsps(country),
+        fetch,
         should_cache=bool,
     )
 
@@ -152,15 +199,22 @@ async def list_institutions(
     db: DbSession,
     redis: RedisClient,
     country: Annotated[
-        str, Query(description="ISO 3166-1 alpha-2 country code")
+        str,
+        Query(
+            description=(
+                "ISO 3166-1 alpha-2 country code (e.g. ES, DK) or ALL for all "
+                "supported countries"
+            )
+        ),
     ] = "ES",
 ) -> list[ASPSPResponse]:
-    """List banks available for connection in a given country (default: Spain).
+    """List banks available for connection in a country (default: ES) or ALL.
 
     Falls back to a hardcoded sandbox list when Enable Banking credentials
     are not configured, so development can continue without real API keys.
     """
-    country_upper = country.upper()
+    country_upper = _normalize_country_filter(country)
+    country_arg = None if country_upper == "ALL" else country_upper
 
     # ── Sandbox fallback ──────────────────────────────────────────────────────
     if eb_client is None:
@@ -170,12 +224,18 @@ async def list_institutions(
             "ENABLE_BANKING_APP_ID and ENABLE_BANKING_PRIVATE_KEY_PATH in .env.",
             country_upper,
         )
-        return SANDBOX_INSTITUTIONS
+        if country_upper == "ALL":
+            return SANDBOX_INSTITUTIONS
+        return [
+            bank
+            for bank in SANDBOX_INSTITUTIONS
+            if bank.country.upper() in (country_upper, "XX")
+        ]
 
     # ── Real API path ─────────────────────────────────────────────────────────
     svc = BankingService(db=db, eb_client=eb_client)
     try:
-        aspsps = await _get_institutions(svc, redis, country_upper)
+        aspsps = await _get_institutions(svc, redis, country_arg)
     except EnableBankingAuthError as exc:
         logger.error(
             "Enable Banking auth failed while listing institutions: %s — "
@@ -200,11 +260,14 @@ async def list_institutions(
         except Exception:
             logger.warning("Skipping malformed ASPSP entry: %r", aspsp)
 
-    # Merge supplementary banks that are not already in the API response
-    api_names = {r.name.lower() for r in result}
-    for extra in _SUPPLEMENTARY:
-        if extra.country.upper() == country_upper and extra.name.lower() not in api_names:
-            result.append(extra)
+    # Merge supplementary sandbox banks that are not already in the API response
+    if settings.enable_banking_environment.lower() == "sandbox":
+        api_keys = {(r.name.lower(), r.country.upper()) for r in result}
+        for extra in _SUPPLEMENTARY:
+            extra_country = extra.country.upper()
+            matches_country = country_upper == "ALL" or extra_country == country_upper
+            if matches_country and (extra.name.lower(), extra_country) not in api_keys:
+                result.append(extra)
 
     logger.info(
         "Returned %d institutions for country=%s (%d from API, %d supplementary)",

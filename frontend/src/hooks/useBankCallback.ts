@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
+import type { BankAccount } from '@/types';
 
 type CallbackStatus = 'loading' | 'success' | 'error';
 
@@ -16,6 +17,7 @@ export function useBankCallback(code: string | null, destination: () => string) 
   const router = useRouter();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<CallbackStatus>(code ? 'loading' : 'error');
+  const [noAccounts, setNoAccounts] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(
     code ? null : 'No se recibió el código de autorización del banco.',
   );
@@ -27,8 +29,16 @@ export function useBankCallback(code: string | null, destination: () => string) 
     called.current = true;
 
     api
-      .post('/banking/callback', { code })
-      .then(() => {
+      .post<BankAccount[]>('/banking/callback', { code })
+      .then((accounts) => {
+        if (!Array.isArray(accounts) || accounts.length === 0) {
+          setNoAccounts(true);
+          setStatus('error');
+          setErrorMsg(
+            'El banco no devolvió ninguna cuenta. Si usas Enable Banking en modo personal (restringido), vincula primero tu cuenta en el Control Panel de Enable Banking y vuelve a intentarlo.',
+          );
+          return;
+        }
         setStatus('success');
         void invalidateAfter(queryClient, 'bankData');
         router.replace(destination());
@@ -41,5 +51,5 @@ export function useBankCallback(code: string | null, destination: () => string) 
       });
   }, [code, destination, queryClient, router]);
 
-  return { status, errorMsg };
+  return { status, errorMsg, noAccounts };
 }

@@ -289,17 +289,34 @@ class EnableBankingClient:
 
     # ── Public API methods ────────────────────────────────────────────────
 
-    async def list_aspsps(self, country: str) -> list[ASPSP]:
-        """GET /aspsps — list available banks for a country.
+    async def list_aspsps(
+        self,
+        country: str | None = None,
+        *,
+        psu_type: str | None = "personal",
+        service: str | None = "AIS",
+    ) -> list[ASPSP]:
+        """GET /aspsps — list available banks, optionally filtered by country.
 
         Args:
-            country: ISO 3166-1 alpha-2 code (e.g. "ES").
+            country: ISO 3166-1 alpha-2 code (e.g. "ES", "DK"), or None for all
+                supported countries.
+            psu_type: Filter by PSU type ("personal" or "business"), or None.
+            service: Filter by service ("AIS" or "PIS"), or None.
 
         Returns:
             List of ASPSP dicts with name, country, logo, auth_methods, etc.
         """
-        data = await self._request("GET", "/aspsps", params={"country": country})
-        return data.get("aspsps", [])
+        params: dict[str, str] = {}
+        if country:
+            params["country"] = country.upper()
+        if psu_type:
+            params["psu_type"] = psu_type
+        if service:
+            params["service"] = service
+        data = await self._request("GET", "/aspsps", params=params or None)
+        aspsps: list[ASPSP] = data.get("aspsps", [])
+        return aspsps
 
     async def start_authorization(
         self,

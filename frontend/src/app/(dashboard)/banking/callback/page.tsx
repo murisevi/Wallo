@@ -2,9 +2,10 @@
 
 import { Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { CheckCircle, Loader2, XCircle } from 'lucide-react';
+import { CheckCircle, ExternalLink, Loader2, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useBankCallback } from '@/hooks/useBankCallback';
+import { ENABLE_BANKING_CP_URL } from '@/lib/countries';
 
 /** Back to the page that started the connection (e.g. /settings), or to the dashboard. */
 function returnDestination(): string {
@@ -16,7 +17,7 @@ function returnDestination(): string {
 // useSearchParams must be inside a Suspense boundary in Next.js 14.
 function CallbackContent() {
   const code = useSearchParams().get('code');
-  const { status, errorMsg } = useBankCallback(code, returnDestination);
+  const { status, errorMsg, noAccounts } = useBankCallback(code, returnDestination);
 
   if (status === 'loading') {
     return (
@@ -39,11 +40,22 @@ function CallbackContent() {
   }
 
   return (
-    <div className="flex flex-col items-center gap-4 py-16 text-center">
+    <div className="flex flex-col items-center gap-4 px-6 py-16 text-center">
       <XCircle size={44} className="text-red-400" />
       <div>
         <p className="text-base font-bold text-[#303333]">No se pudo completar la conexión</p>
         {errorMsg && <p className="mt-1 text-sm text-red-500">{errorMsg}</p>}
+        {noAccounts && (
+          <a
+            href={ENABLE_BANKING_CP_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#0060ad] hover:underline"
+          >
+            Abrir Control Panel de Enable Banking
+            <ExternalLink size={12} />
+          </a>
+        )}
       </div>
       <div className="mt-2 flex gap-3">
         <Link

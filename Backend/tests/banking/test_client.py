@@ -114,7 +114,48 @@ async def test_list_aspsps(client):
     client._http.request.assert_called_once()
     call_args = client._http.request.call_args
     assert call_args[0] == ("GET", "/aspsps")
-    assert call_args[1]["params"] == {"country": "ES"}
+    assert call_args[1]["params"] == {
+        "country": "ES",
+        "psu_type": "personal",
+        "service": "AIS",
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_aspsps_all_countries(client):
+    fake_aspsps = [
+        {"name": "BBVA", "country": "ES", "logo": None},
+        {"name": "Danske Bank", "country": "DK", "logo": None},
+    ]
+    client._http.request = AsyncMock(
+        return_value=_mock_response(200, {"aspsps": fake_aspsps})
+    )
+
+    result = await client.list_aspsps(None)
+
+    assert len(result) == 2
+    call_args = client._http.request.call_args
+    assert call_args[0] == ("GET", "/aspsps")
+    assert call_args[1]["params"] == {"psu_type": "personal", "service": "AIS"}
+
+
+@pytest.mark.asyncio
+async def test_list_aspsps_uppercases_country(client):
+    client._http.request = AsyncMock(
+        return_value=_mock_response(
+            200, {"aspsps": [{"name": "Danske Bank", "country": "DK"}]}
+        )
+    )
+
+    result = await client.list_aspsps("dk")
+
+    assert result[0]["country"] == "DK"
+    call_args = client._http.request.call_args
+    assert call_args[1]["params"] == {
+        "country": "DK",
+        "psu_type": "personal",
+        "service": "AIS",
+    }
 
 
 # ── start_authorization ──────────────────────────────────────────────────────
