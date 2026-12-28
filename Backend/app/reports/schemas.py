@@ -75,6 +75,13 @@ class IncomeByCategoryResponse(BaseModel):
     categories: list[CategorySpending]
 
 
+class TransfersLeftOut(BaseModel):
+    """Transfers between accounts of the user with a half in the period."""
+
+    count: int
+    amount: Decimal  # Each transfer once, in euros
+
+
 class ReportsOverviewResponse(BaseModel):
     """The reports of one period that share the same aggregation."""
 
@@ -82,6 +89,7 @@ class ReportsOverviewResponse(BaseModel):
     income: IncomeByCategoryResponse
     income_vs_expenses: IncomeVsExpensesResponse
     balance: BalanceEvolutionResponse
+    transfers: TransfersLeftOut
     # Without an exchange rate, so their amounts are missing from the reports.
     unconverted_currencies: list[str]
 

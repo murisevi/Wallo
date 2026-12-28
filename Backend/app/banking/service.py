@@ -588,6 +588,7 @@ class BankingService:
         """
         from app.recurring_charges.service import detect_and_upsert
         from app.transactions.service import store_transactions
+        from app.transfers.service import match_transfers
 
         await self._db.commit()
         limit = asyncio.Semaphore(MAX_PARALLEL_DOWNLOADS)
@@ -643,6 +644,13 @@ class BankingService:
                     account.external_uid,
                     exc_info=True,
                 )
+
+        # Every movement without a transfer, because the other half may come days later.
+        try:
+            async with self._db.begin_nested():
+                await match_transfers(self._db, user_id)
+        except Exception:
+            logger.warning("Failed to match transfers", exc_info=True)
 
         # Once per sync, not per account: it reads all the transactions of the user.
         # Also without new ones, since those stored may not have been processed yet.

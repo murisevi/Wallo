@@ -25,6 +25,7 @@ from app.recurring_charges.service import get_upcoming as get_upcoming_charges
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
 from app.transactions.service import AMOUNT_EUR
+from app.transfers.service import load_transfers
 
 logger = logging.getLogger(__name__)
 
@@ -123,12 +124,16 @@ class DashboardService:
             .limit(5)
         )
         txn_rows = (await self._db.execute(txn_stmt)).all()
+        transfers = await load_transfers(
+            self._db, user_id, [txn.id for txn, *_ in txn_rows]
+        )
 
         recent: list[TransactionResponse] = []
         for txn, iban, amount_eur, category, suggested_category in txn_rows:
             resp = TransactionResponse.model_validate(txn)
             resp.account_iban = iban
             resp.amount_eur = amount_eur
+            resp.transfer = transfers.get(txn.id)
             if category is not None:
                 resp.category_name = category.name
                 resp.category_icon = category.icon

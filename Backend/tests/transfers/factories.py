@@ -22,7 +22,12 @@ async def add_user(db: AsyncSession) -> uuid.UUID:
 
 
 async def add_account(
-    db: AsyncSession, user_id: uuid.UUID, bank: str, *, status: str = "active"
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    bank: str,
+    *,
+    status: str = "active",
+    currency: str = "EUR",
 ) -> BankAccount:
     connection = BankConnection(
         user_id=user_id, bank_name=bank, bank_country="ES", status=status
@@ -33,7 +38,7 @@ async def add_account(
         user_id=user_id,
         connection_id=connection.id,
         external_uid=uuid.uuid4().hex,
-        currency="EUR",
+        currency=currency,
         name=ME.upper(),
         balance_amount=Decimal("1000.00"),
     )
@@ -58,7 +63,7 @@ def movement(
         account_id=account.id,
         user_id=account.user_id,
         amount=Decimal(amount),
-        currency="EUR",
+        currency=account.currency,
         date=day,
         description="Movimiento inventado",
         debtor_name=other if is_income else ME,

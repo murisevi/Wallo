@@ -177,7 +177,13 @@ not change.
 Wallo links the two halves only with a proof that the money is yours: both name you as
 the other party, or one does and they share a reference. The name must be exactly the
 one of the account. An equal amount on close days is not enough, and without a proof
-the movements keep counting. For now it does not run after each sync, but by hand:
+the movements keep counting. It does it after each sync, and never asks.
+
+The list shows a transfer with its two banks instead of a category. In its details,
+"No es un traspaso" undoes it, and Wallo does not link those movements again. "Es un
+traspaso" links by hand what Wallo has missed. Reports say how much they leave out.
+
+To see or change all the links at once:
 
 ```bash
 cd Backend

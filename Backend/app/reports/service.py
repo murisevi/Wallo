@@ -13,7 +13,16 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, and_, case, func, literal, select
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    and_,
+    case,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
@@ -35,8 +44,10 @@ from app.reports.schemas import (
     SankeyResponse,
     SpendingByCategoryResponse,
     TimeDataPoint,
+    TransfersLeftOut,
 )
 from app.transactions.models import Transaction
+from app.transfers.models import Transfer
 from app.transfers.service import is_transfer
 
 # Reports are in euros. Movements in other currencies use the rate of their day.
@@ -494,6 +505,38 @@ async def _load_balance_evolution(
     return evolution, sorted(unconverted)
 
 
+async def _load_transfers_left_out(
+    db: AsyncSession, user_id: uuid.UUID, start: date, end: date
+) -> TransfersLeftOut:
+    """How much the reports of the period leave out, to notice if it is too much."""
+    halves = _in_period(
+        select(
+            # What went out, or what came in if that is the only half in the period.
+            func.coalesce(
+                func.max(case((Transaction.amount < 0, -_IN_EUROS))),
+                func.max(_IN_EUROS),
+            ).label("amount")
+        ).select_from(Transaction),
+        user_id,
+        start,
+        end,
+    ).join(
+        Transfer,
+        and_(
+            Transfer.status == "active",
+            or_(
+                Transfer.outflow_id == Transaction.id,
+                Transfer.inflow_id == Transaction.id,
+            ),
+        ),
+    )
+    transfers = halves.group_by(Transfer.id).subquery()
+    count, amount = (
+        await db.execute(select(func.count(), func.sum(transfers.c.amount)))
+    ).one()
+    return TransfersLeftOut(count=count, amount=amount or Decimal(0))
+
+
 # ---------------------------------------------------------------------------
 # Public service functions
 # ---------------------------------------------------------------------------
@@ -517,6 +560,7 @@ async def get_overview(
         income=_build_income(rows, len(buckets), start, end),
         income_vs_expenses=_build_income_vs_expenses(rows, buckets),
         balance=balance,
+        transfers=await _load_transfers_left_out(db, user_id, start, end),
         unconverted_currencies=unconverted,
     )
 
