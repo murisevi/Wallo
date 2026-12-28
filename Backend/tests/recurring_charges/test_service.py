@@ -90,6 +90,23 @@ BASE = date(2024, 1, 15)
 
 
 class TestDetectAndUpsert:
+    async def test_the_currency_changes_along_with_the_amount(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ):
+        """Paid from another account, 75 kroner must not be shown as 75 euros."""
+        db.add_all(make_txn(account, user, BASE + timedelta(days=d)) for d in (0, 30))
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id)
+
+        in_kroner = make_txn(account, user, BASE + timedelta(days=60), "-75.00")
+        in_kroner.currency = "DKK"
+        db.add(in_kroner)
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id)
+
+        [charge] = await svc.get_upcoming(db, user.id)
+        assert (charge.amount, charge.currency) == (Decimal("75.00"), "DKK")
+
     async def test_monthly_pattern_creates_possible_charge(
         self, db: AsyncSession, user: User, account: BankAccount
     ):

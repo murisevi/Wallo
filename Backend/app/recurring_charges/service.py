@@ -142,6 +142,7 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
             rc.next_predicted_date = charge.next_predicted_date
             rc.last_seen_date = charge.last_seen_date
             rc.amount = charge.amount
+            rc.currency = charge.currency
             rc.display_name = charge.display_name
             rc.periodicity = charge.periodicity
 
