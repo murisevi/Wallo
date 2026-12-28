@@ -1,7 +1,7 @@
 # Environment
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # Python
 __pycache__/
@@ -27,7 +27,28 @@ htmlcov/
 
 # Private keys (NEVER commit)
 *.pem
+*.key
+*.p12
+*.pfx
 keys/
+# TLS certificates of production, if their folder is here
+certs/
+
+# Local dumps, backups, exports and encrypted archives. The only SQL of the project is
+# listed by name.
+*.sql
+!/Backend/scripts/init_db_roles.sql
+*.sql.gz
+*.dump
+*.bak
+*.sqlite
+*.sqlite3
+*.age
+*.gpg
+backups/
+exports/
+tools/guardia/*.priv*
+tools/permisos/state/
 
 # Node / Next.js
 node_modules/
@@ -81,5 +102,7 @@ backend/alembic/versions/__pycache__/
 Backend/data/models/
 backend/data/models/
 
-# Real bank movements, written by scripts/diagnose_categorization.py
-Backend/data/diagnostico_categorizacion.csv
+# Anything else in data/ is private, such as the real bank movements that
+# scripts/diagnose_categorization.py writes
+Backend/data/*
+!Backend/data/training_data.csv

@@ -1,0 +1,185 @@
+# T2.2 — Completely isolated Wallo demo with synthetic banks, IBKR, and ECB rates.
+# Starts with:  make demo
+# Stops with:   make demo-down   (keeps its data)
+# Deletes with: make demo-reset  (also its database)
+#
+# Isolation guarantees:
+# - Dedicated Compose project (`wallo-demo`), own DB and own volumes.
+# - Never reads the root `.env` file: "make demo" disables it in Compose, and
+#   WALLO_DISABLE_DOTENV=1 in the application.
+# - Every service except nginx lives only on `internal: true` networks, with ZERO
+#   outbound internet egress. That includes the backend and the frontend.
+# - Only nginx publishes a port, strictly bound to 127.0.0.1. Its other network gives it
+#   no way out either.
+#
+# A second demo at the same time needs its own project, port and network:
+#   make demo DEMO_PROJECT=wallo-demo-2 WALLO_DEMO_PORT=3101 WALLO_DEMO_PROXY_NET=10.231.43
+#
+# The passwords and keys below are public examples: they only protect invented data.
+name: wallo-demo
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wallo_demo
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-wallo-demo-local-only}
+      POSTGRES_DB: wallo_demo
+    volumes:
+      - demo_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wallo_demo -d wallo_demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - demo_data
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --save "" --appendonly no --maxmemory 64mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - demo_app
+
+  # Applies migrations with ONLY database connectivity — no JWT or bank secrets.
+  migrate:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+      target: prod
+    command: alembic upgrade head
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      WALLO_DISABLE_DOTENV: "1"
+      DATABASE_URL: postgresql+asyncpg://wallo_demo:${DEMO_DB_PASSWORD:-wallo-demo-local-only}@db:5432/wallo_demo
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - demo_data
+
+  # Seeds synthetic users, accounts, movements, investments, and synthetic ECB rates.
+  seed:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+      target: prod
+    command: python -m scripts.seed_demo
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      WALLO_DISABLE_DOTENV: "1"
+      WALLO_ISOLATED_DEMO: "true"
+      DATABASE_URL: postgresql+asyncpg://wallo_demo:${DEMO_DB_PASSWORD:-wallo-demo-local-only}@db:5432/wallo_demo
+      ENABLE_BANKING_ENVIRONMENT: demo
+      IBKR_FLEX_ENVIRONMENT: sandbox
+      EXCHANGE_RATES_MODE: demo
+      BANKING_AUTO_SYNC: "false"
+      INVESTMENTS_ENCRYPTION_KEY: ${DEMO_FERNET_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - demo_data
+
+  backend:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+      target: prod
+    restart: unless-stopped
+    environment:
+      WALLO_DISABLE_DOTENV: "1"
+      WALLO_ISOLATED_DEMO: "true"
+      DATABASE_URL: postgresql+asyncpg://wallo_demo:${DEMO_DB_PASSWORD:-wallo-demo-local-only}@db:5432/wallo_demo
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET_KEY: ${DEMO_JWT_SECRET:-xQ9mK4vR7pL2nW8zT5yB3cF6hJ1dG0sA9eU4iO7qM2wE5rT8}
+      INVESTMENTS_ENCRYPTION_KEY: ${DEMO_FERNET_KEY:-MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+      ENABLE_BANKING_ENVIRONMENT: demo
+      ENABLE_BANKING_REDIRECT_URL: https://localhost:${WALLO_DEMO_PORT:-3100}/banking/callback
+      IBKR_FLEX_ENVIRONMENT: sandbox
+      EXCHANGE_RATES_MODE: demo
+      BANKING_AUTO_SYNC: "false"
+      ALLOW_REGISTRATION: "false"
+      # Only nginx, at its fixed address.
+      FORWARDED_ALLOW_IPS: ${WALLO_DEMO_PROXY_NET:-10.231.42}.2
+      TRUSTED_PROXY_IPS: ${WALLO_DEMO_PROXY_NET:-10.231.42}.2
+      CORS_ORIGINS: https://localhost:${WALLO_DEMO_PORT:-3100}
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    networks:
+      - demo_proxy
+      - demo_app
+      - demo_data
+
+  # Receives ONLY public frontend configuration — never backend secrets or .env.
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      target: prod
+      args:
+        NEXT_PUBLIC_API_URL: /api/v1
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: /api/v1
+    networks:
+      - demo_proxy
+
+  nginx:
+    build:
+      context: ./nginx
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+    environment:
+      # A self-signed certificate, made when the container starts.
+      WALLO_TLS_MODE: ephemeral
+    ports:
+      - "127.0.0.1:${WALLO_DEMO_PORT:-3100}:3000"
+    networks:
+      demo_edge:
+      demo_proxy:
+        ipv4_address: ${WALLO_DEMO_PROXY_NET:-10.231.42}.2
+
+volumes:
+  demo_postgres_data:
+
+networks:
+  # Internal-only networks block outbound internet egress.
+  demo_data:
+    internal: true
+  demo_app:
+    internal: true
+  # Fixed addresses, so that the backend can trust nginx and nobody else. The other
+  # containers take theirs from ip_range, which leaves the one of nginx out.
+  demo_proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${WALLO_DEMO_PROXY_NET:-10.231.42}.0/27
+          ip_range: ${WALLO_DEMO_PROXY_NET:-10.231.42}.16/28
+          gateway: ${WALLO_DEMO_PROXY_NET:-10.231.42}.1
+  # Docker does not open the ports of a container that only has internal networks. This
+  # one publishes the port of nginx, without masquerading: it gives no way out.
+  demo_edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
