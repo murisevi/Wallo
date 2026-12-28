@@ -77,12 +77,20 @@ export interface IncomeByCategoryResponse {
   categories: CategorySpending[];
 }
 
+/** Transfers between accounts of the user, which count neither as spent nor as earned. */
+export interface TransfersLeftOut {
+  count: number;
+  /** Decimal serialised as string, in euros */
+  amount: string;
+}
+
 /** The reports of one period that share a request. */
 export interface ReportsOverviewResponse {
   spending: SpendingByCategoryResponse;
   income: IncomeByCategoryResponse;
   income_vs_expenses: IncomeVsExpensesResponse;
   balance: BalanceEvolutionResponse;
+  transfers: TransfersLeftOut;
   /** Left out of the reports: there is no exchange rate for them. */
   unconverted_currencies: string[];
 }

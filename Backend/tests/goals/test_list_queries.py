@@ -147,7 +147,10 @@ async def seed_goal(
 async def test_round_trips_do_not_depend_on_goal_count(
     engine: AsyncEngine, db: AsyncSession, goal_count: int
 ) -> None:
-    """Goals, recent contributions, bank balance (reserve reused from active goals)."""
+    """Goals, recent contributions, bank balance and savings.
+
+    The reserve is reused from the active goals.
+    """
     user_id = await seed_user(db)
     for i in range(goal_count):
         await seed_goal(db, user_id, f"Goal {i}", contributions=["1.00"] * 2)
@@ -156,7 +159,7 @@ async def test_round_trips_do_not_depend_on_goal_count(
         result = await list_goals(db, user_id)
 
     assert len(result.goals) == goal_count
-    assert len(statements) == 3
+    assert len(statements) == 4
 
     with record_queries(engine) as completed_statements:
         completed = await list_goals(db, user_id, status_filter="completed")
@@ -164,7 +167,7 @@ async def test_round_trips_do_not_depend_on_goal_count(
     assert completed.goals == []
     assert completed.reserved_for_goals == result.reserved_for_goals
     assert (
-        len(completed_statements) == 3
+        len(completed_statements) == 4
     )  # no completed goals -> skips contributions query
 
 

@@ -26,6 +26,8 @@ from app.transactions.schemas import (
     TransactionListResponse,
     TransactionResponse,
 )
+from app.transfers.schemas import TransferResponse
+from app.transfers.service import is_transfer, load_transfers
 
 logger = logging.getLogger(__name__)
 
@@ -83,9 +85,11 @@ def _transaction_response(
     amount_eur: Decimal | None,
     category: Category | None = None,
     suggested_category: Category | None = None,
+    transfer: TransferResponse | None = None,
 ) -> TransactionResponse:
     """Build a response with confirmed and suggested category details."""
     resp = TransactionResponse.model_validate(txn)
+    resp.transfer = transfer
     resp.account_iban = iban
     resp.amount_eur = amount_eur
     if category is not None:
@@ -313,7 +317,7 @@ async def get_transactions(
     search: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
-    category_id: str | None = None,  # UUID string or "uncategorized"
+    category_id: str | None = None,  # UUID string, "uncategorized" or "transfers"
 ) -> TransactionListResponse:
     """Return a paginated, filtered list of transactions for a user."""
     uid = uuid.UUID(str(user_id)) if not isinstance(user_id, uuid.UUID) else user_id
@@ -340,7 +344,11 @@ async def get_transactions(
                 Transaction.creditor_name.ilike(term),
             )
         )
-    if category_id is not None:
+    if category_id == "transfers":
+        filters.append(is_transfer())
+    elif category_id is not None:
+        # As in the reports, which link here: a transfer is in no category.
+        filters.append(~is_transfer())
         if category_id == "uncategorized":
             filters.append(Transaction.category_id.is_(None))
         else:
@@ -383,6 +391,7 @@ async def get_transactions(
         .limit(page_size)
     )
     rows = (await db.execute(stmt)).all()
+    transfers = await load_transfers(db, uid, [txn.id for txn, *_ in rows])
 
     items: list[TransactionResponse] = []
     for txn, iban, amount_eur, category_obj, suggested_category_obj in rows:
@@ -393,6 +402,7 @@ async def get_transactions(
                 amount_eur=amount_eur,
                 category=category_obj,
                 suggested_category=suggested_category_obj,
+                transfer=transfers.get(txn.id),
             )
         )
 
@@ -466,4 +476,8 @@ async def update_transaction_category(
     )
     iban, amount_eur = (await db.execute(extra_stmt)).one()
 
-    return _transaction_response(txn, iban, amount_eur, category)
+    transfers = await load_transfers(db, user_id, [txn.id])
+
+    return _transaction_response(
+        txn, iban, amount_eur, category, transfer=transfers.get(txn.id)
+    )

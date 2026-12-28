@@ -2,7 +2,9 @@ import { CreditCard, TrendingUp } from 'lucide-react';
 import type { Transaction } from '@/types';
 import { CategoryBadge } from './CategoryBadge';
 import { MovementAmount } from './MovementAmount';
+import { TransferBadge } from './transfers/TransferBadge';
 import { formatDate } from '@/lib/format';
+import { activeTransfer } from '@/lib/transfers';
 
 interface TransactionRowProps {
   transaction: Transaction;
@@ -22,8 +24,10 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
     month: 'short',
   });
 
+  const transfer = activeTransfer(transaction);
+
   // Use category color for the icon circle when available
-  const catColor = transaction.category?.color ?? null;
+  const catColor = transfer ? null : (transaction.category?.color ?? null);
   const Icon = isCredit ? TrendingUp : CreditCard;
 
   return (
@@ -47,8 +51,12 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
       {/* Label + category badge + date */}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-[#303333]">{label}</p>
-        <div className="mt-0.5 flex items-center gap-1.5">
-          {transaction.category ? (
+        <div
+          className={`mt-0.5 flex items-center gap-x-1.5 gap-y-0.5 ${transfer ? 'flex-wrap' : ''}`}
+        >
+          {transfer ? (
+            <TransferBadge transfer={transfer} isShort />
+          ) : transaction.category ? (
             <CategoryBadge
               name={transaction.category.name}
               color={transaction.category.color}
@@ -71,7 +79,7 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
               Sugerida: {transaction.suggested_category_name}
             </span>
           ) : null}
-          <span className="text-xs text-[#5d605f]">{formattedDate}</span>
+          <span className="shrink-0 text-xs text-[#5d605f]">{formattedDate}</span>
         </div>
       </div>
 

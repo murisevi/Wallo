@@ -7,7 +7,7 @@ export interface TransactionFilters {
   search?: string;
   dateFrom?: string;
   dateTo?: string;
-  categoryId?: string; // UUID or "uncategorized"
+  categoryId?: string; // UUID, "uncategorized" or "transfers"
 }
 
 /** The address of the page and the API give each filter the same name. */

@@ -46,7 +46,8 @@ async def list_transactions(
             description=(
                 "Filter by category UUID. "
                 "Use the special value 'uncategorized' to return only transactions "
-                "without a category."
+                "without a category, or 'transfers' for those between accounts of "
+                "the user, which are in no category."
             )
         ),
     ] = None,

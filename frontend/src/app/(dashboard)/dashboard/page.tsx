@@ -10,6 +10,7 @@ import { AccountCard } from '@/components/features/AccountCard';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankNotices } from '@/components/features/banking/BankNotices';
 import { SyncBanksButton } from '@/components/features/banking/SyncBanksButton';
+import { SavingsCard } from '@/components/features/savings/SavingsCard';
 import { TransactionRow } from '@/components/features/TransactionRow';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { GoalProgressBar } from '@/components/features/goals/GoalProgressBar';
@@ -277,6 +278,13 @@ export default function DashboardPage() {
           <div className="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
             {data?.accounts.map((account) => (
               <AccountCard key={account.id} account={account} mainCurrency={userCurrency} />
+            ))}
+            {data?.savings.map((savings) => (
+              <SavingsCard
+                key={savings.account_id + savings.product}
+                savings={savings}
+                mainCurrency={userCurrency}
+              />
             ))}
           </div>
         </section>

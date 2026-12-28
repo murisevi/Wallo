@@ -1,0 +1,97 @@
+'use client';
+
+import { useState } from 'react';
+import type { Transaction } from '@/types';
+import { useRejectTransfer } from '@/hooks/useTransfers';
+import { SAVINGS_NAMES } from '@/lib/savings';
+import { activeTransfer, otherHalf, transferReason, transferRoute } from '@/lib/transfers';
+import { LinkTransferDialog } from './LinkTransferDialog';
+import { TransferHalfSummary } from './TransferHalfSummary';
+
+interface TransferDetailsProps {
+  transaction: Transaction;
+  /** Something changed, with what to tell the user. */
+  onDone: (message: string) => void;
+}
+
+/** Whether a movement is a transfer, why, and the way to change it. */
+export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
+  const [linking, setLinking] = useState(false);
+  const reject = useRejectTransfer();
+  const transfer = activeTransfer(transaction);
+  const kind = Number(transaction.amount) < 0 ? 'gasto' : 'ingreso';
+
+  if (transfer) {
+    const other = otherHalf(transaction, transfer);
+    return (
+      <section aria-label="Traspaso" className="rounded-xl bg-[#e8f0f8] p-4">
+        <p className="text-sm font-bold text-[#303333]">Traspaso: {transferRoute(transfer)}</p>
+        <p className="mt-1 text-xs text-[#5d605f]">
+          Es dinero tuyo que cambia de cuenta: no cuenta como gasto ni como ingreso.{' '}
+          {transferReason(transfer)}
+        </p>
+        <div className="mt-3 rounded-lg bg-white px-3 py-2.5">
+          <p className="text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+            La otra mitad
+          </p>
+          {other ? (
+            <TransferHalfSummary half={other} />
+          ) : (
+            <p className="mt-1 text-sm text-[#303333]">
+              {transfer.product
+                ? `En tu ahorro de Revolut: ${SAVINGS_NAMES[transfer.product]}.`
+                : 'En una cuenta que no está en Wallo.'}
+            </p>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            reject.mutate(transfer.id, {
+              onSuccess: () => onDone('Hecho: vuelve a contar en tus gastos e ingresos'),
+            })
+          }
+          disabled={reject.isPending}
+          className="mt-3 rounded-lg bg-white px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
+        >
+          {reject.isPending ? 'Guardando…' : 'No es un traspaso'}
+        </button>
+        {reject.isError && (
+          <p role="alert" className="mt-2 text-xs text-red-600">
+            {reject.error.message}
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  // The bank checks that a card works with a movement of zero.
+  if (Number(transaction.amount) === 0) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <button
+        type="button"
+        onClick={() => setLinking(true)}
+        className="rounded-lg bg-[#e8f0f8] px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
+      >
+        Es un traspaso
+      </button>
+      <p className="text-xs text-[#5d605f]">
+        {transaction.transfer
+          ? `Indicaste que no es un traspaso: cuenta como ${kind}.`
+          : `Ahora cuenta como ${kind}.`}
+      </p>
+      {linking && (
+        <LinkTransferDialog
+          transaction={transaction}
+          onClose={() => setLinking(false)}
+          onLinked={() => {
+            setLinking(false);
+            onDone('Hecho: ya no cuenta como gasto ni como ingreso');
+          }}
+        />
+      )}
+    </div>
+  );
+}

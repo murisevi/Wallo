@@ -26,6 +26,7 @@ from app.budgets.schemas import (
 from app.categories.seed import NON_SPENDING_CATEGORIES
 from app.exchange_rates.service import converted, currencies_without_rate
 from app.transactions.models import Transaction
+from app.transfers.service import is_transfer
 
 # Budgets are in euros. Movements in other currencies use the rate of their day.
 _IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date)
@@ -73,10 +74,11 @@ async def _amount_spent_by_category(
 ) -> dict[uuid.UUID, _CategorySpending]:
     """Sum DBIT transactions of the month for each given category, in one query.
 
-    Transactions from disconnected bank connections are excluded. Matches on the
-    category_id FK set by the ML categorization pipeline. Categories without
-    spending are missing from the result. Track the comparable part of the
-    month separately so future debits never affect the pace comparison.
+    Transactions from disconnected bank connections and transfers between accounts of
+    the user are excluded. Matches on the category_id FK set by the ML categorization
+    pipeline. Categories without spending are missing from the result. Track the
+    comparable part of the month separately so future debits never affect the pace
+    comparison.
     """
     if not category_ids:
         return {}
@@ -97,6 +99,7 @@ async def _amount_spent_by_category(
             Transaction.date >= start,
             Transaction.date <= end,
             BankConnection.status != "disconnected",
+            ~is_transfer(),
             Transaction.category_id.in_(category_ids),
         )
         .group_by(Transaction.category_id)
@@ -128,7 +131,10 @@ async def _total_spent_for_period(
     date_to: date,
     category_ids: Collection[uuid.UUID] | None = None,
 ) -> Decimal:
-    """Sum non-investment debits in the inclusive period, optionally by category."""
+    """Sum the spending in the inclusive period, optionally by category.
+
+    Investments and transfers between accounts of the user are not spending.
+    """
     amount = func.abs(_IN_EUROS, type_=Transaction.amount.type)
     stmt = (
         select(func.sum(amount))
@@ -142,6 +148,7 @@ async def _total_spent_for_period(
             Transaction.date >= date_from,
             Transaction.date <= date_to,
             BankConnection.status != "disconnected",
+            ~is_transfer(),
             or_(
                 Category.name.is_(None),
                 Category.name.not_in(NON_SPENDING_CATEGORIES),

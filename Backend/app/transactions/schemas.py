@@ -7,6 +7,7 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict
 
 from app.categories.schemas import CategoryResponse
+from app.transfers.schemas import TransferResponse
 
 
 class TransactionResponse(BaseModel):
@@ -48,6 +49,9 @@ class TransactionResponse(BaseModel):
     suggested_category_icon: str | None = None
     suggested_categorization_method: str | None = None
     suggested_confidence_score: float | None = None
+
+    # If it is active, the movement counts neither as spent nor as earned.
+    transfer: TransferResponse | None = None
 
 
 class TransactionCategoryUpdate(BaseModel):

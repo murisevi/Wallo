@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict
@@ -8,6 +8,7 @@ from app.goals.schemas import GoalResponse
 from app.investments.schemas import InvestmentSummary as InvestmentSummary
 from app.recurring_charges.schemas import RecurringChargeResponse
 from app.transactions.schemas import TransactionResponse
+from app.transfers.matching import Product
 
 
 class AccountSummary(BaseModel):
@@ -24,12 +25,26 @@ class AccountSummary(BaseModel):
     converted_balance: Decimal | None
 
 
+class SavingsSummary(BaseModel):
+    """A savings product of Revolut. Its balance is worked out, not given by it."""
+
+    account_id: uuid.UUID  # Where the money comes from
+    product: Product
+    bank_name: str
+    bank_logo: str | None
+    balance: Decimal
+    currency: str
+    converted_balance: Decimal | None
+    corrected_on: date | None  # When the user set the balance, if they did
+
+
 class DashboardResponse(BaseModel):
     total_balance: Decimal
     reserved_for_goals: Decimal = Decimal("0")
     available_balance: Decimal = Decimal("0")
     currency: str
     accounts: list[AccountSummary]
+    savings: list[SavingsSummary]
     recent_transactions: list[TransactionResponse]
     last_synced_at: datetime | None
     upcoming_charges: list[RecurringChargeResponse] = []

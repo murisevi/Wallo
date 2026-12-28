@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import PeriodSelector from '@/components/features/PeriodSelector';
 import DateNavigator from '@/components/features/DateNavigator';
 import ExportCSVButton from '@/components/features/ExportCSVButton';
+import { TransfersNotice } from '@/components/features/transfers/TransfersNotice';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import {
@@ -21,6 +22,8 @@ import { useNearViewport } from '@/hooks/useNearViewport';
 import { useCashflow, useReportsOverview } from '@/hooks/useReports';
 import { queries } from '@/lib/queries';
 import { DEFAULT_VIEW_PERIOD, reportParams } from '@/lib/report-period';
+import { transactionsHref } from '@/lib/transaction-filters';
+import { TRANSFERS_FILTER } from '@/lib/transfers';
 import type { ViewPeriod } from '@/types/reports';
 
 // ---------------------------------------------------------------------------
@@ -284,6 +287,13 @@ export default function ReportsClient() {
           <CardSkeleton height="h-80" />
         )}
       </div>
+
+      {reports && (
+        <TransfersNotice
+          transfers={reports.transfers}
+          href={transactionsHref({ categoryId: TRANSFERS_FILTER, ...getDateRange(...period) })}
+        />
+      )}
 
       {/* ── Two-column grid: Spending donut + Income donut ───────────── */}
       <div className="grid gap-6 lg:grid-cols-2">

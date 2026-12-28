@@ -274,8 +274,9 @@ async def test_the_rates_take_one_query(db: AsyncSession, books: Books) -> None:
     with record_queries(engine_test) as log:
         await service.get_overview(db, books.user_id, PeriodEnum.year, TODAY)
 
-    # The aggregation, the current balance and the rates of every month.
-    assert len(log.statements) == 3
+    # The aggregation, the current balance, the rates of every month, the savings and
+    # the transfers.
+    assert len(log.statements) == 5
 
 
 async def test_budgets_count_what_was_spent_in_other_currencies(

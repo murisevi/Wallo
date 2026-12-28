@@ -265,13 +265,14 @@ async def test_overview_endpoint_cost_and_isolation(
 
     with record_queries(engine_test) as log:
         body = await get(books.user_id, "overview")
-    # Authentication, the aggregation and the current balance.
-    assert len(log.statements) == 3
+    # Authentication, the aggregation, the current balance, savings and transfers.
+    assert len(log.statements) == 5
     assert set(body) == {
         "spending",
         "income",
         "income_vs_expenses",
         "balance",
+        "transfers",
         "unconverted_currencies",
     }
 

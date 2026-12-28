@@ -168,6 +168,40 @@ The backend downloads the rates when it starts and checks for new ones every six
 hours. If the ECB does not answer, it goes on with the stored ones. Money in a
 currency without a rate is left out of the totals, and the app says so.
 
+## Transfers between Own Accounts
+
+Money that you move between your own accounts is neither an expense nor an income, so
+reports and budgets leave it out. The movements stay in the list, and the balances do
+not change.
+
+Wallo links the two halves only with a proof that the money is yours: both name you as
+the other party, or one does and they share a reference. The name must be exactly the
+one of the account. An equal amount on close days is not enough, and without a proof
+the movements keep counting. It does it after each sync, and never asks.
+
+Topping up Revolut with a card names nobody, and paying a friend through a Revolut link
+looks the same in the bank of the card. So Wallo learns which account each card takes
+the money from: it needs two top-ups that match, and links both from the second one.
+
+The list shows a transfer with its two banks instead of a category. In its details,
+"No es un traspaso" undoes it, and Wallo does not link those movements again (if it was
+a top-up, it also trusts that card less). "Es un traspaso" links by hand what Wallo has
+missed. Reports say how much they leave out.
+
+Banks do not give the balance of the savings that Revolut keeps apart, "Cuenta
+Remunerada" and "Fondos monetarios flexibles". Wallo recognises what goes there and
+comes back, works out the balance, and shows it among the accounts. It does not know
+the interests: "Corregir saldo" sets the balance that Revolut shows.
+
+To see or change all the links at once:
+
+```bash
+cd Backend
+python -m app.transfers.backfill           # Shows what it would link
+python -m app.transfers.backfill --apply   # Links it
+python -m app.transfers.backfill --undo    # Removes the links that Wallo made
+```
+
 ## Two Ways to Run It in Docker
 
 | | Development | Production mode |

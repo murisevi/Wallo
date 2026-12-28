@@ -24,6 +24,7 @@ from app.goals.schemas import (
     GoalSummaryResponse,
     GoalUpdate,
 )
+from app.transfers.savings import get_total_savings
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +229,10 @@ async def get_reserved_for_goals(db: AsyncSession, user_id: uuid.UUID) -> Decima
 async def get_total_bank_balance(
     db: AsyncSession, user_id: uuid.UUID, user_currency: str
 ) -> Decimal:
-    """Same total as the dashboard: every account, converted to the user's currency."""
+    """Same total as the dashboard: every account and what is in Revolut savings.
+
+    Converted to the user's currency.
+    """
     stmt = (
         select(func.coalesce(func.sum(converted_balance(user_currency)), Decimal("0")))
         .select_from(BankAccount)
@@ -239,7 +243,8 @@ async def get_total_bank_balance(
         )
     )
     result = (await db.execute(stmt)).scalar_one()
-    return Decimal(str(result or "0"))
+    savings = await get_total_savings(db, user_id, user_currency)
+    return Decimal(str(result or "0")) + savings
 
 
 async def get_available_to_reserve(

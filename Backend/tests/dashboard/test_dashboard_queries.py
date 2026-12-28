@@ -198,8 +198,8 @@ async def test_dashboard_round_trips(engine: AsyncEngine, db: AsyncSession) -> N
         for sql in with_goals.statements
         if sql.lstrip().upper().startswith("SELECT")
     ]
-    assert len(without_selects) == 5
-    assert len(with_selects) == 6
+    assert len(without_selects) == 6
+    assert len(with_selects) == 7
     assert any("SAVEPOINT" in sql.upper() for sql in with_goals.statements)
 
 
