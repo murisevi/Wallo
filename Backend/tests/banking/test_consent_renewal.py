@@ -85,8 +85,12 @@ async def connect(
         "access": {},
     }
     service = BankingService(db, bank)
-    await service.initiate_connection(user_id, "B", "ES")
-    await service.complete_connection(user_id, "code")
+    init = await service.initiate_connection(
+        user_id, "B", "ES", session_jti="test-session-jti"
+    )
+    await service.complete_connection(
+        user_id, "code", state=init["state"], session_jti="test-session-jti"
+    )
     await db.commit()
 
 
@@ -252,7 +256,7 @@ async def test_the_consent_lasts_as_long_as_the_bank_allows(
     expected: timedelta,
 ) -> None:
     await BankingService(db, bank).initiate_connection(
-        user_id, "B", "es", institutions=institutions
+        user_id, "B", "es", institutions=institutions, session_jti="test-session-jti"
     )
     assert bank.start_authorization.await_args.kwargs["valid_for"] == expected
 
@@ -312,7 +316,9 @@ async def test_a_renewal_that_is_abandoned_leaves_no_trace(
     await connect(db, bank, user_id, account("a"))
     service = BankingService(db, bank)
 
-    await service.initiate_connection(user_id, "B", "ES")
+    await service.initiate_connection(
+        user_id, "B", "ES", session_jti="test-session-jti"
+    )
     await db.commit()
 
     (connection,) = await service.get_connections(user_id)

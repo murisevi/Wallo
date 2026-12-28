@@ -19,6 +19,7 @@ from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
 from app.categories.service import categorize_batch
+from app.core.logging_utils import opaque_ref
 from app.exchange_rates.service import converted
 from app.transactions.models import Transaction
 from app.transactions.schemas import (
@@ -254,9 +255,8 @@ async def store_transactions(
                     orphan.entry_reference = entry_ref
                     unmatched[fingerprint] -= 1
                     logger.debug(
-                        "Backfilled entry_reference %s on existing transaction %s",
-                        entry_ref,
-                        orphan.id,
+                        "Backfilled entry_reference on existing transaction %s",
+                        opaque_ref(orphan.id),
                     )
                     continue
             elif unmatched[fingerprint] > 0:
@@ -291,8 +291,8 @@ async def store_transactions(
         db.add_all(new_txns)
 
     logger.info(
-        "Synced transactions for account %s: %d new, %d total fetched",
-        account.external_uid,
+        "Synced transactions account=%s new=%d total=%d",
+        opaque_ref(account.id),
         inserted,
         len(raw_txns),
     )

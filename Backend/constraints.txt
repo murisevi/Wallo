@@ -15,7 +15,6 @@ click==8.5.1
 cryptography==51.0.1
 detect-installer==0.2.1
 dnspython==2.9.2
-ecdsa==0.19.2
 email-validator==2.4.0
 fastapi==0.168.5
 fastapi-cli==0.0.35
@@ -60,7 +59,6 @@ Pygments==2.21.1
 PyJWT==2.15.1
 python-dateutil==4.0.0
 python-dotenv==1.2.5
-python-jose==3.5.0
 python-multipart==0.0.37
 PyYAML==6.0.5
 redis==8.2.1
@@ -68,7 +66,6 @@ requests==2.34.2
 rich==15.0.0
 rich-toolkit==0.20.6
 rignore==0.8.1
-rsa==4.9.1
 scikit-learn==1.5.2
 scipy==1.18.1
 sentry-sdk==3.1.0

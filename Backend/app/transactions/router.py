@@ -1,4 +1,4 @@
-"""Transactions API router — paginated list with optional filters + category PATCH."""
+"""Transactions API router — paginated list, private POST search, category PATCH."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import uuid
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, status
 
 from app.core.cache import commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
@@ -14,17 +14,43 @@ from app.transactions.schemas import (
     TransactionCategoryUpdate,
     TransactionListResponse,
     TransactionResponse,
+    TransactionSearchRequest,
 )
 from app.transactions.service import get_transactions, update_transaction_category
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
 
 
+def _validate_category_filter(category_id: str | None) -> str | None:
+    if category_id is None or category_id == "":
+        return None
+    if category_id == "uncategorized":
+        return "uncategorized"
+    try:
+        uuid.UUID(category_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="El filtro category_id debe ser un UUID válido o 'uncategorized'.",
+        ) from exc
+    return category_id
+
+
+def _validate_date_range(date_from: date | None, date_to: date | None) -> None:
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="date_from no puede ser posterior a date_to.",
+        )
+
+
 @router.get("/", response_model=TransactionListResponse)
 async def list_transactions(
     current_user: CurrentUser,
     db: DbSession,
-    page: Annotated[int, Query(ge=1, description="Page number (1-based)")] = 1,
+    page: Annotated[
+        int, Query(ge=1, le=100_000, description="Page number (1-based)")
+    ] = 1,
     page_size: Annotated[int, Query(ge=1, le=100, description="Results per page")] = 20,
     account_id: Annotated[
         uuid.UUID | None,
@@ -32,7 +58,12 @@ async def list_transactions(
     ] = None,
     search: Annotated[
         str | None,
-        Query(description="Search in description, debtor name, creditor name"),
+        Query(
+            description=(
+                "Deprecated in URL query string for privacy (T3.2); "
+                "use POST /transactions/search."
+            )
+        ),
     ] = None,
     date_from: Annotated[
         date | None, Query(description="Earliest booking date (inclusive)")
@@ -51,21 +82,47 @@ async def list_transactions(
         ),
     ] = None,
 ) -> TransactionListResponse:
-    """List transactions for the authenticated user.
-
-    Supports pagination and optional filtering by account, date range,
-    free-text search, and category.
-    """
+    """List transactions for the authenticated user without private text in URL."""
+    if search is not None and search.strip():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "Usa POST /api/v1/transactions/search para búsquedas de texto "
+                "sin incluir términos privados en la URL."
+            ),
+        )
+    _validate_date_range(date_from, date_to)
+    validated_category = _validate_category_filter(category_id)
     return await get_transactions(
         db=db,
         user_id=current_user.id,
         page=page,
         page_size=page_size,
         account_id=account_id,
-        search=search,
+        search=None,
         date_from=date_from,
         date_to=date_to,
-        category_id=category_id,
+        category_id=validated_category,
+    )
+
+
+@router.post("/search", response_model=TransactionListResponse)
+async def search_transactions(
+    body: TransactionSearchRequest,
+    current_user: CurrentUser,
+    db: DbSession,
+) -> TransactionListResponse:
+    """T3.2: Search and filter transactions with private text in JSON body only."""
+    return await get_transactions(
+        db=db,
+        user_id=current_user.id,
+        page=body.page,
+        page_size=body.page_size,
+        account_id=body.account_id,
+        search=body.search.strip() if body.search else None,
+        date_from=body.date_from,
+        date_to=body.date_to,
+        category_id=body.category_id,
     )
 
 

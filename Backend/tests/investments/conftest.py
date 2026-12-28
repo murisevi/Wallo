@@ -7,7 +7,7 @@ from datetime import date, datetime, timezone
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from app.auth.service import create_access_token
+from app.auth.service import create_user_session
 from app.config import settings
 from app.dependencies import get_session_factory
 from app.investments import portfolio, service, sync
@@ -44,8 +44,10 @@ class ScriptedFlex(DemoFlexClient):
         )
 
 
-def auth_headers(user_id: uuid.UUID) -> dict[str, str]:
-    token = create_access_token({"sub": str(user_id)})
+async def auth_headers(user_id: uuid.UUID) -> dict[str, str]:
+    async with TestSessionLocal() as db:
+        token, _ = await create_user_session(db, user_id)
+        await db.commit()
     return {"Authorization": f"Bearer {token}"}
 
 
@@ -74,7 +76,7 @@ async def user_client(flex: ScriptedFlex) -> AsyncGenerator[AsyncClient, None]:
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test/api/v1/investments",
-        headers=auth_headers(user.id),
+        headers=await auth_headers(user.id),
     ) as client:
         yield client
 

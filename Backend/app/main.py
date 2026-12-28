@@ -4,15 +4,28 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 
+from app.core.errors import (
+    SafeErrorMiddleware,
+    handle_database_error,
+    handle_validation_error,
+)
+from app.core.logging_utils import PrivateAccessLog
 from app.database import engine
 
 logger = logging.getLogger(__name__)
 
-# At INFO, httpx logs full URLs, and the IBKR ones contain the user's token.
+# At INFO/DEBUG, HTTP and DB driver loggers can emit URLs, tokens, or SQL params.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+logging.getLogger("aiosqlite").setLevel(logging.WARNING)
+logging.getLogger("asyncpg").setLevel(logging.WARNING)
+logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+# Development keeps the access log, which would show searches and identifiers.
+logging.getLogger("uvicorn.access").addFilter(PrivateAccessLog())
 
 # Longest wait, in seconds, for Redis to accept a connection or answer a command.
 REDIS_CONNECT_TIMEOUT = 1.0
@@ -23,8 +36,9 @@ REDIS_SOCKET_TIMEOUT = 1.0
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Startup — initialise the Enable Banking client once and share via app.state
     from app.banking.client import EnableBankingClient
+    from app.banking.demo import DemoEnableBankingClient
     from app.banking.exceptions import EnableBankingAuthError
-    from app.banking.sync import run_daily_syncs
+    from app.banking.sync import run_banking_maintenance, run_daily_syncs
     from app.categories.seed import seed_default_categories
     from app.config import settings
     from app.database import AsyncSessionLocal
@@ -32,22 +46,23 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.investments.benchmark import build_benchmark_provider
     from app.investments.service import build_flex_client
 
-    settings.check_enable_banking()
+    settings.validate_demo_isolation()
+    settings.require_valid_session_secret()
 
-    try:
-        app.state.eb_client = EnableBankingClient()
-        logger.info("Enable Banking client initialised successfully")
-    except EnableBankingAuthError as exc:
-        logger.error(
-            "Enable Banking client failed to initialise: %s\n"
-            "  → Verify ENABLE_BANKING_PRIVATE_KEY_PATH points to your .pem file "
-            "(currently: '%s') and that ENABLE_BANKING_APP_ID is set.\n"
-            "  → The /banking/institutions endpoint will return sandbox fallback banks "
-            "until this is fixed.",
-            exc,
-            settings.enable_banking_private_key_path,
-        )
-        app.state.eb_client = None
+    if settings.enable_banking_environment.lower() == "demo":
+        app.state.eb_client = DemoEnableBankingClient()
+        logger.info("Enable Banking demo client initialised (offline simulation)")
+    else:
+        settings.check_enable_banking()
+        try:
+            app.state.eb_client = EnableBankingClient()
+            logger.info("Enable Banking client initialised successfully")
+        except EnableBankingAuthError as exc:
+            logger.error(
+                "Enable Banking client failed to initialise: %s",
+                type(exc).__name__,
+            )
+            app.state.eb_client = None
 
     app.state.flex_client = build_flex_client()
     app.state.benchmark_provider = build_benchmark_provider()
@@ -80,7 +95,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Redis unavailable — cache disabled: %s", type(exc).__name__)
         app.state.redis = None
 
-    background = [asyncio.create_task(run_rate_updates(AsyncSessionLocal))]
+    background = [
+        asyncio.create_task(run_rate_updates(AsyncSessionLocal)),
+        # Also without a client: abandoned references must expire even if the bank
+        # cannot be reached.
+        asyncio.create_task(
+            run_banking_maintenance(AsyncSessionLocal, app.state.eb_client)
+        ),
+    ]
     if app.state.eb_client is not None and settings.banking_auto_sync:
         background.append(
             asyncio.create_task(
@@ -111,8 +133,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.exception_handler(RequestValidationError)(handle_validation_error)
+app.exception_handler(SQLAlchemyError)(handle_database_error)
+
 from app.config import settings as _settings  # noqa: E402
 
+# Added before CORS, so inside it: the browser can also read the answer to an error.
+app.add_middleware(SafeErrorMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in _settings.cors_origins.split(",") if o.strip()],

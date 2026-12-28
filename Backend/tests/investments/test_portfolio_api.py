@@ -475,11 +475,12 @@ async def test_users_cannot_see_each_other(investor: AsyncClient, path: str) -> 
         await db.commit()
     mine = await _get(investor, path)
 
-    assert (await investor.get(path, headers=auth_headers(other.id))).status_code == 404
+    headers = await auth_headers(other.id)
+    assert (await investor.get(path, headers=headers)).status_code == 404
 
     book = await _build(user="luis@example.com")
     await book.nav(TODAY, 7, cash=7)
-    theirs = await investor.get(path, headers=auth_headers(other.id))
+    theirs = await investor.get(path, headers=headers)
     assert theirs.status_code == 200
     assert theirs.json() != mine
     assert await _get(investor, path) == mine

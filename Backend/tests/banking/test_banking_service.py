@@ -128,11 +128,18 @@ def auth(token: str) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
+async def test_list_institutions_requires_auth(client: AsyncClient) -> None:
+    resp = await client.get("/api/v1/banking/institutions")
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_list_institutions_default_country(
     client: AsyncClient,
     override_eb_client: MagicMock,
 ) -> None:
-    resp = await client.get("/api/v1/banking/institutions")
+    token = await register_and_login(client)
+    resp = await client.get("/api/v1/banking/institutions", headers=auth(token))
     assert resp.status_code == 200
     data = resp.json()
     # Banks from the API first, then the supplementary Spanish bank it lacks
@@ -146,10 +153,13 @@ async def test_list_institutions_custom_country(
     client: AsyncClient,
     override_eb_client: MagicMock,
 ) -> None:
+    token = await register_and_login(client)
     override_eb_client.list_aspsps.return_value = [
         {"name": "Danske Bank", "country": "DK", "logo": None}
     ]
-    resp = await client.get("/api/v1/banking/institutions?country=dk")
+    resp = await client.get(
+        "/api/v1/banking/institutions?country=dk", headers=auth(token)
+    )
     assert resp.status_code == 200
     # The supplementary bank is Spanish, so it must not appear here
     assert [(b["name"], b["country"]) for b in resp.json()] == [("Danske Bank", "DK")]
@@ -161,6 +171,7 @@ async def test_list_institutions_all_countries(
     client: AsyncClient,
     override_eb_client: MagicMock,
 ) -> None:
+    token = await register_and_login(client)
     override_eb_client.list_aspsps.return_value = [
         {
             "name": "Banco Santander",
@@ -175,7 +186,9 @@ async def test_list_institutions_all_countries(
             "maximum_consent_validity": 15552000,
         },
     ]
-    resp = await client.get("/api/v1/banking/institutions?country=all")
+    resp = await client.get(
+        "/api/v1/banking/institutions?country=all", headers=auth(token)
+    )
     assert resp.status_code == 200
     data = resp.json()
     # Banco Santander (PT) must not suppress the Spanish sandbox supplement
@@ -195,7 +208,10 @@ async def test_list_institutions_rejects_invalid_country(
     client: AsyncClient,
     bad_country: str,
 ) -> None:
-    resp = await client.get(f"/api/v1/banking/institutions?country={bad_country}")
+    token = await register_and_login(client)
+    resp = await client.get(
+        f"/api/v1/banking/institutions?country={bad_country}", headers=auth(token)
+    )
     assert resp.status_code == 422
 
 
@@ -204,10 +220,13 @@ async def test_list_institutions_does_not_repeat_supplementary_bank(
     client: AsyncClient,
     override_eb_client: MagicMock,
 ) -> None:
+    token = await register_and_login(client)
     override_eb_client.list_aspsps.return_value = [
         {"name": "BANCO SANTANDER", "country": "ES"}
     ]
-    resp = await client.get("/api/v1/banking/institutions?country=es")
+    resp = await client.get(
+        "/api/v1/banking/institutions?country=es", headers=auth(token)
+    )
     assert [bank["name"] for bank in resp.json()] == ["BANCO SANTANDER"]
 
 
@@ -218,10 +237,12 @@ async def test_list_institutions_sandbox_fallback(client: AsyncClient) -> None:
     This covers the real-world scenario where ENABLE_BANKING_PRIVATE_KEY_PATH
     points to a non-existent file and the client never initialises.
     """
+    token = await register_and_login(client)
+    headers = auth(token)
     # Temporarily override the optional dependency to simulate a missing client
     app.dependency_overrides[get_eb_client_or_none] = lambda: None
     try:
-        resp = await client.get("/api/v1/banking/institutions")
+        resp = await client.get("/api/v1/banking/institutions", headers=headers)
         assert resp.status_code == 200
         data = resp.json()
         assert isinstance(data, list)
@@ -235,14 +256,18 @@ async def test_list_institutions_sandbox_fallback(client: AsyncClient) -> None:
             assert "name" in bank
             assert "country" in bank
 
-        resp_dk = await client.get("/api/v1/banking/institutions?country=DK")
+        resp_dk = await client.get(
+            "/api/v1/banking/institutions?country=DK", headers=headers
+        )
         assert resp_dk.status_code == 200
         dk_names = [b["name"] for b in resp_dk.json()]
         assert "Danske Bank" in dk_names
         assert "Mock ASPSP" in dk_names
         assert "BBVA" not in dk_names
 
-        resp_all = await client.get("/api/v1/banking/institutions?country=ALL")
+        resp_all = await client.get(
+            "/api/v1/banking/institutions?country=ALL", headers=headers
+        )
         assert resp_all.status_code == 200
         all_names = [b["name"] for b in resp_all.json()]
         assert {"BBVA", "Danske Bank", "Mock ASPSP"} <= set(all_names)
@@ -306,17 +331,18 @@ async def test_callback_completes_connection(
     token = await register_and_login(client)
     headers = auth(token)
 
-    # First initiate a connection so a pending record exists
-    await client.post(
+    # First initiate a connection so a pending record + state exist
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
+    state = init.json()["state"]
 
-    # Then complete with the OAuth code
+    # Then complete with the OAuth code and state
     resp = await client.post(
         "/api/v1/banking/callback",
-        json={"code": "oauth-code-xyz"},
+        json={"code": "oauth-code-xyz", "state": state},
         headers={
             **headers,
             "X-Forwarded-For": "203.0.113.7",
@@ -363,14 +389,14 @@ async def test_callback_zero_accounts_leaves_no_active_connection(
     token = await register_and_login(client)
     headers = auth(token)
 
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Danske Bank", "bank_country": "DK"},
         headers=headers,
     )
     resp = await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-empty"},
+        json={"code": "code-empty", "state": init.json()["state"]},
         headers=headers,
     )
     assert resp.status_code == 200
@@ -401,14 +427,14 @@ async def test_list_accounts_after_connection(
     token = await register_and_login(client)
     headers = auth(token)
 
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-abc"},
+        json={"code": "code-abc", "state": init.json()["state"]},
         headers=headers,
     )
 
@@ -439,14 +465,14 @@ async def test_sync_balances_updates_accounts(
     headers = auth(token)
 
     # Connect bank
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-sync"},
+        json={"code": "code-sync", "state": init.json()["state"]},
         headers=headers,
     )
 
@@ -498,14 +524,14 @@ async def test_disconnect_bank(client: AsyncClient, override_eb_client) -> None:
     token = await register_and_login(client)
     headers = auth(token)
 
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     connect_resp = await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-del"},
+        json={"code": "code-del", "state": init.json()["state"]},
         headers=headers,
     )
     assert connect_resp.status_code == 200
@@ -559,14 +585,14 @@ async def test_balance_priority_xpcd_over_clbd(
     ]
     token = await register_and_login(client)
     headers = auth(token)
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     resp = await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-xpcd"},
+        json={"code": "code-xpcd", "state": init.json()["state"]},
         headers=headers,
     )
     assert resp.json()[0]["balance_type"] == "XPCD"
@@ -584,14 +610,14 @@ async def test_balance_fetch_failure_does_not_abort_connection(
     )
     token = await register_and_login(client)
     headers = auth(token)
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     resp = await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-fail"},
+        json={"code": "code-fail", "state": init.json()["state"]},
         headers=headers,
     )
     assert resp.status_code == 200

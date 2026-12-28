@@ -340,6 +340,42 @@ async def test_legacy_dashboard_is_recomputed_and_replaced(
     assert log.statements == []
 
 
+@pytest.mark.parametrize("stored_version", [None, 0, 999])
+async def test_dashboard_cached_by_another_version_is_recomputed(
+    db: AsyncSession, stored_version: int | None
+) -> None:
+    user_id = await seed_user(db)
+    redis = FakeRedis()
+    key = f"dashboard:{user_id}"
+    service = DashboardService(db, redis)
+    original = await service.get_dashboard(user_id, "EUR")
+    current_entry = redis.store[key]
+
+    # It has every field, so only the version tells that it cannot be used.
+    other = json.loads(current_entry)
+    del other["cache_version"]
+    other["total_balance"] = "42.00"
+    if stored_version is not None:
+        other = {"cache_version": stored_version, **other}
+    redis.store[key] = json.dumps(other, separators=(",", ":"))
+
+    assert await service.get_dashboard(user_id, "EUR") == original
+    assert redis.store[key] == current_entry
+
+
+async def test_dashboard_cached_in_another_currency_is_recomputed(
+    db: AsyncSession,
+) -> None:
+    """A request that read the user before the change can store it afterwards."""
+    user_id = await seed_user(db)
+    redis = FakeRedis()
+    service = DashboardService(db, redis)
+    assert (await service.get_dashboard(user_id, "EUR")).currency == "EUR"
+
+    assert (await service.get_dashboard(user_id, "USD")).currency == "USD"
+    assert json.loads(redis.store[f"dashboard:{user_id}"])["currency"] == "USD"
+
+
 async def test_cached_response_times_out_on_hung_redis(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

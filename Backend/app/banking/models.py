@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     Numeric,
     String,
     func,
@@ -121,4 +122,100 @@ class BankSyncAttempt(Base):
         Index(
             "ix_bank_sync_attempts_connection_started", "connection_id", "started_at"
         ),
+    )
+
+
+class BankOAuthState(Base):
+    """T3.4: Single-use expiring OAuth state bound to user, session, bank & op."""
+
+    __tablename__ = "bank_oauth_states"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    state_hash: Mapped[str] = mapped_column(
+        String(64), unique=True, nullable=False, index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    session_jti: Mapped[str] = mapped_column(String(64), nullable=False)
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bank_connections.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    bank_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    bank_country: Mapped[str] = mapped_column(String(2), nullable=False)
+    redirect_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    # connect | renew
+    operation: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="connect", server_default="connect"
+    )
+    # The connection that a renewal replaces. Empty for a new connection.
+    source_connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bank_connections.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    # pending | consumed (being exchanged, or done) | expired | failed | cancelled (the
+    # user disconnected the bank before coming back from it)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    expires_at: Mapped[datetime] = mapped_column(_TZ, nullable=False)
+    consumed_at: Mapped[datetime | None] = mapped_column(_TZ, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(_TZ, server_default=func.now())
+
+    __table_args__ = (Index("ix_bank_oauth_states_user_status", "user_id", "status"),)
+
+
+class BankSessionClosure(Base):
+    """T3.5: Durable bounded retry queue for closing external provider sessions."""
+
+    __tablename__ = "bank_session_closures"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    connection_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bank_connections.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    # Minimal external reference kept only while pending; cleared once closed/expired.
+    # Unique, so that a session is never queued twice.
+    session_id_ref: Mapped[str | None] = mapped_column(
+        String(100), unique=True, nullable=True
+    )
+    # pending | closed | failed | expired
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="pending", server_default="pending"
+    )
+    # Goes up when an attempt is reserved, before the request. It also tells whether
+    # the reservation still belongs to whoever finishes it.
+    attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default="0"
+    )
+    max_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=5, server_default="5"
+    )
+    # While an attempt runs, when its reservation ends if the server stops meanwhile.
+    next_retry_at: Mapped[datetime | None] = mapped_column(_TZ, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(_TZ, nullable=False)
+    last_error_code: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(_TZ, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        _TZ, server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        Index("ix_bank_session_closures_status_retry", "status", "next_retry_at"),
     )

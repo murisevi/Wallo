@@ -15,6 +15,7 @@ import uuid
 from collections.abc import Sequence
 from datetime import datetime, time, timedelta, timezone
 from enum import Enum, auto
+from functools import partial
 from typing import Any
 from weakref import WeakValueDictionary
 
@@ -24,8 +25,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.banking.client import EnableBankingClient
 from app.banking.models import BankConnection, BankSyncAttempt
 from app.banking.schemas import SyncError
-from app.banking.service import BankingService, as_aware, has_expired
+from app.banking.service import (
+    BankingService,
+    as_aware,
+    cleanup_abandoned_authorizations,
+    has_expired,
+    process_pending_session_closures,
+)
 from app.core.cache import commit_and_invalidate_dashboard
+from app.core.logging_utils import opaque_ref
 
 logger = logging.getLogger(__name__)
 
@@ -205,8 +213,47 @@ async def sync_every_user(
         try:
             async with session_factory() as db:
                 await sync_user(db, eb_client, user_id, Trigger.DAILY, redis=redis)
-        except Exception:
-            logger.exception("Daily bank sync failed for user %s", user_id)
+        except Exception as exc:
+            # Without the trace: it can include what the bank answered.
+            logger.error(
+                "banking_daily_sync_failed user=%s code=%s",
+                opaque_ref(user_id),
+                type(exc).__name__,
+            )
+
+
+async def maintain_banking(
+    session_factory: async_sessionmaker[AsyncSession],
+    eb_client: EnableBankingClient | None,
+) -> None:
+    """Clean abandoned authorizations, then expire and retry the pending closures."""
+    # Each one by itself: a failure in the first must not keep references forever.
+    for name, step in (
+        ("authorizations", cleanup_abandoned_authorizations),
+        ("closures", partial(process_pending_session_closures, eb_client=eb_client)),
+    ):
+        try:
+            async with session_factory() as db:
+                await step(db)
+                await db.commit()
+        except Exception as exc:
+            logger.error(
+                "banking_maintenance_failed step=%s code=%s", name, type(exc).__name__
+            )
+
+
+async def run_banking_maintenance(
+    session_factory: async_sessionmaker[AsyncSession],
+    eb_client: EnableBankingClient | None,
+) -> None:
+    """Runs as long as the server does, also without a provider to ask.
+
+    ``eb_client`` may be None: the old references are forgotten all the same, and the
+    closures that are still valid wait in the queue without spending attempts.
+    """
+    while True:
+        await maintain_banking(session_factory, eb_client)
+        await asyncio.sleep(CHECK_EVERY.total_seconds())
 
 
 async def run_daily_syncs(
@@ -222,6 +269,6 @@ async def run_daily_syncs(
     while True:
         try:
             await sync_every_user(session_factory, eb_client, redis)
-        except Exception:
-            logger.exception("Could not check the daily bank syncs")
+        except Exception as exc:
+            logger.error("banking_daily_check_failed code=%s", type(exc).__name__)
         await asyncio.sleep(CHECK_EVERY.total_seconds())

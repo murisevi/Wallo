@@ -43,7 +43,7 @@ async def get_budget_summary(
     current_user: CurrentUser,
     db: DbSession,
     month: Annotated[int, Query(ge=1, le=12, description="Month (1-12)")] = 1,
-    year: Annotated[int, Query(ge=2000, description="Year")] = 2024,
+    year: Annotated[int, Query(ge=2000, le=2100, description="Year")] = 2024,
 ) -> BudgetSummaryResponse:
     """Monthly budget summary with per-category spending."""
     return await get_monthly_summary(
@@ -59,7 +59,7 @@ async def get_copy_source(
     current_user: CurrentUser,
     db: DbSession,
     month: Annotated[int, Query(ge=1, le=12, description="Target month (1-12)")] = 1,
-    year: Annotated[int, Query(ge=2000, description="Target year")] = 2024,
+    year: Annotated[int, Query(ge=2000, le=2100, description="Target year")] = 2024,
 ) -> CopySourceResponse:
     """Return the most recent previous month with budgets (up to 6 months back).
 
@@ -78,7 +78,7 @@ async def copy_previous_month_endpoint(
     current_user: CurrentUser,
     db: DbSession,
     month: Annotated[int, Query(ge=1, le=12, description="Target month (1-12)")] = 1,
-    year: Annotated[int, Query(ge=2000, description="Target year")] = 2024,
+    year: Annotated[int, Query(ge=2000, le=2100, description="Target year")] = 2024,
 ) -> BudgetSummaryResponse:
     """Copy budgets from the previous month into the given month.
 

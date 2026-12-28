@@ -16,6 +16,7 @@ from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
 from app.core.cache import cached_response, invalidate_key
+from app.core.logging_utils import mask_iban, opaque_ref
 from app.dashboard.schemas import AccountSummary, DashboardResponse, InvestmentSummary
 from app.exchange_rates.service import converted_balance, load_rates
 from app.goals.service import get_active_goal_and_reserved_with_status
@@ -28,7 +29,28 @@ from app.transactions.service import AMOUNT_EUR
 logger = logging.getLogger(__name__)
 
 _CACHE_TTL = 120  # seconds (2 min)
+# Increase it when the entries change their content or what they may show. The ones of
+# another version are computed again instead of served until they expire: before the
+# first one, they had whole account numbers.
+_CACHE_VERSION = 1
+_CACHE_PREFIX = f'{{"cache_version":{_CACHE_VERSION},'
 SuggestedCategory = aliased(Category)
+
+
+def _encode_cached(response: DashboardResponse) -> str:
+    return _CACHE_PREFIX + response.model_dump_json().removeprefix("{")
+
+
+def _decode_cached(raw: str | bytes, currency: str) -> DashboardResponse:
+    """Raises ValueError if the entry cannot be used."""
+    text = raw.decode() if isinstance(raw, bytes) else raw
+    if not text.startswith(_CACHE_PREFIX):
+        raise ValueError("Dashboard cached by another version")
+    response = DashboardResponse.model_validate_json(text)
+    if response.currency != currency:
+        # A request that read the user just before the change stored it afterwards.
+        raise ValueError("Dashboard cached in another currency")
+    return response
 
 
 class DashboardService:
@@ -71,7 +93,7 @@ class DashboardService:
         for account, bank_name, bank_logo, converted in rows:
             summary = AccountSummary(
                 id=account.id,
-                iban=account.iban,
+                iban=mask_iban(account.iban),
                 name=account.name,
                 bank_name=bank_name,
                 bank_logo=bank_logo,
@@ -89,7 +111,7 @@ class DashboardService:
                     last_synced_at = account.last_synced_at
 
         if not accounts:
-            logger.debug("No accounts found for user %s", user_id)
+            logger.debug("No accounts found for user %s", opaque_ref(user_id))
 
         return accounts, total_balance, last_synced_at
 
@@ -126,7 +148,7 @@ class DashboardService:
         recent: list[TransactionResponse] = []
         for txn, iban, amount_eur, category, suggested_category in txn_rows:
             resp = TransactionResponse.model_validate(txn)
-            resp.account_iban = iban
+            resp.account_iban = mask_iban(iban)
             resp.amount_eur = amount_eur
             if category is not None:
                 resp.category_name = category.name
@@ -218,8 +240,8 @@ class DashboardService:
             ttl=_CACHE_TTL,
             fetch_fn=_fetch,
             should_cache=lambda _: not degraded,
-            decode=DashboardResponse.model_validate_json,
-            encode=DashboardResponse.model_dump_json,
+            decode=lambda raw: _decode_cached(raw, user_currency),
+            encode=_encode_cached,
         )
 
     async def invalidate(self, user_id: uuid.UUID) -> None:

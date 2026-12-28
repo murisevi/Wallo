@@ -17,7 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.auth.models import User
-from app.auth.service import create_access_token
+from app.auth.service import create_user_session
 from app.banking import sync
 from app.banking.client import EnableBankingClient
 from app.banking.exceptions import (
@@ -276,7 +276,8 @@ async def test_automatic_endpoint(
     monkeypatch.setitem(app.dependency_overrides, get_eb_client, lambda: bank)
     monkeypatch.setattr(settings, "banking_auto_sync", enabled)
     connection = await make_connection(db)
-    token = create_access_token({"sub": str(connection.user_id)})
+    token, _ = await create_user_session(db, connection.user_id, label="test")
+    await db.commit()
     url = "/api/v1/banking/sync/automatic"
     headers = {"Authorization": f"Bearer {token}"}
 

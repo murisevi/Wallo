@@ -149,7 +149,7 @@ async def test_spaces_around_values_are_removed(
 @pytest.mark.parametrize(
     "values",
     [
-        {"token": "12345678901234567890abcd"},
+        {"token": "1234567890" + "1234567890abcd"},
         {"token": "123"},
         {"token": ""},
         {"query_id": "Wallo"},
@@ -331,7 +331,7 @@ async def test_users_cannot_see_each_other(investor: AsyncClient) -> None:
     async with TestSessionLocal() as db:
         other = await add_user(db, "luis@example.com")
         await db.commit()
-    headers = auth_headers(other.id)
+    headers = await auth_headers(other.id)
 
     assert (await investor.get("/connection", headers=headers)).json() is None
     for response in (

@@ -4,11 +4,17 @@ Provides a thin wrapper around redis.asyncio so that:
 - Cache misses fall back to executing the real fetch function.
 - If Redis is unavailable the whole app keeps working (graceful degradation).
 - Callers just need to call `cached_response()` — no Redis awareness required.
+
+An answer computed before a change must never be stored after it. Each key has a
+*generation*, a random value that every invalidation replaces: an answer is stored only
+if the generation is still the one from before computing it. Redis compares and writes
+in one script, so nothing can get in between.
 """
 
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import uuid
@@ -16,6 +22,8 @@ from collections.abc import Callable, Coroutine
 from typing import Any, TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.logging_utils import opaque_ref
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +34,100 @@ INVALIDATE_TIMEOUT = 1.0
 # Longest it waits to read or write an entry. Computing the answer again costs
 # less than waiting any longer than this for a cache that does not respond.
 CACHE_TIMEOUT = 0.25
+
+# Much longer than any answer takes. If a generation expires or is evicted meanwhile,
+# the answer is not stored, which is always safe.
+GENERATION_TTL = 24 * 60 * 60
+
+# KEYS: generation. ARGV: value to use if there is none, its TTL.
+OPEN_GENERATION_SCRIPT = """
+local generation = redis.call('GET', KEYS[1])
+if not generation then
+  generation = ARGV[1]
+  redis.call('SET', KEYS[1], generation, 'EX', ARGV[2])
+end
+return generation
+"""
+
+# KEYS: entry, generation. ARGV: expected generation, TTL of the entry, entry.
+STORE_SCRIPT = """
+if redis.call('GET', KEYS[2]) ~= ARGV[1] then
+  return 0
+end
+redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[2])
+return 1
+"""
+
+# KEYS: entry, generation. ARGV: new generation, its TTL.
+INVALIDATE_SCRIPT = """
+local deleted = redis.call('DEL', KEYS[1])
+redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[2])
+return deleted
+"""
+
+# The same idea inside this process. It covers the clients without scripts (the test
+# doubles) and the invalidations that Redis could not confirm.
+_MAX_EPOCH_KEYS = 8192
+_epochs = itertools.count(1)
+_invalidation_epochs: dict[str, int] = {}
+# Epoch of the keys that are not in the dictionary.
+_default_epoch = 0
+
+
+def _local_epoch(key: str) -> int:
+    return _invalidation_epochs.get(key, _default_epoch)
+
+
+def _bump_local_epoch(key: str) -> None:
+    global _default_epoch
+    if len(_invalidation_epochs) >= _MAX_EPOCH_KEYS and key not in _invalidation_epochs:
+        # Forgetting a key must look like a change, never like nothing happened.
+        _invalidation_epochs.clear()
+        _default_epoch = next(_epochs)
+    _invalidation_epochs[key] = next(_epochs)
+
+
+def _generation_key(key: str) -> str:
+    return f"{key}:gen"
+
+
+def _supports_scripts(redis: Any) -> bool:
+    return hasattr(redis, "eval")
+
+
+async def _open_generation(redis: Any, key: str) -> Any:
+    return await asyncio.wait_for(
+        redis.eval(
+            OPEN_GENERATION_SCRIPT,
+            1,
+            _generation_key(key),
+            uuid.uuid4().hex,
+            GENERATION_TTL,
+        ),
+        timeout=CACHE_TIMEOUT,
+    )
+
+
+async def _store(
+    redis: Any, key: str, ttl: int, payload: str, generation: Any, epoch: int
+) -> bool:
+    """Write the entry unless the key was invalidated since ``generation``/``epoch``."""
+    if _local_epoch(key) != epoch:
+        return False
+    if _supports_scripts(redis):
+        stored = await asyncio.wait_for(
+            redis.eval(
+                STORE_SCRIPT, 2, key, _generation_key(key), generation, ttl, payload
+            ),
+            timeout=CACHE_TIMEOUT,
+        )
+        return bool(stored)
+    await asyncio.wait_for(redis.setex(key, ttl, payload), timeout=CACHE_TIMEOUT)
+    if _local_epoch(key) != epoch:
+        # Invalidated while writing: the deletion may have come before the entry.
+        await asyncio.wait_for(redis.delete(key), timeout=INVALIDATE_TIMEOUT)
+        return False
+    return True
 
 
 async def cached_response(
@@ -62,7 +164,7 @@ async def cached_response(
             # Type only: connection errors can include the Redis URL or credentials.
             logger.warning(
                 "Redis GET failed (key=%s): %s — falling back to DB",
-                key,
+                opaque_ref(key),
                 type(exc).__name__,
             )
             # It has just failed: do not wait for it a second time to write.
@@ -73,22 +175,41 @@ async def cached_response(
                     value = decode(raw)
                 except ValueError:
                     # Redis is healthy. Replace incompatible data on a fresh fetch.
-                    logger.debug("Incompatible cache entry key=%s", key)
+                    logger.debug("Incompatible cache entry key=%s", opaque_ref(key))
                 else:
-                    logger.debug("Cache HIT  key=%s", key)
+                    logger.debug("Cache HIT  key=%s", opaque_ref(key))
                     return value
+
+    # Both before computing the answer: any later invalidation makes it stale.
+    epoch = _local_epoch(key)
+    generation: Any = None
+    if redis is not None and _supports_scripts(redis):
+        try:
+            generation = await _open_generation(redis, key)
+        except Exception as exc:
+            logger.warning(
+                "Redis generation failed (key=%s): %s",
+                opaque_ref(key),
+                type(exc).__name__,
+            )
+            redis = None
 
     result = await fetch_fn()
 
     if redis is not None and (should_cache is None or should_cache(result)):
         try:
             payload = encode(result) if encode else json.dumps(result, default=str)
-            await asyncio.wait_for(
-                redis.setex(key, ttl, payload), timeout=CACHE_TIMEOUT
+            stored = await _store(redis, key, ttl, payload, generation, epoch)
+            logger.debug(
+                "Cache %s key=%s  ttl=%ds",
+                "SET" if stored else "skipped as stale",
+                opaque_ref(key),
+                ttl,
             )
-            logger.debug("Cache SET  key=%s  ttl=%ds", key, ttl)
         except Exception as exc:
-            logger.warning("Redis SET failed (key=%s): %s", key, type(exc).__name__)
+            logger.warning(
+                "Redis SET failed (key=%s): %s", opaque_ref(key), type(exc).__name__
+            )
 
     return result
 
@@ -99,14 +220,28 @@ async def invalidate_key(redis: Any | None, key: str) -> None:
     Never raises nor blocks for long: if Redis is unavailable or does not answer
     in time, the entry simply lives until its TTL expires.
     """
+    _bump_local_epoch(key)
     if redis is None:
         return
     try:
-        await asyncio.wait_for(redis.delete(key), timeout=INVALIDATE_TIMEOUT)
-        logger.debug("Cache invalidated key=%s", key)
+        if _supports_scripts(redis):
+            deletion = redis.eval(
+                INVALIDATE_SCRIPT,
+                2,
+                key,
+                _generation_key(key),
+                uuid.uuid4().hex,
+                GENERATION_TTL,
+            )
+        else:
+            deletion = redis.delete(key)
+        await asyncio.wait_for(deletion, timeout=INVALIDATE_TIMEOUT)
+        logger.debug("Cache invalidated key=%s", opaque_ref(key))
     except Exception as exc:
         # Type only: connection errors can include the Redis URL or credentials.
-        logger.warning("Redis DEL failed (key=%s): %s", key, type(exc).__name__)
+        logger.warning(
+            "Redis DEL failed (key=%s): %s", opaque_ref(key), type(exc).__name__
+        )
 
 
 async def commit_and_invalidate_dashboard(

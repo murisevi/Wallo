@@ -16,7 +16,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
-from app.auth.service import create_access_token
+from app.auth.service import create_user_session
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.seed import NON_SPENDING_CATEGORIES
@@ -253,8 +253,20 @@ async def test_csv_contains_every_movement(db: AsyncSession, books: Books) -> No
 async def test_overview_endpoint_cost_and_isolation(
     client: AsyncClient, books: Books
 ) -> None:
+    tokens: dict[uuid.UUID, str] = {}
+
+    async def ensure_token(user_id: uuid.UUID) -> str:
+        if user_id not in tokens:
+            async with TestSessionLocal() as db:
+                tok, _ = await create_user_session(db, user_id, label="test")
+                await db.commit()
+            tokens[user_id] = tok
+        return tokens[user_id]
+
+    await ensure_token(books.user_id)
+
     async def get(user_id: uuid.UUID, path: str) -> dict[str, object]:
-        token = create_access_token({"sub": str(user_id)})
+        token = await ensure_token(user_id)
         response = await client.get(
             f"/api/v1/reports/{path}?period=quarter",
             headers={"Authorization": f"Bearer {token}"},

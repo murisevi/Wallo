@@ -15,6 +15,7 @@ from app.banking.exceptions import (
     EnableBankingError,
     EnableBankingRateLimitError,
     EnableBankingSessionError,
+    EnableBankingTransportError,
 )
 
 
@@ -455,6 +456,75 @@ async def test_without_the_user_there_are_no_retries(client, timeline, status_co
         with pytest.raises(EnableBankingError):
             await fetch("uid")
         assert _steps(timeline) == ["request"]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _mock_response(429, headers={"retry-after": "1"}),
+        _mock_response(500),
+        _mock_response(503),
+        httpx.ReadTimeout("PRIVATE"),
+        httpx.ConnectError("PRIVATE"),
+    ],
+)
+async def test_a_code_is_exchanged_and_a_session_closed_only_once(
+    client, timeline, answer
+):
+    """The provider may have done it, even if its answer is an error or never comes."""
+    timeline.request.side_effect = [answer]
+    with pytest.raises(EnableBankingError):
+        await client.create_session("code")
+    assert _steps(timeline) == ["request"]
+    assert timeline.request.call_args.args == ("POST", "/sessions")
+
+    timeline.reset_mock()
+    timeline.request.side_effect = [answer]
+    with pytest.raises(EnableBankingError):
+        await client.delete_session("session")
+    assert _steps(timeline) == ["request"]
+
+
+async def test_a_transport_error_does_not_carry_the_request(client, timeline, caplog):
+    session_id = "PRIVATE-SESSION-ID-0001"
+    request = httpx.Request("DELETE", f"https://bank.example/sessions/{session_id}")
+    timeline.request.side_effect = httpx.ReadTimeout(session_id, request=request)
+
+    with caplog.at_level("DEBUG"), pytest.raises(EnableBankingTransportError) as error:
+        await client.delete_session(session_id)
+
+    assert str(error.value) == "ReadTimeout"
+    assert error.value.__suppress_context__
+    assert session_id not in caplog.text
+
+
+@pytest.mark.parametrize("body", [{}, {"session_id": None}, {"session_id": ""}])
+async def test_an_answer_without_a_session_is_not_a_session(client, timeline, body):
+    timeline.request.return_value = _mock_response(200, {"accounts": [], **body})
+    with pytest.raises(EnableBankingTransportError):
+        await client.create_session("code")
+
+
+async def test_accounts_that_cannot_be_asked_for_are_left_out(client, timeline):
+    timeline.request.return_value = _mock_response(
+        200,
+        {
+            "session_id": "s",
+            "accounts": [{"uid": None, "name": "Closed"}, {"uid": "a"}],
+            "aspsp": {"name": "BBVA", "country": "ES"},
+        },
+    )
+    session = await client.create_session("code")
+    assert [account["uid"] for account in session["accounts"]] == ["a"]
+
+
+async def test_an_unreadable_answer_is_a_controlled_error(client, timeline):
+    answer = _mock_response(200)
+    answer.json.side_effect = ValueError("PRIVATE")
+    timeline.request.return_value = answer
+    with pytest.raises(EnableBankingTransportError) as error:
+        await client.list_aspsps("ES")
+    assert "PRIVATE" not in str(error.value)
 
 
 # ── JWT generation ───────────────────────────────────────────────────────────

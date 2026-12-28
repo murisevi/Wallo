@@ -21,14 +21,19 @@ from app.banking.exceptions import (
     EnableBankingAuthError,
     EnableBankingRateLimitError,
     EnableBankingSessionError,
+    EnableBankingTransportError,
 )
 from app.config import settings
+from app.core.logging_utils import opaque_ref, safe_error_code, sanitize_path
 
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://api.enablebanking.com"
 MAX_RETRIES = 3
 INITIAL_BACKOFF_S = 1.0
+# T3.9: Bound provider-requested Retry-After wait to avoid hanging workers.
+MAX_RETRY_AFTER_S = 60
+DEFAULT_RETRY_AFTER_S = 5
 
 # Longest consent that every bank accepts. Most of them allow 180 days.
 DEFAULT_CONSENT = timedelta(days=90)
@@ -96,7 +101,21 @@ def _error_code(resp: httpx.Response) -> str | None:
         body = resp.json()
     except ValueError:
         return None
-    return body.get("error") if isinstance(body, dict) else None
+    code = body.get("error") if isinstance(body, dict) else None
+    return code if isinstance(code, str) else None
+
+
+def _parse_retry_after(raw: str | None) -> int:
+    """Parse Retry-After safely and bound it within [1, MAX_RETRY_AFTER_S]."""
+    if raw is None:
+        return DEFAULT_RETRY_AFTER_S
+    try:
+        value = int(raw.strip())
+    except ValueError:
+        return DEFAULT_RETRY_AFTER_S
+    if value < 1:
+        return 1
+    return min(value, MAX_RETRY_AFTER_S)
 
 
 class EnableBankingClient:
@@ -119,7 +138,7 @@ class EnableBankingClient:
             self._private_key: str = key_path.read_text()
         except FileNotFoundError as exc:
             raise EnableBankingAuthError(
-                f"Private key not found at {key_path}. "
+                "Private key not found. "
                 "Download it from the Enable Banking control panel."
             ) from exc
 
@@ -156,7 +175,9 @@ class EnableBankingClient:
                 headers={"kid": self._app_id},
             )
         except Exception as exc:
-            raise EnableBankingAuthError(f"Failed to sign JWT: {exc}") from exc
+            raise EnableBankingAuthError(
+                f"Failed to sign JWT: {type(exc).__name__}"
+            ) from None
         return token
 
     def _auth_headers(self) -> dict[str, str]:
@@ -184,54 +205,73 @@ class EnableBankingClient:
         backoff = INITIAL_BACKOFF_S
 
         for attempt in range(1, max_attempts + 1):
+            safe_path = sanitize_path(path)
             logger.debug(
                 "Enable Banking %s %s (attempt %d/%d)",
                 method,
-                path,
+                safe_path,
                 attempt,
                 max_attempts,
             )
             headers = self._auth_headers()
             if extra_headers:
                 headers.update(extra_headers)
-            resp = await self._http.request(
-                method,
-                path,
-                headers=headers,
-                params=params,
-                json=json,
-            )
+            try:
+                resp = await self._http.request(
+                    method,
+                    path,
+                    headers=headers,
+                    params=params,
+                    json=json,
+                )
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "bank_transport_error op=%s path=%s code=%s",
+                    method,
+                    safe_path,
+                    type(exc).__name__,
+                )
+                raise EnableBankingTransportError(type(exc).__name__) from None
 
             # ── Success ──────────────────────────────────────────────
             if resp.is_success:
-                data = resp.json()
+                try:
+                    data = resp.json() if resp.content else {}
+                except ValueError:
+                    raise EnableBankingTransportError("INVALID_BODY") from None
                 logger.debug(
-                    "Enable Banking %s %s → %d",
+                    "Enable Banking %s %s -> %d",
                     method,
-                    path,
+                    safe_path,
                     resp.status_code,
                 )
                 return data
 
             error_code = _error_code(resp)
+            controlled_code = safe_error_code(error_code)
 
             # ── The bank accepts no more requests for hours ──────────
             if error_code == _BANK_LIMIT_REACHED:
-                logger.warning("The bank's daily limit was reached on %s", path)
+                logger.warning("bank_daily_limit op=%s path=%s", method, safe_path)
                 raise EnableBankingRateLimitError
 
             # ── The consent has ended ────────────────────────────────
             if error_code in _SESSION_ENDED:
-                logger.warning("Bank session ended on %s: %s", path, error_code)
-                raise EnableBankingSessionError(error_code)
+                logger.warning(
+                    "bank_session_ended op=%s path=%s code=%s",
+                    method,
+                    safe_path,
+                    controlled_code,
+                )
+                raise EnableBankingSessionError(controlled_code)
 
             # ── Rate limit ───────────────────────────────────────────
             if resp.status_code == 429:
-                retry_after = int(resp.headers.get("retry-after", "5"))
+                retry_after = _parse_retry_after(resp.headers.get("retry-after"))
                 logger.warning(
-                    "Enable Banking rate-limited on %s %s, retry after %ds",
+                    "bank_rate_limited op=%s path=%s retry_after=%ds",
                     method,
-                    path,
+                    safe_path,
                     retry_after,
                 )
                 if attempt < max_attempts:
@@ -242,45 +282,43 @@ class EnableBankingClient:
 
             # ── Auth failure ─────────────────────────────────────────
             if resp.status_code in (401, 403):
-                detail = resp.text
                 logger.error(
-                    "Enable Banking auth error on %s %s: %s",
+                    "bank_auth_error op=%s path=%s status=%d code=%s",
                     method,
-                    path,
-                    detail,
+                    safe_path,
+                    resp.status_code,
+                    controlled_code,
                 )
                 raise EnableBankingAuthError(
-                    f"Auth failed ({resp.status_code}): {detail}"
+                    f"Provider auth failed ({resp.status_code}, {controlled_code})"
                 )
 
-            # ── ASPSP / server error → exponential backoff ───────────
+            # ── ASPSP / server error -> exponential backoff ──────────
             if resp.status_code >= 500:
-                detail = resp.text
                 logger.warning(
-                    "Enable Banking server error %d on %s %s (attempt %d): %s",
-                    resp.status_code,
+                    "bank_server_error op=%s path=%s status=%d attempt=%d code=%s",
                     method,
-                    path,
+                    safe_path,
+                    resp.status_code,
                     attempt,
-                    detail,
+                    controlled_code,
                 )
                 if attempt < max_attempts:
                     await asyncio.sleep(backoff)
                     backoff *= 2
-                    last_exc = EnableBankingAPIError(resp.status_code, detail)
+                    last_exc = EnableBankingAPIError(resp.status_code, controlled_code)
                     continue
-                raise EnableBankingAPIError(resp.status_code, detail)
+                raise EnableBankingAPIError(resp.status_code, controlled_code)
 
-            # ── Other client error → non-retryable ───────────────────
-            detail = resp.text
+            # ── Other client error -> non-retryable ──────────────────
             logger.error(
-                "Enable Banking error %d on %s %s: %s",
-                resp.status_code,
+                "bank_client_error op=%s path=%s status=%d code=%s",
                 method,
-                path,
-                detail,
+                safe_path,
+                resp.status_code,
+                controlled_code,
             )
-            raise EnableBankingAPIError(resp.status_code, detail)
+            raise EnableBankingAPIError(resp.status_code, controlled_code)
 
         # Should not reach here, but just in case:
         raise last_exc or EnableBankingAPIError(  # pragma: no cover
@@ -357,6 +395,9 @@ class EnableBankingClient:
     async def create_session(self, code: str) -> dict[str, Any]:
         """POST /sessions — exchange auth code for session + accounts.
 
+        Sent only once, also after a 429 or a 5xx: the code is single-use, and the
+        provider may have opened the session even if it answered with an error.
+
         Returns:
             {
                 "session_id": "uuid",
@@ -365,10 +406,17 @@ class EnableBankingClient:
                 "access": {"valid_until": "..."},
             }
         """
-        data = await self._request("POST", "/sessions", json={"code": code})
+        data = await self._request(
+            "POST", "/sessions", json={"code": code}, max_attempts=1
+        )
+        session_id = data.get("session_id")
+        if not isinstance(session_id, str) or not session_id:
+            raise EnableBankingTransportError("MISSING_SESSION")
 
         accounts = []
-        for acc in data.get("accounts", []):
+        for acc in data.get("accounts") or []:
+            if not acc.get("uid"):
+                continue  # Without it, nothing can be asked about the account
             account_id_obj = acc.get("account_id") or {}
             accounts.append(
                 {
@@ -383,11 +431,19 @@ class EnableBankingClient:
             )
 
         return {
-            "session_id": data["session_id"],
+            "session_id": session_id,
             "accounts": accounts,
             "aspsp": data.get("aspsp"),
             "access": data.get("access"),
         }
+
+    async def delete_session(self, session_id: str) -> None:
+        """DELETE /sessions/{session_id} — close an active Enable Banking session.
+
+        Sent only once: the queue of closures decides when to try again.
+        """
+        await self._request("DELETE", f"/sessions/{session_id}", max_attempts=1)
+        logger.info("bank_session_closed ref=%s", opaque_ref(session_id))
 
     async def get_account_balances(
         self,
@@ -527,14 +583,14 @@ class EnableBankingClient:
                 break
 
             logger.debug(
-                "Fetching next transaction page for %s (have %d so far)",
-                account_uid,
+                "Fetching next transaction page ref=%s count=%d",
+                opaque_ref(account_uid),
                 len(all_transactions),
             )
 
         logger.info(
-            "Fetched %d total transactions for account %s",
+            "Fetched transactions ref=%s total=%d",
+            opaque_ref(account_uid),
             len(all_transactions),
-            account_uid,
         )
         return all_transactions

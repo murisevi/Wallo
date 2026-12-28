@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date as date_cls
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.dependencies import CurrentUser, DbSession
@@ -23,11 +23,26 @@ from app.reports.schemas import (
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
+_MIN_REPORT_DATE = date_cls(1970, 1, 1)
+_MAX_REPORT_DATE = date_cls(2100, 12, 31)
+
+
+def _validated_ref_date(
+    date: Annotated[
+        date_cls | None,
+        Query(description="Reference date (ISO 8601). Defaults to today."),
+    ] = None,
+) -> date_cls | None:
+    if date is not None and not (_MIN_REPORT_DATE <= date <= _MAX_REPORT_DATE):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="La fecha de referencia debe estar entre 1970-01-01 y 2100-12-31.",
+        )
+    return date
+
+
 PeriodQuery = Annotated[PeriodEnum, Query(description="Aggregation period")]
-RefDateQuery = Annotated[
-    date_cls | None,
-    Query(description="Reference date (ISO 8601). Defaults to today."),
-]
+RefDateQuery = Annotated[date_cls | None, Depends(_validated_ref_date)]
 
 
 @router.get("/overview", response_model=ReportsOverviewResponse)
@@ -155,5 +170,6 @@ async def export_csv(
         media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
         },
     )

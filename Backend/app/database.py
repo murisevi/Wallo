@@ -22,6 +22,8 @@ engine = create_async_engine(
     settings.database_url,
     echo=False,
     pool_pre_ping=True,
+    # T3.2: never dump bound SQL query parameters into logs or exception messages.
+    hide_parameters=True,
 )
 
 AsyncSessionLocal = async_sessionmaker(

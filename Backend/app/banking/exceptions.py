@@ -19,6 +19,13 @@ class EnableBankingAPIError(EnableBankingError):
         super().__init__(f"Enable Banking API error {status_code}: {detail}")
 
 
+class EnableBankingTransportError(EnableBankingError):
+    """No usable answer: the provider could not be reached or what it sent is broken.
+
+    It carries only a code. The original error can include the URL, with ids in it.
+    """
+
+
 class EnableBankingRateLimitError(EnableBankingError):
     """429 Too Many Requests — caller should wait and retry."""
 

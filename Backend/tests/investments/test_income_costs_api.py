@@ -323,7 +323,7 @@ async def test_users_cannot_see_each_other(investor: AsyncClient, path: str) -> 
     async with TestSessionLocal() as db:
         other = await add_user(db, "luis@example.com")
         await db.commit()
-    headers = auth_headers(other.id)
+    headers = await auth_headers(other.id)
 
     assert (await investor.get(path, headers=headers)).status_code == 404
 

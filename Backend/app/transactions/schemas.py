@@ -3,10 +3,47 @@ from __future__ import annotations
 import uuid
 from datetime import date
 from decimal import Decimal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.categories.schemas import CategoryResponse
+from app.core.validation import STORABLE
+
+
+class TransactionSearchRequest(BaseModel):
+    """T3.2 / T3.9: Validated body for POST /transactions/search (no text in URL)."""
+
+    page: int = Field(default=1, ge=1, le=100_000)
+    page_size: int = Field(default=20, ge=1, le=100)
+    account_id: uuid.UUID | None = None
+    search: Annotated[str, Field(max_length=200), STORABLE] | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    category_id: str | None = None
+
+    @field_validator("category_id")
+    @classmethod
+    def validate_category_id(cls, v: str | None) -> str | None:
+        if v is None or v == "" or v == "uncategorized":
+            return v or None
+        try:
+            uuid.UUID(v)
+        except ValueError as exc:
+            raise ValueError(
+                "category_id debe ser un UUID válido o 'uncategorized'."
+            ) from exc
+        return v
+
+    @model_validator(mode="after")
+    def validate_date_range(self) -> TransactionSearchRequest:
+        if (
+            self.date_from is not None
+            and self.date_to is not None
+            and self.date_from > self.date_to
+        ):
+            raise ValueError("date_from no puede ser posterior a date_to.")
+        return self
 
 
 class TransactionResponse(BaseModel):

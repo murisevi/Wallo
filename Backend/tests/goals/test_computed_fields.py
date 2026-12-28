@@ -53,6 +53,17 @@ def test_estimated_completion_basic():
     assert result > date.today()
 
 
+def test_estimated_completion_beyond_the_calendar():
+    target = Decimal("9999999999.99")
+    assert _compute_estimated_completion(Decimal(0), target, Decimal("0.01")) is None
+    # The last date that can be expressed is still given.
+    months = (date.max - date.today()).days // 30
+    last = _compute_estimated_completion(Decimal(0), Decimal(months), Decimal(1))
+    assert last == date.today() + timedelta(days=months * 30)
+    after = _compute_estimated_completion(Decimal(0), Decimal(months + 1), Decimal(1))
+    assert after is None
+
+
 def test_estimated_completion_no_monthly():
     assert _compute_estimated_completion(Decimal("0"), Decimal("1000"), None) is None
 

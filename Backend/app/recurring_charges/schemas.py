@@ -27,4 +27,4 @@ class RecurringChargeResponse(BaseModel):
 
 
 class SetInstallmentRequest(BaseModel):
-    installment_total: int = Field(ge=1)
+    installment_total: int = Field(ge=1, le=600)

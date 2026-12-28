@@ -138,14 +138,14 @@ def auth(token: str) -> dict[str, str]:
 async def connect_bank(client: AsyncClient, token: str) -> None:
     """Helper: initiate + complete a bank connection (populates transactions)."""
     headers = auth(token)
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-txn"},
+        json={"code": "code-txn", "state": init.json()["state"]},
         headers=headers,
     )
 
@@ -234,14 +234,14 @@ async def test_no_duplicate_on_resync(
 
     # Reconnect (callback with a different code but same mock transactions)
     headers = auth(token)
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-txn-2"},
+        json={"code": "code-txn-2", "state": init.json()["state"]},
         headers=headers,
     )
 
@@ -347,7 +347,11 @@ async def test_search_by_description(
     token = await register_and_login(client)
     await connect_bank(client, token)
 
-    resp = await client.get("/api/v1/transactions/?search=Salario", headers=auth(token))
+    resp = await client.post(
+        "/api/v1/transactions/search",
+        json={"search": "Salario"},
+        headers=auth(token),
+    )
     body = resp.json()
     assert body["total"] == 1
     assert "Salario" in body["transactions"][0]["description"]
@@ -360,8 +364,10 @@ async def test_search_by_creditor_name(
     token = await register_and_login(client)
     await connect_bank(client, token)
 
-    resp = await client.get(
-        "/api/v1/transactions/?search=Mercadona", headers=auth(token)
+    resp = await client.post(
+        "/api/v1/transactions/search",
+        json={"search": "Mercadona"},
+        headers=auth(token),
     )
     body = resp.json()
     assert body["total"] == 1
@@ -414,7 +420,11 @@ async def test_remittance_list_joined_as_description(
     token = await register_and_login(client)
     await connect_bank(client, token)
 
-    resp = await client.get("/api/v1/transactions/?search=Salario", headers=auth(token))
+    resp = await client.post(
+        "/api/v1/transactions/search",
+        json={"search": "Salario"},
+        headers=auth(token),
+    )
     # The mock has remittance_information as a list ["Salario Marzo 2026"]
     assert resp.json()["transactions"][0]["description"] == "Salario Marzo 2026"
 
@@ -426,8 +436,10 @@ async def test_remittance_string_stored_as_description(
     token = await register_and_login(client)
     await connect_bank(client, token)
 
-    resp = await client.get(
-        "/api/v1/transactions/?search=supermercado", headers=auth(token)
+    resp = await client.post(
+        "/api/v1/transactions/search",
+        json={"search": "supermercado"},
+        headers=auth(token),
     )
     assert resp.json()["transactions"][0]["description"] == "Compra supermercado"
 
@@ -456,8 +468,9 @@ async def test_bank_detail_fields_present_in_response(
     token = await register_and_login(client)
     await connect_bank(client, token)
 
-    resp = await client.get(
-        "/api/v1/transactions/?search=supermercado",
+    resp = await client.post(
+        "/api/v1/transactions/search",
+        json={"search": "supermercado"},
         headers=auth(token),
     )
     txn = resp.json()["transactions"][0]
@@ -485,14 +498,14 @@ async def test_transaction_sync_failure_does_not_abort_connection(
     token = await register_and_login(client)
     headers = auth(token)
 
-    await client.post(
+    init = await client.post(
         "/api/v1/banking/connect",
         json={"bank_name": "Mock Bank", "bank_country": "ES"},
         headers=headers,
     )
     resp = await client.post(
         "/api/v1/banking/callback",
-        json={"code": "code-fail"},
+        json={"code": "code-fail", "state": init.json()["state"]},
         headers=headers,
     )
     # Connection completes with the account list even if transactions failed

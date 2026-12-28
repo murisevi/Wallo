@@ -32,6 +32,7 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.banking.models import BankAccount, BankConnection
+from app.config import settings
 from app.exchange_rates.client import download_history, parse_history
 from app.exchange_rates.models import ExchangeRate
 
@@ -39,6 +40,17 @@ logger = logging.getLogger(__name__)
 
 # The ECB gives units of each currency per euro.
 EURO = "EUR"
+
+# Deterministic synthetic rates for isolated demo mode (zero external HTTP calls).
+DEMO_RATES_PER_EURO: dict[str, Decimal] = {
+    "USD": Decimal("1.0850"),
+    "GBP": Decimal("0.8540"),
+    "DKK": Decimal("7.4580"),
+    "SEK": Decimal("11.3200"),
+    "CHF": Decimal("0.9420"),
+    "NOK": Decimal("11.6100"),
+    "PLN": Decimal("4.2950"),
+}
 
 # It publishes at about 16:00 on working days.
 REFRESH_EVERY = timedelta(hours=6)
@@ -51,13 +63,41 @@ _MONEY = Numeric(12, 2)
 # ── Download ──────────────────────────────────────────────────────────────────
 
 
+async def seed_demo_rates(db: AsyncSession, days: int = 400) -> int:
+    """Populate deterministic synthetic exchange rates locally without network I/O."""
+    stored = await db.execute(
+        select(ExchangeRate.currency, func.max(ExchangeRate.rate_date)).group_by(
+            ExchangeRate.currency
+        )
+    )
+    last_day = {currency: day for currency, day in stored}
+    today = date.today()
+    missing: list[dict[str, Any]] = []
+    for offset in range(days, -1, -1):
+        day = today - timedelta(days=offset)
+        for currency, base_rate in DEMO_RATES_PER_EURO.items():
+            if currency not in last_day or day > last_day[currency]:
+                missing.append(
+                    {"currency": currency, "rate_date": day, "rate": base_rate}
+                )
+    if missing:
+        await db.execute(insert(ExchangeRate), missing)
+        await db.commit()
+        logger.info("Stored %d synthetic demo exchange rates", len(missing))
+    return len(missing)
+
+
 async def refresh_rates(
     db: AsyncSession, transport: httpx.AsyncBaseTransport | None = None
 ) -> int:
     """Store the rates that are missing and return how many there were. Commits.
 
     The file has the whole history, so days missed with the server off are recovered.
+    In isolated demo mode, synthetic rates are stored locally with zero outbound HTTP.
     """
+    if settings.wallo_isolated_demo or settings.exchange_rates_mode == "demo":
+        return await seed_demo_rates(db)
+
     # Before using the session, so that no connection is held meanwhile.
     content = await download_history(transport)
     history = await asyncio.to_thread(parse_history, content)
@@ -87,8 +127,11 @@ async def run_rate_updates(session_factory: async_sessionmaker[AsyncSession]) ->
         try:
             async with session_factory() as db:
                 await refresh_rates(db)
-        except Exception:
-            logger.warning("Could not update the exchange rates", exc_info=True)
+        except Exception as exc:
+            # Type only: a database error can include its connection or its data.
+            logger.warning(
+                "Could not update the exchange rates: %s", type(exc).__name__
+            )
             wait = RETRY_AFTER
         await asyncio.sleep(wait.total_seconds())
 
