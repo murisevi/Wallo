@@ -29,6 +29,7 @@ export function transferRoute({ outflow, inflow }: Transfer): string {
 const REASONS: Record<string, string> = {
   reference: 'Los dos movimientos comparten una referencia y uno lleva tu nombre.',
   own_name: 'Los dos movimientos llevan tu nombre.',
+  card: 'Es una recarga con una tarjeta que ya has usado entre estas dos cuentas.',
   manual: 'Lo indicaste tú.',
 };
 

@@ -65,6 +65,7 @@ it('says from where to where the money goes', () => {
 
 it('explains why, also with a reason that it does not know yet', () => {
   assert.match(transferReason(transfer()), /tu nombre/);
+  assert.match(transferReason(transfer({ reason: 'card' })), /tarjeta/);
   assert.match(transferReason(transfer({ reason: 'manual' })), /tú/);
   assert.match(transferReason(transfer({ reason: 'new' })), /Wallo/);
 });

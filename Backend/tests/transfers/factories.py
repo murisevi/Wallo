@@ -72,3 +72,19 @@ def movement(
         category_id=category_id,
         status=status,
     )
+
+
+def card_payment(account: BankAccount, amount: str, day: date = DAY) -> Transaction:
+    """What the bank of the card writes for a top-up, or for a friend paid by link."""
+    payment = movement(account, f"-{amount}", day, other="")
+    payment.description = "COMPRA REVOLUT**1111*, Dublin, TARJETA 5555555555554444"
+    return payment
+
+
+def top_up(
+    account: BankAccount, amount: str, day: date = DAY, card: str = "2222"
+) -> Transaction:
+    received = movement(account, amount, day, other="")
+    received.description = f"Apple Pay top-up by *{card}"
+    received.bank_transaction_code = "TOPUP"
+    return received

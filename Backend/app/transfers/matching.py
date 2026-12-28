@@ -7,14 +7,14 @@ proves nothing on its own, so without a proof the two movements keep counting.
 import re
 import unicodedata
 import uuid
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-Reason = Literal["reference", "own_name"]
+Reason = Literal["reference", "own_name", "card"]
 
 # Banks book each half on its own day: this covers weekends and holidays.
 MAX_DAYS = 5
@@ -32,6 +32,13 @@ _SENDER = re.compile(r"(?:BIZUM|TRANSFERENCIA)(?: INMEDIATA)? DE (?P<name>.+)")
 # There is someone on the other side of the texts that begin like this.
 _WITH_SOMEONE = {"ADEUDO", "BIZUM", "COMPRA", "PAGO", "RECIBO", "TRANSFERENCIA"}
 
+# A card that tops up Revolut, and the same movement seen from there.
+_CARD_PAYMENT = re.compile(r"\bREVOLUT\*\*\d{4}(?!\d)")
+_TOP_UP = re.compile(r"\bTOP.?UP BY \*(\d{4})(?!\d)")
+_TOP_UP_CODE = "TOPUP"
+# Paying a friend through a link looks like topping up: once may be a coincidence.
+_MIN_CARD_USES = 2
+
 
 @dataclass(frozen=True, slots=True, eq=False)  # Compared by identity, which is faster
 class Movement:
@@ -47,6 +54,7 @@ class Movement:
     value_date: date | None
     description: str | None
     counterparty: str | None  # Only if the bank gives it apart from the text
+    code: str | None  # Kind of operation, as the bank calls it
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,8 +64,17 @@ class Pair:
     reason: Reason
 
 
-def find_pairs(movements: Iterable[Movement]) -> list[Pair]:
+# The last digits of a card, and the account that it may take the money from.
+CardUse = tuple[str, uuid.UUID]
+
+
+def find_pairs(
+    movements: Iterable[Movement], known_uses: Mapping[CardUse, int] | None = None
+) -> list[Pair]:
     """Pair the halves of each transfer. The order of ``movements`` does not matter.
+
+    ``known_uses`` is how many times other transfers, which are not among the
+    movements, show that a card is of an account. Those rejected are subtracted.
 
     When several could go together, as many as possible are paired and, among those
     options, the ones with fewer days in between. The amount is the same in all of
@@ -71,16 +88,24 @@ def find_pairs(movements: Iterable[Movement]) -> list[Pair]:
         elif movement.amount < 0:
             outflows.append(movement)
 
-    reasons: dict[tuple[Movement, Movement], Reason] = {}
-    options: dict[Movement, dict[Movement, int]] = defaultdict(dict)
+    close: list[tuple[Movement, Movement, int]] = []
     for outflow in outflows:
         for inflow in inflows.get((outflow.currency, -outflow.amount), ()):
             days = _days_between(outflow, inflow)
             if inflow.account_id == outflow.account_id or days > MAX_DAYS:
                 continue
-            if reason := _proof(outflow, inflow):
-                reasons[outflow, inflow] = reason
-                options[outflow][inflow] = days
+            close.append((outflow, inflow, days))
+
+    card_accounts = _card_accounts(close, known_uses or {})
+    reasons: dict[tuple[Movement, Movement], Reason] = {}
+    options: _Options = defaultdict(dict)
+    for outflow, inflow, days in close:
+        reason = _proof(outflow, inflow)
+        if reason is None and card_use(outflow, inflow) in card_accounts:
+            reason = "card"
+        if reason:
+            reasons[outflow, inflow] = reason
+            options[outflow][inflow] = days
     return [
         Pair(outflow, inflow, reasons[outflow, inflow])
         for outflow, inflow in _assign(options).items()
@@ -142,6 +167,39 @@ def _is_name_of(name: list[str], holders: Iterable[list[str]]) -> bool:
     )
 
 
+def card_use(outflow: Movement, inflow: Movement) -> CardUse | None:
+    """The card and the account of what looks like a top-up. It does not prove it."""
+    top_up = inflow.code == _TOP_UP_CODE and _TOP_UP.search(_plain(inflow.description))
+    if top_up and _CARD_PAYMENT.search(_plain(outflow.description)):
+        return top_up[1], outflow.account_id
+    return None
+
+
+def _card_accounts(
+    close: Iterable[tuple[Movement, Movement, int]], known_uses: Mapping[CardUse, int]
+) -> set[CardUse]:
+    """The account of each card, for those whose use leaves no doubt.
+
+    It counts top-ups and not pairs: one that fits two equal payments is only one.
+    """
+    options: dict[CardUse, _Options] = defaultdict(lambda: defaultdict(dict))
+    for outflow, inflow, days in close:
+        if use := card_use(outflow, inflow):
+            options[use][outflow][inflow] = days
+
+    uses: dict[str, Counter[CardUse]] = defaultdict(Counter)
+    for use in options.keys() | known_uses.keys():
+        found = len(_assign(options[use])) if use in options else 0
+        uses[use[0]][use] = found + known_uses.get(use, 0)
+
+    accounts = set()
+    for counter in uses.values():
+        (best, times), *others = counter.most_common(2)
+        if times >= _MIN_CARD_USES and all(times > other for _, other in others):
+            accounts.add(best)
+    return accounts
+
+
 def _references(movement: Movement) -> set[str]:
     """Words that look like the identifier of an operation."""
     return {
@@ -165,10 +223,11 @@ def _plain(text: str | None) -> str:
 
 # ── Choice ────────────────────────────────────────────────────────────────────
 
+# The inflows that each outflow could go with, and the days in between.
+_Options = dict[Movement, dict[Movement, int]]
 
-def _assign(
-    options: Mapping[Movement, Mapping[Movement, int]],
-) -> dict[Movement, Movement]:
+
+def _assign(options: _Options) -> dict[Movement, Movement]:
     """Choose an inflow for each outflow: most pairs first, then fewest days.
 
     Outflows are added one by one. Each looks for the cheapest chain of changes that

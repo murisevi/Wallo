@@ -8,7 +8,7 @@ from itertools import count, permutations
 
 import pytest
 
-from app.transfers.matching import MAX_DAYS, Movement, Pair, find_pairs
+from app.transfers.matching import MAX_DAYS, Movement, Pair, card_use, find_pairs
 
 ME = "Ana Perez Gomez"
 _ids = count(1)
@@ -24,6 +24,7 @@ def move(
     value_day: int | None = None,
     currency: str = "EUR",
     holder: str | None = ME,
+    code: str | None = None,
 ) -> Movement:
     """``other`` is the name of the other party, when the bank gives it apart."""
     start = date(2027, 1, 1)
@@ -38,6 +39,7 @@ def move(
         value_date=None if value_day is None else start + timedelta(days=value_day),
         description=description,
         counterparty=other,
+        code=code,
     )
 
 
@@ -60,13 +62,16 @@ def rev_in(amount: int, day: int, by: str = ME) -> Movement:
     return move("REV", amount, day, f"Payment from {by}", by)
 
 
-def card(amount: int, day: int, value_day: int | None = None) -> Movement:
+def card(
+    amount: int, day: int, value_day: int | None = None, bank: str = "SAN"
+) -> Movement:
     text = "COMPRA REVOLUT**1111*, Dublin, TARJETA 5555555555554444 , COMISION 0,00"
-    return move("SAN", -amount, day, text, value_day=value_day)
+    return move(bank, -amount, day, text, value_day=value_day)
 
 
 def top_up(amount: int, day: int, digits: str = "2222") -> Movement:
-    return move("REV", amount, day, f"Apple Pay top-up by *{digits}")
+    text = f"Apple Pay top-up by *{digits}"
+    return move("REV", amount, day, text, code="TOPUP")
 
 
 def shop(amount: int, day: int) -> Movement:
@@ -80,7 +85,7 @@ def ids(pairs: list[Pair]) -> set[tuple[uuid.UUID, uuid.UUID]]:
 FRIEND = "Juan Lopez Ruiz"
 CASES = {
     "between two banks": (1, [san_out(500, 2, value_day=0), rev_in(500, 0)]),
-    "card top-up": (0, [card(80, 2, 0), top_up(80, 0)]),
+    "the first top-up with a card": (0, [card(80, 2, 0), top_up(80, 0)]),
     "there and back on the same day": (
         2,
         [san_out(1210, 1), rev_in(1210, 1), rev_out(1210, 1), san_in(1210, 1)],
@@ -90,7 +95,7 @@ CASES = {
         [san_out(50, 0), rev_in(50, 0), san_out(50, 2), rev_in(50, 2)],
     ),
     "two equal card top-ups": (
-        0,
+        2,
         [card(50, 2, 0), top_up(50, 0), card(50, 4, 2), top_up(50, 2)],
     ),
     "the other half comes 4 days later": (1, [san_out(300, 0), rev_in(300, 4)]),
@@ -190,6 +195,17 @@ CASES = {
         0,
         [card(50, 0), card(50, 0), top_up(50, 0, "9999")],
     ),
+    "a friend paid through a link, and a top-up with a known card": (
+        2,
+        [card(80, 0), top_up(80, 0), card(50, 9), card(50, 9), top_up(50, 9)],
+    ),
+    "a top-up that the bank has not booked as such": (
+        0,
+        [
+            *(card(80, 0), move("REV", 80, 0, "Apple Pay top-up by *2222")),
+            *(card(50, 0), move("REV", 50, 0, "Apple Pay top-up by *2222")),
+        ],
+    ),
     "a charge cancelled in the same account": (
         0,
         [
@@ -224,7 +240,7 @@ def test_made_up_cases(expected: int, movements: list[Movement]) -> None:
     pairs = find_pairs(movements)
 
     assert len(pairs) == expected
-    assert {pair.reason for pair in pairs} <= {"own_name"}
+    assert {pair.reason for pair in pairs} <= {"own_name", "card"}
 
 
 # ── Whose name it is ──────────────────────────────────────────────────────────
@@ -381,6 +397,99 @@ def test_a_reference_counts_before_the_name() -> None:
     inflow = move("REV", 80, 0, "Payment AB12345678", ME)
 
     assert [pair.reason for pair in find_pairs([outflow, inflow])] == ["reference"]
+
+
+# ── Card top-ups ──────────────────────────────────────────────────────────────
+
+
+def test_a_card_is_known_from_its_second_top_up() -> None:
+    first, second = [card(80, 0), top_up(80, 0)], [card(50, 9), top_up(50, 9)]
+
+    assert find_pairs(first) == []
+    pairs = find_pairs(first + second)
+    assert ids(pairs) == {(o.id, i.id) for o, i in (first, second)}
+    assert {pair.reason for pair in pairs} == {"card"}
+    # Another card has to prove it on its own.
+    assert len(find_pairs([*first, *second, card(30, 20), top_up(30, 20, "9")])) == 2
+    assert len(find_pairs([*first, *second, card(3, 20), top_up(3, 20, "9999")])) == 2
+
+
+def test_only_the_account_of_the_card_is_paired() -> None:
+    known = [card(80, 0), top_up(80, 0), card(50, 9), top_up(50, 9)]
+    elsewhere = [card(30, 20, bank="BBV"), top_up(30, 20)]
+
+    assert len(find_pairs(known + elsewhere)) == 2
+
+
+def test_a_card_that_could_be_of_two_accounts_is_not_used() -> None:
+    twice = [top_up(80, 0), top_up(50, 9)]
+    one, other = (
+        [card(80, 0, bank=bank), card(50, 9, bank=bank)] for bank in ("SAN", "BBV")
+    )
+    assert find_pairs([*twice, *one, *other]) == []
+
+    # Until it is used once more.
+    pairs = find_pairs([*twice, *one, *other, card(30, 20), top_up(30, 20)])
+    assert {pair.outflow.bank for pair in pairs} == {"SAN"}
+    assert len(pairs) == 3
+
+
+@pytest.mark.parametrize(("known", "expected"), [(-1, 0), (0, 0), (1, 1), (2, 1)])
+def test_what_is_already_known_of_a_card_counts(known: int, expected: int) -> None:
+    outflow, inflow = card(80, 0), top_up(80, 0)
+    use = card_use(outflow, inflow)
+    assert use == ("2222", outflow.account_id)
+
+    assert len(find_pairs([outflow, inflow], {use: known})) == expected
+
+
+def test_a_known_card_may_tie_with_what_is_known_of_another_account() -> None:
+    movements = [card(80, 0), top_up(80, 0), card(50, 9), top_up(50, 9)]
+    other = uuid.uuid4()
+
+    assert len(find_pairs(movements, {("2222", other): 1})) == 2
+    assert find_pairs(movements, {("2222", other): 2}) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "code", "expected"),
+    [
+        ("Apple Pay top-up by *2222", "TOPUP", 1),
+        ("Google Pay Top\u2011Up by\u00a0*2222", "TOPUP", 1),
+        ("Topup by *2222", "TOPUP", 1),
+        ("Apple Pay top-up by *2222", "TRANSFER", 0),
+        ("Apple Pay top-up by *2222", None, 0),
+        ("Apple Pay top-up by *22222", "TOPUP", 0),
+        ("Apple Pay top-up by *222", "TOPUP", 0),
+        ("Payment from *2222", "TOPUP", 0),
+        (None, "TOPUP", 0),
+    ],
+)
+def test_text_of_a_top_up(text: str | None, code: str | None, expected: int) -> None:
+    movements = [card(80, 0), move("REV", 80, 0, text, code=code)]
+
+    assert (
+        len(find_pairs(movements, {("2222", movements[0].account_id): 5})) == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("COMPRA REVOLUT**1111*, Dublin", 1),
+        ("Compra Revolut**1111", 1),
+        ("COMPRA REVOLUT**11111*, Dublin", 0),
+        ("COMPRA REVOLUT**ANA*, Dublin", 0),
+        ("COMPRA REVOLUT, Dublin", 0),
+        ("COMPRA NOREVOLUT**1111*", 0),
+    ],
+)
+def test_text_of_a_card_payment(text: str, expected: int) -> None:
+    movements = [move("SAN", -80, 0, text), top_up(80, 0)]
+
+    assert (
+        len(find_pairs(movements, {("2222", movements[0].account_id): 5})) == expected
+    )
 
 
 # ── Which goes with which ─────────────────────────────────────────────────────

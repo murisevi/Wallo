@@ -102,7 +102,7 @@ async def test_a_sync_does_not_link_again_what_was_rejected(
     assert await statuses(db) == ["rejected"]
 
 
-@pytest.mark.parametrize("step", ["find_transfers", "find_pairs"])
+@pytest.mark.parametrize("step", ["_find_changes", "find_pairs"])
 async def test_a_failure_to_match_keeps_the_movements(
     db: AsyncSession, bank: Bank, step: str
 ) -> None:

@@ -179,9 +179,14 @@ the other party, or one does and they share a reference. The name must be exactl
 one of the account. An equal amount on close days is not enough, and without a proof
 the movements keep counting. It does it after each sync, and never asks.
 
+Topping up Revolut with a card names nobody, and paying a friend through a Revolut link
+looks the same in the bank of the card. So Wallo learns which account each card takes
+the money from: it needs two top-ups that match, and links both from the second one.
+
 The list shows a transfer with its two banks instead of a category. In its details,
-"No es un traspaso" undoes it, and Wallo does not link those movements again. "Es un
-traspaso" links by hand what Wallo has missed. Reports say how much they leave out.
+"No es un traspaso" undoes it, and Wallo does not link those movements again (if it was
+a top-up, it also trusts that card less). "Es un traspaso" links by hand what Wallo has
+missed. Reports say how much they leave out.
 
 To see or change all the links at once:
 
