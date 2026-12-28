@@ -17,6 +17,8 @@ class TransactionResponse(BaseModel):
     entry_reference: str | None
     amount: Decimal
     currency: str
+    # With the exchange rate of its day. None if there is no rate.
+    amount_eur: Decimal | None = None
     date: date
     value_date: date | None
     description: str | None

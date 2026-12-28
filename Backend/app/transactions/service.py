@@ -19,6 +19,7 @@ from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
 from app.categories.service import categorize_batch
+from app.exchange_rates.service import converted
 from app.transactions.models import Transaction
 from app.transactions.schemas import (
     TransactionCategoryUpdate,
@@ -29,6 +30,8 @@ from app.transactions.schemas import (
 logger = logging.getLogger(__name__)
 
 SuggestedCategory = aliased(Category)
+
+AMOUNT_EUR = converted(Transaction.amount, Transaction.currency, Transaction.date)
 
 # Values per IN (...) lookup; keeps statements well below driver bind limits.
 _LOOKUP_BATCH_SIZE = 500
@@ -76,13 +79,15 @@ def _signed_amount(raw: Decimal | None, indicator: str | None) -> Decimal | None
 
 def _transaction_response(
     txn: Transaction,
-    iban: str | None = None,
+    iban: str | None,
+    amount_eur: Decimal | None,
     category: Category | None = None,
     suggested_category: Category | None = None,
 ) -> TransactionResponse:
     """Build a response with confirmed and suggested category details."""
     resp = TransactionResponse.model_validate(txn)
     resp.account_iban = iban
+    resp.amount_eur = amount_eur
     if category is not None:
         resp.category_name = category.name
         resp.category_icon = category.icon
@@ -358,7 +363,7 @@ async def get_transactions(
     # Data query — join BankAccount + BankConnection + Category (full object)
     offset = (page - 1) * page_size
     stmt = (
-        select(Transaction, BankAccount.iban, Category, SuggestedCategory)
+        select(Transaction, BankAccount.iban, AMOUNT_EUR, Category, SuggestedCategory)
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .outerjoin(Category, Transaction.category_id == Category.id)
@@ -380,11 +385,12 @@ async def get_transactions(
     rows = (await db.execute(stmt)).all()
 
     items: list[TransactionResponse] = []
-    for txn, iban, category_obj, suggested_category_obj in rows:
+    for txn, iban, amount_eur, category_obj, suggested_category_obj in rows:
         items.append(
             _transaction_response(
                 txn,
                 iban=iban,
+                amount_eur=amount_eur,
                 category=category_obj,
                 suggested_category=suggested_category_obj,
             )
@@ -453,8 +459,11 @@ async def update_transaction_category(
 
     await db.flush()
 
-    # Build the response with IBAN from BankAccount
-    iban_stmt = select(BankAccount.iban).where(BankAccount.id == txn.account_id)
-    iban: str | None = (await db.execute(iban_stmt)).scalar_one_or_none()
+    extra_stmt = (
+        select(BankAccount.iban, AMOUNT_EUR)
+        .join(Transaction, Transaction.account_id == BankAccount.id)
+        .where(Transaction.id == txn.id)
+    )
+    iban, amount_eur = (await db.execute(extra_stmt)).one()
 
-    return _transaction_response(txn, iban=iban, category=category)
+    return _transaction_response(txn, iban, amount_eur, category)

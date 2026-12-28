@@ -23,6 +23,7 @@ from app.investments.portfolio import get_dashboard_summary
 from app.recurring_charges.service import get_upcoming as get_upcoming_charges
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
+from app.transactions.service import AMOUNT_EUR
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,9 @@ class DashboardService:
     ) -> list[TransactionResponse]:
         """Load the 5 most recent transactions across all connected accounts."""
         txn_stmt = (
-            select(Transaction, BankAccount.iban, Category, SuggestedCategory)
+            select(
+                Transaction, BankAccount.iban, AMOUNT_EUR, Category, SuggestedCategory
+            )
             .join(BankAccount, Transaction.account_id == BankAccount.id)
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
             .outerjoin(Category, Transaction.category_id == Category.id)
@@ -121,9 +124,10 @@ class DashboardService:
         txn_rows = (await self._db.execute(txn_stmt)).all()
 
         recent: list[TransactionResponse] = []
-        for txn, iban, category, suggested_category in txn_rows:
+        for txn, iban, amount_eur, category, suggested_category in txn_rows:
             resp = TransactionResponse.model_validate(txn)
             resp.account_iban = iban
+            resp.amount_eur = amount_eur
             if category is not None:
                 resp.category_name = category.name
                 resp.category_icon = category.icon

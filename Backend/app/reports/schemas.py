@@ -82,6 +82,8 @@ class ReportsOverviewResponse(BaseModel):
     income: IncomeByCategoryResponse
     income_vs_expenses: IncomeVsExpensesResponse
     balance: BalanceEvolutionResponse
+    # Without an exchange rate, so their amounts are missing from the reports.
+    unconverted_currencies: list[str]
 
 
 class CashflowItem(BaseModel):

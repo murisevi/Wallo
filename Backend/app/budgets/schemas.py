@@ -81,6 +81,8 @@ class BudgetSummaryResponse(BaseModel):
     status: str  # "DENTRO DEL LÍMITE" | "CERCA DEL LÍMITE" | "SUPERADO"
     budgets: list[BudgetResponse]
     comparison_message: str
+    # Without an exchange rate, so what was spent in them is missing.
+    unconverted_currencies: list[str]
 
 
 class CopySourceResponse(BaseModel):

@@ -121,7 +121,8 @@ async def test_summary_groups_spending_in_one_query(db: AsyncSession) -> None:
     with record_queries(engine_test) as log:
         summary = await get_monthly_summary(db, user_id, 2, 2024)
 
-    assert len(log.statements) == 2  # The budgets and their spending
+    # The budgets, their spending and the currencies without an exchange rate.
+    assert len(log.statements) == 3
     spent = {item.category_id: item.amount_spent for item in summary.budgets}
     assert spent[categories[0].id] == Decimal("90.05")
     assert spent[categories[1].id] == Decimal("120.00")
@@ -194,7 +195,7 @@ async def test_comparison_uses_same_budgeted_expenses_and_days(
 
     with record_queries(engine_test) as log:
         summary = await get_monthly_summary(db, user_id, today.month, today.year)
-    assert len(log.statements) == 3
+    assert len(log.statements) == 4
     assert expected in summary.comparison_message
     # Individual budgets still track the full month, including planned investments.
     assert summary.total_spent == abs(Decimal(current)) + Decimal("150")
