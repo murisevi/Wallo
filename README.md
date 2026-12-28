@@ -188,6 +188,11 @@ The list shows a transfer with its two banks instead of a category. In its detai
 a top-up, it also trusts that card less). "Es un traspaso" links by hand what Wallo has
 missed. Reports say how much they leave out.
 
+Banks do not give the balance of the savings that Revolut keeps apart, "Cuenta
+Remunerada" and "Fondos monetarios flexibles". Wallo recognises what goes there and
+comes back, works out the balance, and shows it among the accounts. It does not know
+the interests: "Corregir saldo" sets the balance that Revolut shows.
+
 To see or change all the links at once:
 
 ```bash

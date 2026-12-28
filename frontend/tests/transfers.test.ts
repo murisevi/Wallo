@@ -35,6 +35,7 @@ function transfer(values: Partial<Transfer> = {}): Transfer {
     reason: 'own_name',
     outflow: sent,
     inflow: received,
+    product: null,
     ...values,
   };
 }
@@ -59,6 +60,8 @@ it('says from where to where the money goes', () => {
   assert.equal(transferRoute(transfer()), 'Santander → Revolut');
   assert.equal(transferRoute(transfer({ inflow: null })), 'Santander → otra cuenta');
   assert.equal(transferRoute(transfer({ outflow: null })), 'otra cuenta → Revolut');
+  const saved = transfer({ inflow: null, product: 'savings_account' });
+  assert.equal(transferRoute(saved), 'Santander → Cuenta remunerada');
   const inKroner = half('dkk', 'Revolut', '-370.00', 'DKK');
   assert.equal(transferRoute(transfer({ outflow: inKroner })), 'Revolut DKK → Revolut EUR');
 });

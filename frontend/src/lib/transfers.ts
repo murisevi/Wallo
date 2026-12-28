@@ -1,4 +1,5 @@
 /** Money moved between accounts of the user: neither an expense nor an income. */
+import { SAVINGS_NAMES } from '@/lib/savings';
 import type { Transaction, Transfer, TransferHalf } from '@/types';
 
 /** The value of the category filter that shows only the transfers. */
@@ -16,11 +17,11 @@ export function otherHalf(transaction: Transaction, transfer: Transfer): Transfe
 }
 
 /** From where to where, e.g. "Santander → Revolut". */
-export function transferRoute({ outflow, inflow }: Transfer): string {
+export function transferRoute({ outflow, inflow, product }: Transfer): string {
   // One bank can hold several accounts, one per currency.
   const sameBank = outflow?.bank_name === inflow?.bank_name;
   const name = (half: TransferHalf | null) => {
-    if (!half) return 'otra cuenta';
+    if (!half) return product ? SAVINGS_NAMES[product] : 'otra cuenta';
     return sameBank ? `${half.bank_name} ${half.currency}` : half.bank_name;
   };
   return `${name(outflow)} → ${name(inflow)}`;
@@ -30,6 +31,7 @@ const REASONS: Record<string, string> = {
   reference: 'Los dos movimientos comparten una referencia y uno lleva tu nombre.',
   own_name: 'Los dos movimientos llevan tu nombre.',
   card: 'Es una recarga con una tarjeta que ya has usado entre estas dos cuentas.',
+  product: 'Lo has movido dentro de Revolut.',
   manual: 'Lo indicaste tú.',
 };
 

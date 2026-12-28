@@ -14,7 +14,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-Reason = Literal["reference", "own_name", "card"]
+Reason = Literal["reference", "own_name", "card", "product"]
+Product = Literal["savings_account", "money_market_fund"]
 
 # Banks book each half on its own day: this covers weekends and holidays.
 MAX_DAYS = 5
@@ -39,6 +40,14 @@ _TOP_UP_CODE = "TOPUP"
 # Paying a friend through a link looks like topping up: once may be a coincidence.
 _MIN_CARD_USES = 2
 
+# What Revolut writes when the money goes to its savings or comes back. Exactly this:
+# someone else may be called something similar.
+_PRODUCT_CODE = "TRANSFER"
+_PRODUCTS: dict[str, Product] = {
+    "CUENTA REMUNERADA": "savings_account",
+    "FONDOS MONETARIOS FLEXIBLES": "money_market_fund",
+}
+
 
 @dataclass(frozen=True, slots=True, eq=False)  # Compared by identity, which is faster
 class Movement:
@@ -59,8 +68,10 @@ class Movement:
 
 @dataclass(frozen=True, slots=True)
 class Pair:
-    outflow: Movement
-    inflow: Movement
+    """Both halves of a transfer, or the only one that is in Wallo."""
+
+    outflow: Movement | None
+    inflow: Movement | None
     reason: Reason
 
 
@@ -110,6 +121,29 @@ def find_pairs(
         Pair(outflow, inflow, reasons[outflow, inflow])
         for outflow, inflow in _assign(options).items()
     ]
+
+
+def find_savings(movements: Iterable[Movement]) -> list[Pair]:
+    """Movements to and from a savings product, whose other half the bank hides."""
+    return [
+        Pair(m, None, "product") if m.amount < 0 else Pair(None, m, "product")
+        for m in movements
+        if savings_product(m.amount, m.description, m.counterparty, m.code)
+    ]
+
+
+def savings_product(
+    amount: Decimal,
+    description: str | None,
+    counterparty: str | None,
+    code: str | None,
+) -> Product | None:
+    """The savings product that a movement goes to or comes from."""
+    if code != _PRODUCT_CODE or (counterparty and counterparty.strip()):
+        return None
+    # Revolut writes some of them with a hard space.
+    way, _, name = " ".join(_plain(description).split()).partition(" ")
+    return _PRODUCTS.get(name) if way == ("TO" if amount < 0 else "FROM") else None
 
 
 def _days_between(one: Movement, other: Movement) -> int:

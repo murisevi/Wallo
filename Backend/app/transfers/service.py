@@ -16,7 +16,15 @@ from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
 from app.exchange_rates.service import converted
 from app.transactions.models import Transaction
-from app.transfers.matching import CardUse, Movement, Pair, card_use, find_pairs
+from app.transfers.matching import (
+    CardUse,
+    Movement,
+    Pair,
+    card_use,
+    find_pairs,
+    find_savings,
+    savings_product,
+)
 from app.transfers.models import Transfer
 from app.transfers.schemas import TransferHalf, TransferResponse
 
@@ -48,7 +56,7 @@ def is_transfer() -> ColumnElement[bool]:
     return _in_transfer(Transfer.status == "active")
 
 
-async def _lock(db: AsyncSession, user_id: uuid.UUID) -> None:
+async def lock_transfers(db: AsyncSession, user_id: uuid.UUID) -> None:
     """Change the transfers of a user one at a time, until the caller commits.
 
     Two syncs may overlap, and each one must see what the other linked. It is a weak
@@ -60,7 +68,19 @@ async def _lock(db: AsyncSession, user_id: uuid.UUID) -> None:
     )
 
 
+def counterparty_of(movement: type[Transaction]) -> ColumnElement[str | None]:
+    """SQL expression with the name that the bank gives of the other party."""
+    return case(
+        (movement.amount < 0, movement.creditor_name), else_=movement.debtor_name
+    )
+
+
 # ── Matching ──────────────────────────────────────────────────────────────────
+
+
+def _ids(pair: Pair) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    outflow, inflow = pair.outflow, pair.inflow
+    return outflow.id if outflow else None, inflow.id if inflow else None
 
 
 async def _find_changes(
@@ -71,68 +91,59 @@ async def _find_changes(
     Wallo thinks again about everything it linked. That way the result depends on
     the movements and on what the user decided, but not on the order they came in.
     """
-    counterparty = case(
-        (Transaction.amount < 0, Transaction.creditor_name),
-        else_=Transaction.debtor_name,
-    )
+    # In the order of Movement
+    columns: list[Any] = [
+        Transaction.id,
+        Transaction.account_id,
+        BankConnection.bank_name,
+        BankAccount.name,
+        Transaction.amount,
+        Transaction.currency,
+        Transaction.date,
+        Transaction.value_date,
+        Transaction.description,
+        counterparty_of(Transaction),
+        Transaction.bank_transaction_code,
+    ]
     rows = await db.execute(
-        select(
-            BankConnection.status,
-            Transaction.id,
-            Transaction.account_id,
-            BankConnection.bank_name,
-            BankAccount.name,
-            Transaction.amount,
-            Transaction.currency,
-            Transaction.date,
-            Transaction.value_date,
-            Transaction.description,
-            counterparty,
-            Transaction.bank_transaction_code,
-        )
+        select(*columns, BankConnection.status)
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .where(Transaction.user_id == user_id, Transaction.status == "BOOK")
     )
     movements: dict[uuid.UUID, Movement] = {}
     connected: dict[uuid.UUID, Movement] = {}
-    for connection_status, *columns in rows:
-        movement = Movement(*columns)
+    for row in rows:
+        movement = Movement(*row[:-1])
         movements[movement.id] = movement
-        if connection_status != "disconnected":
+        if row[-1] != "disconnected":
             connected[movement.id] = movement
 
-    linked: dict[tuple[uuid.UUID, uuid.UUID], Transfer] = {}
+    linked: dict[tuple[uuid.UUID | None, uuid.UUID | None], Transfer] = {}
     card_uses: Counter[CardUse] = Counter()
-    decided: set[uuid.UUID | None] = set()
+    decided: set[uuid.UUID] = set()
     for transfer in await db.scalars(
         select(Transfer).where(Transfer.user_id == user_id)
     ):
         outflow_id, inflow_id = transfer.outflow_id, transfer.inflow_id
+        halves = {id_ for id_ in (outflow_id, inflow_id) if id_ is not None}
         if (
             transfer.status == "active"
             and transfer.reason != "manual"
-            and outflow_id in connected
-            and inflow_id in connected
+            and halves <= connected.keys()
         ):
             linked[outflow_id, inflow_id] = transfer
             continue
         # A movement of a rejected one is left alone: the user has already decided.
-        decided |= {outflow_id, inflow_id}
+        decided |= halves
         if outflow_id in movements and inflow_id in movements:
             use = card_use(movements[outflow_id], movements[inflow_id])
             if use:
                 card_uses[use] += 1 if transfer.status == "active" else -1
 
-    pairs = find_pairs(
-        (movement for id_, movement in connected.items() if id_ not in decided),
-        card_uses,
-    )
-    new = [
-        pair
-        for pair in pairs
-        if linked.pop((pair.outflow.id, pair.inflow.id), None) is None
-    ]
+    free = [movement for id_, movement in connected.items() if id_ not in decided]
+    pairs = [*find_savings(free), *find_pairs(free, card_uses)]
+    new = [pair for pair in pairs if linked.pop(_ids(pair), None) is None]
     return new, list(linked.values())
 
 
@@ -144,21 +155,22 @@ async def find_transfers(db: AsyncSession, user_id: uuid.UUID) -> list[Pair]:
 
 async def match_transfers(db: AsyncSession, user_id: uuid.UUID) -> list[Pair]:
     """Link the transfers that are not linked yet and return them."""
-    await _lock(db, user_id)
+    await lock_transfers(db, user_id)
     pairs, outdated = await _find_changes(db, user_id)
     # First of all, so that their movements are free to go with others.
     await db.execute(
         delete(Transfer).where(Transfer.id.in_([transfer.id for transfer in outdated]))
     )
-    db.add_all(
-        Transfer(
-            user_id=user_id,
-            outflow_id=pair.outflow.id,
-            inflow_id=pair.inflow.id,
-            reason=pair.reason,
+    for pair in pairs:
+        outflow_id, inflow_id = _ids(pair)
+        db.add(
+            Transfer(
+                user_id=user_id,
+                outflow_id=outflow_id,
+                inflow_id=inflow_id,
+                reason=pair.reason,
+            )
         )
-        for pair in pairs
-    )
     await db.flush()
     return pairs
 
@@ -186,7 +198,7 @@ async def link_transfer(
     other_id: uuid.UUID | None,
 ) -> TransferResponse:
     """Link what the user says is a transfer, whatever the amounts are."""
-    await _lock(db, user_id)
+    await lock_transfers(db, user_id)
     ids = {transaction_id} if other_id is None else {transaction_id, other_id}
     rows = await db.execute(
         select(Transaction.id, Transaction.account_id, Transaction.amount).where(
@@ -242,7 +254,7 @@ async def reject_transfer(
     db: AsyncSession, user_id: uuid.UUID, transfer_id: uuid.UUID
 ) -> None:
     """Undo a transfer. Its movements count again and are not linked on their own."""
-    await _lock(db, user_id)
+    await lock_transfers(db, user_id)
     transfer = await db.scalar(
         select(Transfer).where(Transfer.id == transfer_id, Transfer.user_id == user_id)
     )
@@ -291,11 +303,7 @@ async def find_candidates(
             return 2, 0, days
         return 1, abs(value + half_value), days
 
-    found = [
-        (order(half, half_value), half)
-        for *columns, half_value in rows
-        if (half := _half(columns))
-    ]
+    found = [(order(half, row[-1]), half) for row in rows if (half := _half(row[:-1]))]
     found.sort(key=lambda item: (item[0], item[1].transaction_id))
     return [half for _, half in found[:_MAX_CANDIDATES]]
 
@@ -326,6 +334,16 @@ def _half_columns(
         movement.amount,
         movement.date,
         text,
+    ]
+
+
+def product_columns(movement: type[Transaction]) -> list[Any]:
+    """The columns that ``savings_product`` needs, in its order."""
+    return [
+        movement.amount,
+        movement.description,
+        counterparty_of(movement),
+        movement.bank_transaction_code,
     ]
 
 
@@ -361,16 +379,20 @@ async def load_transfers(
     if not transaction_ids:
         return {}
     columns: list[Any] = []
+    texts = []
     joins = []
     for half_id in (Transfer.outflow_id, Transfer.inflow_id):
         movement, account = aliased(Transaction), aliased(BankAccount)
         connection = aliased(BankConnection)
         columns += _half_columns(movement, connection)
+        texts.append(product_columns(movement))
         joins += [
             (movement, movement.id == half_id),
             (account, account.id == movement.account_id),
             (connection, connection.id == account.connection_id),
         ]
+    # Only a transfer with a missing half may be of a product, so any of them will do.
+    columns += [func.coalesce(*pair) for pair in zip(*texts, strict=True)]
     query = select(Transfer.id, Transfer.status, Transfer.reason, *columns)
     for target, condition in joins:
         query = query.outerjoin(target, condition)
@@ -381,14 +403,17 @@ async def load_transfers(
     )
 
     found = {}
-    middle = len(columns) // 2
-    for id_, state, reason, *halves in rows:
+    for id_, state, reason, *values in rows:
+        width = len(TransferHalf.model_fields)
+        outflow, inflow = _half(values[:width]), _half(values[width : 2 * width])
+        is_whole = outflow is not None and inflow is not None
         transfer = TransferResponse(
             id=id_,
             status=state,
             reason=reason,
-            outflow=_half(halves[:middle]),
-            inflow=_half(halves[middle:]),
+            outflow=outflow,
+            inflow=inflow,
+            product=None if is_whole else savings_product(*values[2 * width :]),
         )
         for half in (transfer.outflow, transfer.inflow):
             if half is not None:

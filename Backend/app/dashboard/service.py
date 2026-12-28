@@ -17,7 +17,12 @@ from app.banking.service import ACCOUNT_ORDER
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
 from app.core.cache import cached_response, invalidate_key
-from app.dashboard.schemas import AccountSummary, DashboardResponse, InvestmentSummary
+from app.dashboard.schemas import (
+    AccountSummary,
+    DashboardResponse,
+    InvestmentSummary,
+    SavingsSummary,
+)
 from app.exchange_rates.service import converted_balance, load_rates
 from app.goals.service import get_active_goal_and_reserved_with_status
 from app.investments.portfolio import get_dashboard_summary
@@ -25,6 +30,7 @@ from app.recurring_charges.service import get_upcoming as get_upcoming_charges
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
 from app.transactions.service import AMOUNT_EUR
+from app.transfers.savings import load_savings
 from app.transfers.service import load_transfers
 
 logger = logging.getLogger(__name__)
@@ -94,6 +100,36 @@ class DashboardService:
             logger.debug("No accounts found for user %s", user_id)
 
         return accounts, total_balance, last_synced_at
+
+    async def _fetch_savings(
+        self, user_id: uuid.UUID, user_currency: str
+    ) -> list[SavingsSummary]:
+        """The savings products that are not empty."""
+        today = date.today()
+        products = [
+            (product, balance)
+            for product in await load_savings(self._db, user_id)
+            if (balance := product.balance_on(today))
+        ]
+        if not products:
+            return []
+        currencies = {user_currency, *(product.currency for product, _ in products)}
+        rates = await load_rates(self._db, currencies, (today,))
+        return [
+            SavingsSummary(
+                account_id=product.account_id,
+                product=product.product,
+                bank_name=product.bank_name,
+                bank_logo=product.bank_logo,
+                balance=balance,
+                currency=product.currency,
+                converted_balance=rates.convert(
+                    balance, product.currency, today, user_currency
+                ),
+                corrected_on=product.correction and product.correction.as_of,
+            )
+            for product, balance in products
+        ]
 
     async def _fetch_recent_transactions(
         self, user_id: uuid.UUID
@@ -168,6 +204,11 @@ class DashboardService:
             accounts, total_balance, last_synced_at = await self._fetch_accounts(
                 user_id, user_currency
             )
+            savings = await self._fetch_savings(user_id, user_currency)
+            total_balance += sum(
+                (product.converted_balance or Decimal(0) for product in savings),
+                Decimal(0),
+            )
             recent_transactions = await self._fetch_recent_transactions(user_id)
             upcoming_charges = await get_upcoming_charges(self._db, user_id)
             (
@@ -192,6 +233,10 @@ class DashboardService:
                 account.currency
                 for account in accounts
                 if account.balance is not None and account.converted_balance is None
+            } | {
+                product.currency
+                for product in savings
+                if product.converted_balance is None
             }
             net_worth = total_balance
             if investments is not None:
@@ -209,6 +254,7 @@ class DashboardService:
                 available_balance=total_balance - reserved_for_goals,
                 currency=user_currency,
                 accounts=accounts,
+                savings=savings,
                 recent_transactions=recent_transactions,
                 last_synced_at=last_synced_at,
                 upcoming_charges=upcoming_charges,

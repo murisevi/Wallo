@@ -5,6 +5,7 @@ import { X } from 'lucide-react';
 import type { Transaction, TransferHalf } from '@/types';
 import { useLinkTransfer, useTransferCandidates } from '@/hooks/useTransfers';
 import { formatCurrency } from '@/lib/format';
+import { SAVINGS_NAMES } from '@/lib/savings';
 import { hasSameAmount } from '@/lib/transfers';
 import { TransferHalfSummary } from './TransferHalfSummary';
 
@@ -35,6 +36,7 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
     { title: 'Con otro importe', halves: halves.filter((h) => !hasSameAmount(transaction, h)) },
   ].filter((group) => group.halves.length > 0);
 
+  const product = transaction.transfer?.product;
   const isOutflow = Number(transaction.amount) < 0;
   const amount = formatCurrency(Math.abs(Number(transaction.amount)), transaction.currency);
 
@@ -129,7 +131,7 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
             option(
               NOT_IN_WALLO,
               <span className="block py-1.5 text-sm font-semibold text-[#303333]">
-                La otra cuenta no está en Wallo
+                {product ? `Es mi ahorro: ${SAVINGS_NAMES[product]}` : 'La otra cuenta no está en Wallo'}
               </span>,
             )}
         </div>

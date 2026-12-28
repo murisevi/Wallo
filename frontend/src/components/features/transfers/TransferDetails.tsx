@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { Transaction } from '@/types';
 import { useRejectTransfer } from '@/hooks/useTransfers';
+import { SAVINGS_NAMES } from '@/lib/savings';
 import { activeTransfer, otherHalf, transferReason, transferRoute } from '@/lib/transfers';
 import { LinkTransferDialog } from './LinkTransferDialog';
 import { TransferHalfSummary } from './TransferHalfSummary';
@@ -36,7 +37,11 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
           {other ? (
             <TransferHalfSummary half={other} />
           ) : (
-            <p className="mt-1 text-sm text-[#303333]">En una cuenta que no está en Wallo.</p>
+            <p className="mt-1 text-sm text-[#303333]">
+              {transfer.product
+                ? `En tu ahorro de Revolut: ${SAVINGS_NAMES[transfer.product]}.`
+                : 'En una cuenta que no está en Wallo.'}
+            </p>
           )}
         </div>
         <button

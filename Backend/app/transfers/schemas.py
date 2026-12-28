@@ -4,7 +4,9 @@ import uuid
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.transfers.matching import Product
 
 
 class TransferCreate(BaseModel):
@@ -32,3 +34,10 @@ class TransferResponse(BaseModel):
     # One of them may be missing.
     outflow: TransferHalf | None
     inflow: TransferHalf | None
+    product: Product | None  # Where the money is, if the missing half is in savings
+
+
+class SavingsCorrection(BaseModel):
+    """The balance that Revolut shows today."""
+
+    balance: Decimal = Field(ge=0, max_digits=12, decimal_places=2)

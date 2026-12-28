@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { transfersApi } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
+import type { SavingsSummary } from '@/types';
 
 /** Movements that may be the other half of one, with those of the same amount first. */
 export function useTransferCandidates(transactionId: string) {
@@ -26,6 +27,17 @@ export function useRejectTransfer() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (transferId: string) => transfersApi.reject(transferId),
+    onSuccess: () => {
+      void invalidateAfter(queryClient, 'transfers');
+    },
+  });
+}
+
+/** Set the balance of a savings product, which Wallo works out without interests. */
+export function useCorrectSavings({ account_id, product }: SavingsSummary) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (balance: string) => transfersApi.correctSavings(account_id, product, balance),
     onSuccess: () => {
       void invalidateAfter(queryClient, 'transfers');
     },

@@ -1,11 +1,14 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
+    Numeric,
     String,
     func,
     text,
@@ -73,3 +76,25 @@ class Transfer(Base):
             sqlite_where=_NOT_REJECTED,
         ),
     )
+
+
+class SavingsBalance(Base):
+    """The balance of a savings product, when the user has corrected it.
+
+    It belongs to the account and not to the connection, which changes when the user
+    renews the consent of the bank.
+    """
+
+    __tablename__ = "savings_balances"
+
+    account_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("bank_accounts.id", ondelete="CASCADE"), primary_key=True
+    )
+    # A Product of matching.py
+    product: Mapped[str] = mapped_column(String(30), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # At the start of the day: what moves from then on is added to it.
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    as_of: Mapped[date] = mapped_column(Date)

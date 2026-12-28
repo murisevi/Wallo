@@ -35,7 +35,7 @@ from app.investments.models import (  # noqa: F401
 )
 from app.recurring_charges.models import RecurringCharge  # noqa: F401
 from app.transactions.models import Transaction  # noqa: F401
-from app.transfers.models import Transfer  # noqa: F401
+from app.transfers.models import SavingsBalance, Transfer  # noqa: F401
 
 # ---------------------------------------------------------------------------
 

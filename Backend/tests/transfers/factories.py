@@ -88,3 +88,19 @@ def top_up(
     received.description = f"Apple Pay top-up by *{card}"
     received.bank_transaction_code = "TOPUP"
     return received
+
+
+# Revolut writes one of the names with a hard space.
+SAVINGS = "Cuenta\u00a0Remunerada"
+FUND = "Fondos monetarios flexibles"
+
+
+def savings(
+    account: BankAccount, amount: str, day: date = DAY, product: str = SAVINGS
+) -> Transaction:
+    """Money put aside inside Revolut (negative) or taken back."""
+    moved = movement(account, amount, day, other="")
+    moved.debtor_name = moved.creditor_name = None
+    moved.description = f"{'From' if moved.amount > 0 else 'To'} {product}"
+    moved.bank_transaction_code = "TRANSFER"
+    return moved

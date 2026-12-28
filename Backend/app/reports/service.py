@@ -48,6 +48,7 @@ from app.reports.schemas import (
 )
 from app.transactions.models import Transaction
 from app.transfers.models import Transfer
+from app.transfers.savings import load_savings
 from app.transfers.service import is_transfer
 
 # Reports are in euros. Movements in other currencies use the rate of their day.
@@ -474,19 +475,26 @@ async def _load_balance_evolution(
             settled[row.account_id, row.bucket] += row.settled
             running[row.account_id] -= row.settled
 
+    # The money put aside in Revolut left the account, but it is still there.
+    savings = await load_savings(db, user_id)
+    currencies = {*currency_of.values(), *(product.currency for product in savings)}
+
     today = date.today()
     # Each bucket ends the day before the next one starts.
     limits = [*(first for _, first in buckets[1:]), end + timedelta(days=1)]
     opening, *closings = (
         min(limit - timedelta(days=1), today) for limit in (start, *limits)
     )
-    rates = await load_rates(db, currency_of.values(), (opening, *closings, today))
+    rates = await load_rates(db, currencies, (opening, *closings, today))
 
     def in_euros(day: date) -> Decimal:
-        amounts = (
+        amounts = [
             rates.convert(amount, currency_of[id_], day)
             for id_, amount in running.items()
-        )
+        ] + [
+            rates.convert(product.balance_on(day), product.currency, day)
+            for product in savings
+        ]
         return sum((amount for amount in amounts if amount is not None), Decimal(0))
 
     start_balance = in_euros(opening)
@@ -498,7 +506,7 @@ async def _load_balance_evolution(
 
     unconverted = {
         currency
-        for currency in currency_of.values()
+        for currency in currencies
         if rates.convert(Decimal(0), currency, today) is None
     }
     evolution = _build_balance_evolution(buckets, start_balance, balances, start, end)

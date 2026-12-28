@@ -39,6 +39,22 @@ export interface AccountSummary {
   converted_balance: string | null;
 }
 
+/** Matches SavingsSummary from backend dashboard/schemas.py */
+export interface SavingsSummary {
+  /** The account that the money comes from. */
+  account_id: string;
+  product: SavingsProduct;
+  bank_name: string;
+  bank_logo: string | null;
+  /** Decimal as string. Wallo works it out from the movements. */
+  balance: string;
+  currency: string;
+  /** Decimal as string, in the dashboard's currency. Null without an exchange rate. */
+  converted_balance: string | null;
+  /** ISO date string of the day when the user set the balance, if they did. */
+  corrected_on: string | null;
+}
+
 /** Matches BankAccountResponse from backend banking/schemas.py */
 export interface BankAccount {
   id: string;
@@ -71,6 +87,9 @@ export interface TransferHalf {
   description: string | null;
 }
 
+/** Where Revolut keeps the savings. Matches Product from backend transfers/matching.py */
+export type SavingsProduct = 'savings_account' | 'money_market_fund';
+
 /** Matches TransferResponse from backend transfers/schemas.py */
 export interface Transfer {
   id: string;
@@ -80,6 +99,8 @@ export interface Transfer {
   /** One of them may be missing: its account may not be in Wallo. */
   outflow: TransferHalf | null;
   inflow: TransferHalf | null;
+  /** Where the money is, if the missing half is in savings. */
+  product: SavingsProduct | null;
 }
 
 export interface Transaction {
@@ -172,6 +193,7 @@ export interface Dashboard {
   available_balance: string;
   currency: string;
   accounts: AccountSummary[];
+  savings: SavingsSummary[];
   recent_transactions: Transaction[];
   last_synced_at: string | null;
   upcoming_charges: RecurringCharge[];

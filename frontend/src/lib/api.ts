@@ -26,6 +26,7 @@ import type {
   RegisterResponse,
   TokenResponse,
   Transfer,
+  SavingsProduct,
   TransferHalf,
   User,
 } from '@/types';
@@ -296,6 +297,11 @@ export const transfersApi = {
   /** Say that it is not a transfer. Wallo will not link its movements again. */
   reject(transferId: string): Promise<void> {
     return api.post<void>(`/transfers/${transferId}/reject`);
+  },
+
+  /** Set the balance that Revolut shows today for a savings product. */
+  correctSavings(accountId: string, product: SavingsProduct, balance: string): Promise<void> {
+    return api.put<void>(`/transfers/savings/${accountId}/${product}`, { balance });
   },
 
   getCandidates(transactionId: string, options?: GetOptions): Promise<TransferHalf[]> {

@@ -6,8 +6,14 @@ from fastapi import APIRouter, status
 
 from app.core.cache import commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
-from app.transfers import service
-from app.transfers.schemas import TransferCreate, TransferHalf, TransferResponse
+from app.transfers import savings, service
+from app.transfers.matching import Product
+from app.transfers.schemas import (
+    SavingsCorrection,
+    TransferCreate,
+    TransferHalf,
+    TransferResponse,
+)
 
 router = APIRouter(prefix="/transfers", tags=["transfers"])
 
@@ -33,6 +39,22 @@ async def reject_transfer(
 ) -> None:
     """Say that it is not a transfer. Wallo will not link its movements again."""
     await service.reject_transfer(db, current_user.id, transfer_id)
+    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+
+
+@router.put("/savings/{account_id}/{product}", status_code=status.HTTP_204_NO_CONTENT)
+async def correct_savings(
+    account_id: uuid.UUID,
+    product: Product,
+    data: SavingsCorrection,
+    current_user: CurrentUser,
+    db: DbSession,
+    redis: RedisClient,
+) -> None:
+    """Set the balance of a savings product, which Wallo works out without interests."""
+    await savings.correct_savings(
+        db, current_user.id, account_id, product, data.balance
+    )
     await commit_and_invalidate_dashboard(db, redis, current_user.id)
 
 

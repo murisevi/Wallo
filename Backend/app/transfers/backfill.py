@@ -57,12 +57,14 @@ def _show(pairs: Sequence[Pair]) -> None:
     """Without names or texts, because the output may end up in a log."""
     totals: dict[str, Decimal] = defaultdict(Decimal)
     for pair in pairs:
-        outflow, inflow = pair.outflow, pair.inflow
-        totals[inflow.currency] += inflow.amount
-        print(
-            f"{outflow.date} {outflow.bank:<20} -> {inflow.date} {inflow.bank:<20} "
-            f"{inflow.amount:>10} {inflow.currency}  {pair.reason}"
+        known = next(half for half in (pair.outflow, pair.inflow) if half)
+        amount, currency = abs(known.amount), known.currency
+        totals[currency] += amount
+        outflow, inflow = (
+            f"{half.date} {half.bank:<20}" if half else f"{'(ahorro)':<31}"
+            for half in (pair.outflow, pair.inflow)
         )
+        print(f"{outflow} -> {inflow} {amount:>10} {currency}  {pair.reason}")
     for currency, total in sorted(totals.items()):
         print(f"Total: {total} {currency}")
 
@@ -78,11 +80,15 @@ async def run(db: AsyncSession, action: Action | None = None) -> None:
     users = (await db.scalars(select(User.id))).all()
     pairs = [pair for user_id in users for pair in await find(db, user_id)]
     _show(pairs)
+    savings = sum(pair.reason == "product" for pair in pairs)
     if action == "apply":
         await db.commit()
-        print(f"Traspasos unidos: {len(pairs)}")
+        print(f"Traspasos unidos: {len(pairs) - savings}")
     else:
-        print(f"Traspasos encontrados: {len(pairs)}. No se ha guardado nada.")
+        print(f"Traspasos encontrados: {len(pairs) - savings}")
+    print(f"Movimientos de ahorro: {savings}")
+    if action is None:
+        print("No se ha guardado nada.")
 
 
 async def _main(action: Action | None) -> None:

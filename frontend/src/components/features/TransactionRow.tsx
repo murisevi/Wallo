@@ -51,9 +51,11 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
       {/* Label + category badge + date */}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-[#303333]">{label}</p>
-        <div className="mt-0.5 flex items-center gap-1.5">
+        <div
+          className={`mt-0.5 flex items-center gap-x-1.5 gap-y-0.5 ${transfer ? 'flex-wrap' : ''}`}
+        >
           {transfer ? (
-            <TransferBadge transfer={transfer} />
+            <TransferBadge transfer={transfer} isShort />
           ) : transaction.category ? (
             <CategoryBadge
               name={transaction.category.name}
