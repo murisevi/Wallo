@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, Select, case, func, literal, select
+from sqlalchemy import ColumnElement, Select, and_, case, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
@@ -37,6 +37,7 @@ from app.reports.schemas import (
     TimeDataPoint,
 )
 from app.transactions.models import Transaction
+from app.transfers.service import is_transfer
 
 # Reports are in euros. Movements in other currencies use the rate of their day.
 _IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date)
@@ -274,7 +275,9 @@ async def _load_totals(
         *((day < limit, literal(index)) for index, limit in enumerate(limits)),
         else_=len(limits),
     ).label("bucket")
-    is_income, is_expense = amount > 0, amount < 0
+    # Only the balance, which is ``settled``, needs the transfers.
+    is_income = and_(amount > 0, ~is_transfer())
+    is_expense = and_(amount < 0, ~is_transfer())
 
     stmt = _in_period(
         select(
@@ -591,7 +594,7 @@ async def _load_cashflow(
             start,
             end,
         )
-        rows = await db.execute(stmt.where(sign).group_by("label"))
+        rows = await db.execute(stmt.where(sign, ~is_transfer()).group_by("label"))
         return [(name, total, first) for name, total, first in rows]
 
     # Prefer the counterparty's name, fall back to the description.

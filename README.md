@@ -168,6 +168,24 @@ The backend downloads the rates when it starts and checks for new ones every six
 hours. If the ECB does not answer, it goes on with the stored ones. Money in a
 currency without a rate is left out of the totals, and the app says so.
 
+## Transfers between Own Accounts
+
+Money that you move between your own accounts is neither an expense nor an income, so
+reports and budgets leave it out. The movements stay in the list, and the balances do
+not change.
+
+Wallo links the two halves only with a proof that the money is yours: both name you as
+the other party, or one does and they share a reference. The name must be exactly the
+one of the account. An equal amount on close days is not enough, and without a proof
+the movements keep counting. For now it does not run after each sync, but by hand:
+
+```bash
+cd Backend
+python -m app.transfers.backfill           # Shows what it would link
+python -m app.transfers.backfill --apply   # Links it
+python -m app.transfers.backfill --undo    # Removes the links that Wallo made
+```
+
 ## Two Ways to Run It in Docker
 
 | | Development | Production mode |

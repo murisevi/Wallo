@@ -25,6 +25,15 @@ def _in_transfer(*conditions: ColumnElement[bool]) -> ColumnElement[bool]:
     )
 
 
+def is_transfer() -> ColumnElement[bool]:
+    """SQL expression that says whether a Transaction is half of a transfer.
+
+    Everything that adds up expenses or income leaves out the movements for which it
+    is true. Balances do not: they need every movement.
+    """
+    return _in_transfer(Transfer.status == "active")
+
+
 async def find_transfers(db: AsyncSession, user_id: uuid.UUID) -> list[Pair]:
     """Return the transfers that are not linked yet, without storing them.
 
