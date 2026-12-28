@@ -4,8 +4,17 @@ Uses the database filled by ``seed.py`` and never contacts banks or IBKR:
 
     python -m scripts.perf.bench --out result.json [--redis] [--only reports]
 
-Only successful runs write a report. Compare the saved answers with
+Only successful runs write a report, with the time of every sample. ``sql`` and
+``rows`` are the statements sent and the rows read by one request, in the worst
+sample. Compare two reports with
 ``python -m scripts.perf.compare before.json after.json [--only reports]``.
+
+The sign-in limits stay on. With ``--redis`` they outlive the run, so many runs in a
+row end in HTTP 429 until the limit expires.
+
+It also runs on versions of the app without revocable sessions or the search by POST:
+copy ``scripts/perf/`` over the older checkout to measure the baseline. Add
+``--allow-path-change`` to compare the two searches.
 """
 
 import argparse
@@ -14,7 +23,7 @@ import json
 import statistics
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, TypeVar
@@ -22,21 +31,42 @@ from typing import Any, TypeVar
 import redis.asyncio as aioredis
 from httpx import ASGITransport, AsyncClient, HTTPError, Response
 from sqlalchemy import event, select
+from starlette.routing import NoMatchFound
 
+from app.auth import service as auth_service
 from app.auth.models import User
 from app.auth.schemas import TokenResponse
-from app.auth.service import create_access_token
 from app.config import settings
 from app.database import AsyncSessionLocal, engine
 from app.main import app
-from scripts.perf.contracts import EMPTY_BUDGET_PATH, expected_response
-from scripts.perf.seed import EMAILS, PASSWORD, check_database
+from scripts.perf.contracts import (
+    EMPTY_BUDGET_PATH,
+    MIN_SAMPLES,
+    OLD_SEARCH_PATH,
+    SEARCH_BODY,
+    SEARCH_PATH,
+    expected_response,
+    summary,
+)
+from scripts.perf.seed import EMAILS, PASSWORD, check_database, check_synthetic
 
 TODAY = date.today()
 QUARTER = f"period=quarter&date={TODAY.replace(day=1).isoformat()}"
 MONTH = f"month={TODAY.month}&year={TODAY.year}"
 
-ENDPOINTS = {
+# A path to GET, or the method, path and JSON body.
+Request = str | tuple[str, str, dict[str, Any]]
+
+
+def _search_request() -> Request:
+    try:
+        app.url_path_for("search_transactions")
+    except NoMatchFound:  # A version of the app older than the search by POST.
+        return OLD_SEARCH_PATH
+    return ("POST", SEARCH_PATH, SEARCH_BODY)
+
+
+ENDPOINTS: dict[str, Request] = {
     "me": "/auth/me",
     "profile": "/auth/profile",
     "dashboard": "/dashboard/",
@@ -44,7 +74,7 @@ ENDPOINTS = {
     "categories": "/categories/",
     "transactions": "/transactions/?page=1&page_size=20",
     "transactions_deep": "/transactions/?page=400&page_size=20",
-    "transactions_search": "/transactions/?page=1&page_size=20&search=mercadona",
+    "transactions_search": _search_request(),
     "budgets": f"/budgets/?{MONTH}",
     "budgets_copy_source": f"/budgets/copy-source?{MONTH}",
     "budgets_copy_empty": EMPTY_BUDGET_PATH,
@@ -98,13 +128,8 @@ def _before(_conn: Any, cursor: Any, *_: Any) -> None:
 def _after(_conn: Any, cursor: Any, sql: str, *_: Any) -> None:
     SQL.statements += 1
     SQL.seconds += time.perf_counter() - SQL.started.pop(id(cursor))
-    if sql.lstrip()[:6].upper() == "SELECT":
+    if sql.lstrip().upper().startswith(("SELECT", "WITH")):
         SQL.rows += max(cursor.rowcount, 0)
-
-
-def _percentile(values: Sequence[float], fraction: float) -> float:
-    ordered = sorted(values)
-    return ordered[min(int(len(ordered) * fraction), len(ordered) - 1)]
 
 
 class BenchmarkError(Exception):
@@ -114,9 +139,16 @@ class BenchmarkError(Exception):
 async def _token(email: str) -> str:
     async with AsyncSessionLocal() as db:
         user_id = await db.scalar(select(User.id).where(User.email == email))
-    if user_id is None:
-        raise BenchmarkError("Seed user missing. Run scripts.perf.seed first.")
-    return create_access_token({"sub": str(user_id)})
+        if user_id is None:
+            raise BenchmarkError("Seed user missing. Run scripts.perf.seed first.")
+        # The report saves the answers: never read a copy of real data.
+        await check_synthetic(db)
+        create_session = getattr(auth_service, "create_user_session", None)
+        if create_session is None:  # Older version of the app, without sessions.
+            return auth_service.create_access_token({"sub": str(user_id)})
+        token, _session = await create_session(db, user_id, label="perf-bench")
+        await db.commit()
+    return str(token)
 
 
 def _answer(response: Response, path: str) -> Any:
@@ -152,31 +184,39 @@ async def _samples(
     return samples
 
 
-async def _measure(client: AsyncClient, path: str, repeat: int) -> dict[str, Any]:
-    result: dict[str, Any] = {"path": path}
+async def _measure(
+    client: AsyncClient, request: Request, repeat: int
+) -> dict[str, Any]:
+    method, path, body = ("GET", request, None) if isinstance(request, str) else request
+    result: dict[str, Any] = {"method": method, "path": path, "body": body}
 
-    async def sample() -> float:
+    async def sample() -> tuple[float, int, int, float]:
         SQL.reset()
         start = time.perf_counter()
-        response = await client.get(path)
+        if method == "POST":
+            response = await client.post(path, json=body)
+        else:
+            response = await client.get(path)
         elapsed = (time.perf_counter() - start) * 1000
         result.update(
             status=response.status_code,
             bytes=len(response.content),
             answer=_answer(response, path),
         )
-        return elapsed
+        return round(elapsed, 3), SQL.statements, SQL.rows, SQL.seconds * 1000
 
     label = path.partition("?")[0]
     await _samples(f"{label} warm-up", 1, sample)
-    times = await _samples(label, repeat, sample)
+    times, statements, rows, sql_ms = zip(
+        *await _samples(label, repeat, sample), strict=True
+    )
     return {
         **result,
-        "p50_ms": round(statistics.median(times), 2),
-        "p95_ms": round(_percentile(times, 0.95), 2),
-        "sql": SQL.statements,
-        "rows": SQL.rows,
-        "sql_ms": round(SQL.seconds * 1000, 2),
+        **summary(times),
+        "sql": max(statements),
+        "rows": max(rows),
+        "sql_ms": round(statistics.median(sql_ms), 2),
+        "samples_ms": times,
     }
 
 
@@ -223,13 +263,19 @@ async def _login_stall(client: AsyncClient) -> dict[str, float]:
 async def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--repeat", type=int, default=25)
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=MIN_SAMPLES,
+        help="Samples of each endpoint (default: %(default)s, the least that "
+        "compare --check-limits accepts)",
+    )
     parser.add_argument("--only", default="", help="Substring of endpoint names")
     parser.add_argument("--redis", action="store_true")
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be positive")
-    selected = {name: path for name, path in ENDPOINTS.items() if args.only in name}
+    selected = {name: spec for name, spec in ENDPOINTS.items() if args.only in name}
     if not selected:
         parser.error("--only matched no endpoints")
     check_database()
@@ -249,8 +295,8 @@ async def main() -> None:
             base_url="http://perf/api/v1",
             headers={"Authorization": f"Bearer {await _token(EMAILS[0])}"},
         ) as client:
-            for name, path in selected.items():
-                results[name] = await _measure(client, path, args.repeat)
+            for name, spec in selected.items():
+                results[name] = await _measure(client, spec, args.repeat)
             stalls = await _samples("login", 5, lambda: _login_stall(client))
     except BenchmarkError as exc:
         parser.exit(1, f"Benchmark failed: {exc}\n")
@@ -261,11 +307,13 @@ async def main() -> None:
         await engine.dispose()
 
     print(
-        f"{'endpoint':30}{'http':>5}{'p50':>9}{'p95':>9}{'sql':>5}{'rows':>7}{'KiB':>8}"
+        f"{'endpoint':30}{'http':>5}{'n':>6}{'p50 ms':>9}{'p95 ms':>9}"
+        f"{'sql':>5}{'rows':>7}{'KiB':>8}"
     )
     for name, r in results.items():
         print(
-            f"{name:30}{r['status']:>5}{r['p50_ms']:>9}{r['p95_ms']:>9}"
+            f"{name:30}{r['status']:>5}{len(r['samples_ms']):>6}"
+            f"{r['p50_ms']:>9}{r['p95_ms']:>9}"
             f"{r['sql']:>5}{r['rows']:>7}{r['bytes'] / 1024:>8.1f}"
         )
     login = {

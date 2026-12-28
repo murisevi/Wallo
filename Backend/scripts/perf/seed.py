@@ -12,6 +12,8 @@ from decimal import Decimal
 
 from cryptography.fernet import Fernet
 from sqlalchemy import insert, select
+from sqlalchemy.engine import make_url
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
 from app.auth.service import hash_password
@@ -54,9 +56,28 @@ INCOME = {
 
 
 def check_database() -> None:
-    name = settings.database_url.rsplit("/", 1)[-1].split("?")[0]
+    url = make_url(settings.database_url)
+    # A "database" in the query replaces the one in the path.
+    name = str(url.query.get("database", url.database))
     if not name.endswith("_perf"):
         raise SystemExit(f"Refusing to write to '{name}': its name must end in _perf")
+
+
+async def check_synthetic(db: AsyncSession) -> None:
+    """Refuse a database with anything else, such as a renamed copy of a real one."""
+    emails = await db.scalars(select(User.email))
+    # bench_sync.py works on "bench-..." users, left behind if it is interrupted.
+    unknown = any(
+        email not in EMAILS
+        and not (email.startswith("bench-") and email.endswith("@example.com"))
+        for email in emails
+    )
+    # Neither script links a bank: only a real consent has a session.
+    linked = await db.scalar(
+        select(BankConnection.id).where(BankConnection.session_id.is_not(None)).limit(1)
+    )
+    if unknown or linked is not None:
+        raise SystemExit("Refusing to read data that scripts.perf.seed did not create")
 
 
 def _transactions(
