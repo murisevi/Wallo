@@ -29,7 +29,7 @@ const SECTIONS: Record<string, (queryClient: QueryClient) => void> = {
   },
   '/settings': (client) => {
     void client.prefetchQuery(queries.profile());
-    void client.prefetchQuery(queries.connections());
+    void client.prefetchQuery(queries.allConnections());
   },
 };
 

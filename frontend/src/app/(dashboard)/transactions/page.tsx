@@ -231,9 +231,9 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
     <div
       ref={overlayRef}
       onClick={handleOverlayClick}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 backdrop-blur-sm"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+      <div className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
         {/* Header */}
         <div className="mb-4 flex items-start justify-between">
           <div>

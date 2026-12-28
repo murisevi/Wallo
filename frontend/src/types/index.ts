@@ -111,7 +111,7 @@ export interface RecurringCharge {
   amount: string;
   currency: string;
   periodicity: 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
-  status: 'possible' | 'confirmed' | 'dismissed';
+  status: 'possible' | 'confirmed' | 'dismissed' | 'suspended';
   user_confirmed: boolean;
   occurrence_count: number;
   /** ISO date string */
@@ -161,4 +161,5 @@ export interface BankInstitution {
 export interface ConnectBankResponse {
   url: string;
   authorization_id: string;
+  state: string;
 }

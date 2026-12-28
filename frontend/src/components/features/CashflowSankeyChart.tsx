@@ -283,13 +283,14 @@ export default function CashflowSankeyChart({ data }: Props) {
   // Compute d3-sankey layout
   useEffect(() => {
     if (!graph) {
-      setLayout(null);
       return;
     }
 
+    let cancelled = false;
     const margin = compact ? 0 : H_MARGIN;
 
     import('d3-sankey').then((d3s: D3SankeyModule) => {
+      if (cancelled) return;
       const colorMap = new Map(graph.nodes.map((n) => [n.id, n.color]));
       const columnMap = new Map(graph.nodes.map((n) => [n.id, n.column]));
 
@@ -328,8 +329,11 @@ export default function CashflowSankeyChart({ data }: Props) {
         ]);
 
       const computed = sankeyLayout({ nodes, links: validLinks });
-      setLayout(computed as LayoutGraph);
+      if (!cancelled) setLayout(computed as LayoutGraph);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [graph, svgWidth, HEIGHT, compact]);
 
   if (!graph) {

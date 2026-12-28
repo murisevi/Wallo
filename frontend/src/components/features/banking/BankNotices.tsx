@@ -36,7 +36,7 @@ export function BankNotices() {
       ))}
       {renew.isError && (
         <p className="px-5 text-xs text-red-600">
-          No se pudo abrir la página del banco. Inténtalo de nuevo.
+          No se pudo abrir la página del banco. {renew.error.message}
         </p>
       )}
     </div>

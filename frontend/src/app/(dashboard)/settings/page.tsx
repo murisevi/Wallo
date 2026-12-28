@@ -1,18 +1,36 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { ChevronDown, Loader2, Plus, X, Check } from 'lucide-react';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  Check,
+  ChevronDown,
+  Download,
+  Loader2,
+  LogOut,
+  Plus,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useProfile, useUpdateProfile } from '@/hooks/useProfile';
-import {
-  useConnections,
-  useDisconnectBank,
-  useRenewConsent,
-} from '@/hooks/useConnections';
+import { useAllConnections, useDisconnectBank, useRenewConsent } from '@/hooks/useConnections';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
+import { BankClosures } from '@/components/features/banking/BankClosures';
 import { BankPicker } from '@/components/features/banking/BankPicker';
+import { DisconnectedBanks } from '@/components/features/banking/DisconnectedBanks';
 import { Toast } from '@/components/features/Toast';
+import { authApi, bankingApi } from '@/lib/api';
+import { normalizeBankSearch } from '@/lib/countries';
 import { formatDate, relativeTime } from '@/lib/format';
+import {
+  MAX_PASSWORD_BYTES,
+  MIN_PASSWORD_CHARS,
+  measurePassword,
+  passwordProblem,
+} from '@/lib/password';
+import { queries } from '@/lib/queries';
 import type { BankConnection } from '@/types/settings';
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -38,7 +56,7 @@ function SectionCard({ title, children }: { title: string; children: React.React
 function AddBankModal({ onClose }: { onClose: () => void }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white shadow-2xl">
+      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
           <h3 className="text-base font-bold text-[#1a1a1a]">Añadir banco</h3>
           <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
@@ -47,49 +65,80 @@ function AddBankModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="px-6 py-4">
-          <BankPicker
-            variant="list"
-            // Store where to return after the OAuth callback finishes.
-            // The registered redirect_url in Enable Banking must be /banking/callback —
-            // we use sessionStorage so that callback can redirect back here.
-            onBeforeConnect={() => sessionStorage.setItem('wallo:banking_return_to', '/settings')}
-            onConnectError={() => sessionStorage.removeItem('wallo:banking_return_to')}
-          />
+          <BankPicker variant="list" returnTo="/settings" />
         </div>
       </div>
     </div>
   );
 }
 
-// ─── Disconnect Confirm Modal ────────────────────────────────────────────────
+// ─── Disconnect Confirm Modal (T3.5) ─────────────────────────────────────────
 
 function DisconnectModal({
   connection,
   onConfirm,
+  onDownloadCsv,
   onCancel,
   isPending,
+  isExporting,
 }: {
   connection: BankConnection;
   onConfirm: () => void;
+  onDownloadCsv: () => void;
   onCancel: () => void;
   isPending: boolean;
+  isExporting: boolean;
 }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
-        <h3 className="text-base font-bold text-[#1a1a1a]">Desvincular banco</h3>
-        <p className="mt-2 text-sm text-gray-500">
-          ¿Seguro que quieres desvincular <strong>{connection.bank_name}</strong>? Tus transacciones
-          históricas se conservarán.
+      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+        <h3 className="text-base font-bold text-[#1a1a1a]">
+          Desvincular {connection.bank_name}
+        </h3>
+        <p className="mt-1.5 text-xs text-gray-500">
+          Esta acción separa tres efectos para que sepas exactamente qué cambia:
         </p>
-        <div className="mt-5 flex gap-3">
+
+        <ul className="mt-4 space-y-2.5 text-xs leading-relaxed text-[#303333]">
+          <li className="rounded-xl bg-[#FAFAFA] p-3">
+            <span className="font-semibold">1. Desconexión local:</span> se detienen nuevas
+            descargas, se descartan respuestas tardías y las cuentas y cargos exclusivos de este
+            banco dejan de mostrarse en tus vistas activas. Tus demás bancos no cambian.
+          </li>
+          <li className="rounded-xl bg-[#FAFAFA] p-3">
+            <span className="font-semibold">2. Cierre de sesión externo:</span> Wallo solicitará
+            a Enable Banking el cierre de la sesión (con reintentos en segundo plano si falla).
+            Esto <strong>no revoca automáticamente el consentimiento PSD2 en tu banco</strong>;
+            comprueba o retira el permiso en la banca online o app de tu entidad.
+          </li>
+          <li className="rounded-xl bg-[#FAFAFA] p-3">
+            <span className="font-semibold">3. Historial conservado:</span> tus movimientos
+            históricos se conservan fuera de las vistas activas para poder descargarlos en CSV o
+            reactivarlos si reconectas el banco. El borrado permanente del historial todavía no
+            está disponible.
+          </li>
+        </ul>
+
+        <button
+          type="button"
+          onClick={onDownloadCsv}
+          disabled={isExporting}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 py-2 text-xs font-semibold text-[#0060ad] hover:bg-gray-50 disabled:opacity-60 transition-colors"
+        >
+          {isExporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+          Descargar copia privada del historial (CSV)
+        </button>
+
+        <div className="mt-4 flex gap-3">
           <button
+            type="button"
             onClick={onCancel}
             className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors"
           >
             Cancelar
           </button>
           <button
+            type="button"
             onClick={onConfirm}
             disabled={isPending}
             className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60 transition-colors"
@@ -119,43 +168,58 @@ function SkeletonSection({ className = '' }: { className?: string }) {
 // ─── Main Page ───────────────────────────────────────────────────────────────
 
 export default function SettingsPage() {
-  const { logout } = useAuth();
+  const { logout, leave, changePassword } = useAuth();
 
   // Profile
   const { data: profile, isLoading: profileLoading } = useProfile();
   const updateProfile = useUpdateProfile();
 
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [currency, setCurrency] = useState<'EUR' | 'USD' | 'GBP'>('EUR');
+  const [draftFullName, setDraftFullName] = useState<string | null>(null);
+  const [draftCurrency, setDraftCurrency] = useState<'EUR' | 'USD' | 'GBP' | null>(null);
 
-  useEffect(() => {
-    if (profile) {
-      setFullName(profile.full_name);
-      setEmail(profile.email);
-      setCurrency(profile.currency);
-    }
-  }, [profile]);
+  const fullName = draftFullName ?? profile?.full_name ?? '';
+  const email = profile?.email ?? '';
+  const currency = draftCurrency ?? profile?.currency ?? 'EUR';
 
-  // Connections
+  // Connections, also the disconnected ones that keep their history (T3.5)
   const {
-    data: connections,
+    data: allConnections,
     isLoading: connectionsLoading,
     isError: connectionsFailed,
     refetch: refetchConnections,
-  } = useConnections();
+  } = useAllConnections();
+  const connections = allConnections?.filter((bank) => bank.status !== 'disconnected');
+  const disconnected = allConnections?.filter((bank) => bank.status === 'disconnected') ?? [];
   const disconnectBank = useDisconnectBank();
   const renewConsent = useRenewConsent('/settings');
+
+  // Sessions & password rotation (T3.6)
+  const {
+    data: activeSessions,
+    isLoading: sessionsLoading,
+    isError: sessionsFailed,
+    refetch: refetchSessions,
+  } = useQuery(queries.sessions());
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [changingPassword, setChangingPassword] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokingAll, setRevokingAll] = useState(false);
 
   // UI state
   const [showAddBank, setShowAddBank] = useState(false);
   const [disconnectTarget, setDisconnectTarget] = useState<BankConnection | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
+  const [lastDisconnectNotice, setLastDisconnectNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const newPwSize = measurePassword(newPassword);
+  const newPwProblem = passwordProblem(newPassword);
+
   function showToast(message: string, type: 'success' | 'error') {
     setToast({ message, type });
-    setTimeout(() => setToast(null), 3500);
+    setTimeout(() => setToast(null), 4000);
   }
 
   async function handleSaveProfile() {
@@ -163,7 +227,6 @@ export default function SettingsPage() {
     try {
       await updateProfile.mutateAsync({
         full_name: fullName,
-        email,
         currency,
       });
       showToast('Perfil actualizado correctamente', 'success');
@@ -176,19 +239,101 @@ export default function SettingsPage() {
 
   function handleRenew(connection: BankConnection) {
     renewConsent.mutate(connection, {
-      onError: () => showToast('No se pudo abrir la página del banco', 'error'),
+      onError: (err) => showToast(`No se pudo abrir la página del banco. ${err.message}`, 'error'),
     });
+  }
+
+  async function handleDownloadConnectionCsv(connection: BankConnection) {
+    setExportingId(connection.id);
+    try {
+      const blob = await bankingApi.exportConnectionCsv(connection.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const bank = normalizeBankSearch(connection.bank_name).replace(/[^a-z0-9]+/g, '-');
+      link.download = `wallo-${bank}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showToast('Historial descargado en CSV', 'success');
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo descargar el historial CSV',
+        'error',
+      );
+    } finally {
+      setExportingId(null);
+    }
   }
 
   async function handleDisconnect() {
     if (!disconnectTarget) return;
     try {
-      await disconnectBank.mutateAsync(disconnectTarget.id);
-      showToast('Banco desvinculado correctamente', 'success');
+      const result = await disconnectBank.mutateAsync(disconnectTarget.id);
+      setLastDisconnectNotice(result.bank_consent_notice);
+      const suffix =
+        result.external_closure_status === 'pending'
+          ? ' (cierre externo en cola)'
+          : result.external_closure_status === 'closed'
+            ? ' (sesión cerrada en proveedor)'
+            : '';
+      showToast(`Banco desvinculado localmente${suffix}`, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Error al desvincular el banco', 'error');
     } finally {
       setDisconnectTarget(null);
+    }
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!currentPassword || newPwProblem) return;
+    setChangingPassword(true);
+    try {
+      await changePassword(currentPassword, newPassword);
+      setCurrentPassword('');
+      setNewPassword('');
+      showToast('Contraseña actualizada. Las demás sesiones han sido cerradas.', 'success');
+    } catch (err) {
+      // Keep user input on recoverable errors so they can fix without retyping.
+      showToast(
+        err instanceof Error ? err.message : 'No se pudo actualizar la contraseña.',
+        'error',
+      );
+    } finally {
+      setChangingPassword(false);
+    }
+  }
+
+  async function handleRevokeSession(sessionId: string, isCurrent: boolean) {
+    setRevokingId(sessionId);
+    try {
+      await authApi.revokeSession(sessionId);
+      if (isCurrent) {
+        leave();
+        return;
+      }
+      await refetchSessions();
+      showToast('Sesión revocada correctamente', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo revocar la sesión', 'error');
+    } finally {
+      setRevokingId(null);
+    }
+  }
+
+  async function handleRevokeAllSessions() {
+    setRevokingAll(true);
+    try {
+      await authApi.revokeAllSessions();
+      leave();
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : 'No se pudieron cerrar todas las sesiones',
+        'error',
+      );
+      setRevokingAll(false);
     }
   }
 
@@ -197,7 +342,7 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-extrabold tracking-tight text-[#303333]">Configuración</h1>
         <p className="mt-1 text-sm text-[#5d605f]">
-          Gestiona tu perfil y tus bancos conectados.
+          Gestiona tu perfil, tus bancos conectados y tus sesiones activas.
         </p>
       </div>
 
@@ -215,22 +360,26 @@ export default function SettingsPage() {
                 <input
                   type="text"
                   value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
+                  onChange={(e) => setDraftFullName(e.target.value)}
                   className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
                   placeholder="Tu nombre"
                 />
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-gray-500 uppercase tracking-wide">
-                  Email
+                  Correo electrónico
                 </label>
                 <input
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
-                  placeholder="tu@email.com"
+                  readOnly
+                  aria-readonly="true"
+                  className="w-full cursor-not-allowed rounded-xl bg-[#F5F5F5]/70 px-4 py-2.5 text-sm text-gray-500 outline-none"
                 />
+                <p className="mt-1 text-[11px] text-gray-400">
+                  Es el que usas para entrar. Wallo no ha verificado que te pertenezca, y para
+                  cambiarlo hace falta un canal de verificación configurado.
+                </p>
               </div>
             </div>
 
@@ -241,14 +390,17 @@ export default function SettingsPage() {
               <div className="relative">
                 <select
                   value={currency}
-                  onChange={(e) => setCurrency(e.target.value as 'EUR' | 'USD' | 'GBP')}
+                  onChange={(e) => setDraftCurrency(e.target.value as 'EUR' | 'USD' | 'GBP')}
                   className="w-full appearance-none rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
                 >
                   <option value="EUR">EUR — Euro</option>
                   <option value="USD">USD — Dólar estadounidense</option>
                   <option value="GBP">GBP — Libra esterlina</option>
                 </select>
-                <ChevronDown size={14} className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-gray-400" />
+                <ChevronDown
+                  size={14}
+                  className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-gray-400"
+                />
               </div>
             </div>
 
@@ -272,6 +424,22 @@ export default function SettingsPage() {
       ) : (
         <SectionCard title="Cuentas Conectadas">
           <div className="space-y-3">
+            {lastDisconnectNotice && (
+              <div className="flex items-start justify-between gap-3 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
+                <p>{lastDisconnectNotice}</p>
+                <button
+                  type="button"
+                  onClick={() => setLastDisconnectNotice(null)}
+                  className="shrink-0 text-amber-700 hover:text-amber-900"
+                  aria-label="Cerrar aviso"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            <BankClosures connections={allConnections ?? []} />
+
             {!connections && connectionsFailed ? (
               <div className="py-4 text-center">
                 <p className="text-sm font-medium text-red-600">
@@ -345,8 +513,17 @@ export default function SettingsPage() {
                             : `Última vez: ${relativeTime(conn.last_synced_at)}`}
                       </span>
 
-                      <div className="flex shrink-0 gap-4">
+                      <div className="flex shrink-0 gap-3">
                         <button
+                          type="button"
+                          onClick={() => handleDownloadConnectionCsv(conn)}
+                          disabled={exportingId === conn.id}
+                          className="text-xs font-semibold text-gray-600 hover:underline disabled:opacity-50"
+                        >
+                          CSV
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleRenew(conn)}
                           disabled={renewConsent.isPending}
                           className="text-xs font-semibold text-[#0060ad] hover:underline disabled:opacity-50"
@@ -354,8 +531,9 @@ export default function SettingsPage() {
                           Renovar
                         </button>
                         <button
+                          type="button"
                           onClick={() => setDisconnectTarget(conn)}
-                          className="text-xs font-semibold text-[#0060ad] hover:underline"
+                          className="text-xs font-semibold text-red-600 hover:underline"
                         >
                           Desvincular
                         </button>
@@ -373,11 +551,131 @@ export default function SettingsPage() {
               <Plus size={15} />
               Añadir banco
             </button>
+
+            <DisconnectedBanks
+              connections={disconnected}
+              exportingId={exportingId}
+              onDownload={handleDownloadConnectionCsv}
+            />
           </div>
         </SectionCard>
       )}
 
-      {/* ── 3. Sesión ───────────────────────────────────────────────────────── */}
+      {/* ── 3. Seguridad y sesiones (T3.6) ─────────────────────────────────── */}
+      <SectionCard title="Seguridad y sesiones">
+        <div className="space-y-6">
+          {/* Password rotation */}
+          <form onSubmit={handleChangePassword} className="space-y-3">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+              <ShieldCheck size={14} className="text-[#0060ad]" />
+              <span>Cambiar contraseña</span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder="Contraseña actual"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={`Nueva contraseña (mín. ${MIN_PASSWORD_CHARS} caracteres)`}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
+              <span>
+                {newPwSize.chars}/{MIN_PASSWORD_CHARS} caracteres · {newPwSize.bytes}/
+                {MAX_PASSWORD_BYTES} bytes UTF-8
+                {newPwSize.bytes > MAX_PASSWORD_BYTES && ' (excede el límite)'}
+              </span>
+              <button
+                type="submit"
+                disabled={changingPassword || !currentPassword || newPwProblem !== null}
+                className="rounded-xl bg-[#0060ad] px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 transition-all"
+              >
+                {changingPassword ? 'Actualizando…' : 'Actualizar contraseña'}
+              </button>
+            </div>
+          </form>
+
+          {/* Active sessions */}
+          <div className="border-t border-gray-100 pt-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">
+                Sesiones activas
+              </h3>
+              <button
+                type="button"
+                onClick={handleRevokeAllSessions}
+                disabled={revokingAll}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-red-600 hover:underline disabled:opacity-50"
+              >
+                <LogOut size={13} />
+                {revokingAll ? 'Cerrando…' : 'Cerrar todas las sesiones'}
+              </button>
+            </div>
+
+            {sessionsLoading ? (
+              <div className="h-12 animate-pulse rounded-xl bg-gray-100" />
+            ) : sessionsFailed ? (
+              <div className="rounded-xl bg-[#FAFAFA] px-4 py-3 text-center">
+                <p className="text-xs text-gray-500">
+                  No se pudieron cargar las sesiones activas.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => refetchSessions()}
+                  className="mt-1.5 text-xs font-semibold text-[#0060ad] hover:underline"
+                >
+                  Reintentar
+                </button>
+              </div>
+            ) : (activeSessions ?? []).length === 0 ? (
+              <p className="text-xs text-gray-400">No se encontraron sesiones activas.</p>
+            ) : (
+              <div className="space-y-2">
+                {(activeSessions ?? []).map((sess) => (
+                  <div
+                    key={sess.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-100 bg-[#FAFAFA] px-4 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-semibold text-[#1a1a1a]">
+                        {sess.label || 'Sesión de navegador'}
+                        {sess.is_current && (
+                          <span className="ml-2 rounded-full bg-green-50 px-2 py-0.5 text-[10px] font-semibold text-green-700">
+                            Actual
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-[11px] text-gray-400">
+                        Iniciada {relativeTime(sess.created_at)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRevokeSession(sess.id, sess.is_current)}
+                      disabled={revokingId === sess.id}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 hover:underline disabled:opacity-50"
+                    >
+                      <Trash2 size={12} />
+                      {sess.is_current ? 'Salir' : 'Revocar'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </SectionCard>
+
+      {/* ── 4. Sesión ───────────────────────────────────────────────────────── */}
       <SectionCard title="Sesión">
         <button
           onClick={logout}
@@ -394,8 +692,10 @@ export default function SettingsPage() {
         <DisconnectModal
           connection={disconnectTarget}
           onConfirm={handleDisconnect}
+          onDownloadCsv={() => handleDownloadConnectionCsv(disconnectTarget)}
           onCancel={() => setDisconnectTarget(null)}
           isPending={disconnectBank.isPending}
+          isExporting={exportingId === disconnectTarget.id}
         />
       )}
 

@@ -6,7 +6,7 @@ import { useAuth } from '@/providers/auth-provider';
 import { ApiError, NetworkError } from '@/lib/api';
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { login, signOutUnconfirmed } = useAuth();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
@@ -41,6 +41,17 @@ export default function LoginPage() {
           <p className="text-3xl font-extrabold tracking-tight text-[#0060ad]">Wallo</p>
           <p className="mt-1 text-sm text-[#5d605f]">Tus finanzas, bajo control.</p>
         </div>
+
+        {signOutUnconfirmed && (
+          <div
+            role="status"
+            className="mb-5 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            Has salido en este navegador, pero no hemos podido confirmar con el servidor el cierre
+            de la sesión. Cuando vuelvas a entrar, revisa las sesiones activas en Configuración y
+            revoca la que no necesites.
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-5">
           {error && (

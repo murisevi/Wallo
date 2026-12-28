@@ -16,6 +16,7 @@ export interface BankNotice {
 /** What the user should know about a connection, or null if everything is fine. */
 export function bankNotice(connection: BankConnection, now = Date.now()): BankNotice | null {
   const { bank_name: bank, session_valid_until: until } = connection;
+  if (connection.status === 'disconnected') return null;
   if (connection.status === 'expired') {
     return {
       connection,

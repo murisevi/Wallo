@@ -70,7 +70,7 @@ export function EditGoalModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white shadow-xl">
+      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-[#f3f4f3] px-5 py-4">
           <h2 className="font-semibold text-[#303333]">Editar objetivo</h2>
           <button onClick={onCancel} className="text-[#9ca3af] hover:text-[#5d605f]">
@@ -130,7 +130,7 @@ export function EditGoalModal({
           </div>
           <div>
             <label className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</label>
-            <div className="grid grid-cols-10 gap-1">
+            <div className="grid grid-cols-7 gap-1 sm:grid-cols-10">
               {ICONS.map(({ name: n, Icon }) => (
                 <button
                   key={n}

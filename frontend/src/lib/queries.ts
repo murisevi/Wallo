@@ -5,12 +5,15 @@
 import { keepPreviousData, queryOptions } from '@tanstack/react-query';
 import {
   api,
+  authApi,
+  bankingApi,
   budgetApi,
   categoryApi,
   goalsApi,
   investmentsApi,
   recurringApi,
 } from '@/lib/api';
+import { closuresPollDelay } from '@/lib/bank-closures';
 import type { AccountSummary, BankInstitution, Dashboard, TransactionList } from '@/types';
 import type { GoalStatus } from '@/types/goals';
 import type { InvestmentPeriod } from '@/types/investments';
@@ -57,10 +60,26 @@ export const queries = {
     }),
 
   transactions: (filters: TransactionFilters = {}) => {
-    const params = transactionParams(filters);
+    const trimmedSearch = filters.search?.trim() ?? '';
+    const params = transactionParams({ ...filters, search: undefined });
+    const body = trimmedSearch
+      ? {
+          page: filters.page ?? 1,
+          page_size: filters.pageSize ?? 20,
+          account_id: filters.accountId || null,
+          search: trimmedSearch,
+          date_from: filters.dateFrom || null,
+          date_to: filters.dateTo || null,
+          category_id: filters.categoryId || null,
+        }
+      : null;
+    const cacheKey = body ? `search:${JSON.stringify(body)}` : params;
     return queryOptions({
-      queryKey: ['transactions', params],
-      queryFn: ({ signal }) => api.get<TransactionList>(`/transactions/?${params}`, { signal }),
+      queryKey: ['transactions', cacheKey],
+      queryFn: ({ signal }) =>
+        body
+          ? api.post<TransactionList>('/transactions/search', body, { signal })
+          : api.get<TransactionList>(`/transactions/?${params}`, { signal }),
       staleTime: MINUTE_MS,
       placeholderData: keepPreviousData,
     });
@@ -142,6 +161,14 @@ export const queries = {
       placeholderData: keepPreviousData,
     }),
 
+  // ─── Access ────────────────────────────────────────────────────────────────
+
+  registration: () =>
+    queryOptions({
+      queryKey: ['registration'],
+      queryFn: ({ signal }) => authApi.status({ signal }),
+    }),
+
   // ─── Settings ──────────────────────────────────────────────────────────────
 
   profile: () =>
@@ -154,6 +181,27 @@ export const queries = {
     queryOptions({
       queryKey: ['connections'],
       queryFn: ({ signal }) => api.get<BankConnection[]>('/banking/connections', { signal }),
+    }),
+
+  /** Also the disconnected ones whose history can still be downloaded. */
+  allConnections: () =>
+    queryOptions({
+      queryKey: ['connections', 'with-disconnected'],
+      queryFn: ({ signal }) =>
+        api.get<BankConnection[]>('/banking/connections?include_disconnected=true', { signal }),
+    }),
+
+  closures: () =>
+    queryOptions({
+      queryKey: ['closures'],
+      queryFn: ({ signal }) => bankingApi.listClosures({ signal }),
+      refetchInterval: ({ state }) => closuresPollDelay(state.data),
+    }),
+
+  sessions: () =>
+    queryOptions({
+      queryKey: ['sessions'],
+      queryFn: ({ signal }) => authApi.listSessions({ signal }),
     }),
 
   institutions: (country: string) => {

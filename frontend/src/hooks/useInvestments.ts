@@ -3,9 +3,10 @@
 
 import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { investmentsApi } from '@/lib/api';
-import { invalidateInvestments, setInvestmentConnection } from '@/lib/invalidation';
+import { investmentsApi, mayHaveHappened } from '@/lib/api';
+import { forgetBrokerData, invalidateInvestments, startBrokerChange } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
+import { tellOtherTabs } from '@/lib/tabs';
 import type {
   InvestmentConnectionCreate,
   InvestmentConnectionUpdate,
@@ -44,9 +45,9 @@ export function useConnectBroker() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (data: InvestmentConnectionCreate) => investmentsApi.connect(data),
-    onSuccess: (connection) => {
-      setInvestmentConnection(queryClient, connection);
-      void invalidateInvestments(queryClient);
+    onMutate: () => startBrokerChange(queryClient),
+    onSuccess: (connection, _data, publish) => {
+      if (publish(connection)) void invalidateInvestments(queryClient);
     },
   });
 }
@@ -56,8 +57,9 @@ export function useUpdateConnection() {
   return useMutation({
     mutationFn: (data: InvestmentConnectionUpdate) =>
       investmentsApi.updateConnection(data),
-    onSuccess: (connection) => {
-      setInvestmentConnection(queryClient, connection);
+    onMutate: () => startBrokerChange(queryClient),
+    onSuccess: (connection, _data, publish) => {
+      if (!publish(connection)) return;
       void queryClient.invalidateQueries({
         queryKey: queries.investmentInsights().queryKey,
       });
@@ -69,7 +71,16 @@ export function useDisconnectBroker() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => investmentsApi.disconnect(),
-    onSuccess: () => setInvestmentConnection(queryClient, null),
+    onMutate: () => startBrokerChange(queryClient),
+    onSuccess: (_answer, _data, publish) => {
+      publish(null);
+      tellOtherTabs('broker-disconnected');
+    },
+    onError: (error) => {
+      if (!mayHaveHappened(error)) return;
+      void forgetBrokerData(queryClient);
+      tellOtherTabs('broker-disconnected');
+    },
   });
 }
 
@@ -77,7 +88,10 @@ export function useSyncInvestments() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => investmentsApi.sync(),
-    onSuccess: (connection) => setInvestmentConnection(queryClient, connection),
+    onMutate: () => startBrokerChange(queryClient),
+    onSuccess: (connection, _data, publish) => {
+      publish(connection);
+    },
   });
 }
 

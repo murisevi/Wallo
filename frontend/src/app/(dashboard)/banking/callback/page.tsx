@@ -1,23 +1,12 @@
 ﻿'use client';
 
-import { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
 import { CheckCircle, ExternalLink, Loader2, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useBankCallback } from '@/hooks/useBankCallback';
 import { ENABLE_BANKING_CP_URL } from '@/lib/countries';
 
-/** Back to the page that started the connection (e.g. /settings), or to the dashboard. */
-function returnDestination(): string {
-  const returnTo = sessionStorage.getItem('wallo:banking_return_to') ?? '/dashboard';
-  sessionStorage.removeItem('wallo:banking_return_to');
-  return `${returnTo}?connected=1`;
-}
-
-// useSearchParams must be inside a Suspense boundary in Next.js 14.
 function CallbackContent() {
-  const code = useSearchParams().get('code');
-  const { status, errorMsg, noAccounts } = useBankCallback(code, returnDestination);
+  const { status, errorMsg, noAccounts } = useBankCallback();
 
   if (status === 'loading') {
     return (
@@ -79,15 +68,7 @@ export default function CallbackPage() {
   return (
     <div className="mx-auto max-w-md">
       <div className="overflow-hidden rounded-3xl bg-white shadow-card-lg">
-        <Suspense
-          fallback={
-            <div className="flex flex-col items-center gap-4 py-16">
-              <Loader2 size={44} className="animate-spin text-amber-500" />
-            </div>
-          }
-        >
-          <CallbackContent />
-        </Suspense>
+        <CallbackContent />
       </div>
     </div>
   );

@@ -12,10 +12,18 @@ import {
 } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { authApi, SessionChangedError, ApiError, UNAUTHORIZED_EVENT } from '@/lib/api';
-import { changesToken, getToken } from '@/lib/auth';
+import { authApi, SessionChangedError, ApiError } from '@/lib/api';
+import { getToken } from '@/lib/auth';
+import { clearPendingBankStates } from '@/lib/banking-state';
 import { queries } from '@/lib/queries';
-import { createAuthAttempts, endSession, startSession } from '@/lib/session';
+import {
+  createAuthAttempts,
+  endSession,
+  rotateSession,
+  signOut,
+  startSession,
+  watchSession,
+} from '@/lib/session';
 import type { User } from '@/types';
 
 /**
@@ -28,6 +36,8 @@ type AuthStatus = 'checking' | 'verifying' | 'authenticated' | 'anonymous' | 'un
 interface AuthState {
   status: AuthStatus;
   user: User | null;
+  /** The user has signed out here, but the server did not confirm that it knows. */
+  signOutUnconfirmed?: boolean;
 }
 
 interface RegisterData {
@@ -39,7 +49,12 @@ interface RegisterData {
 interface AuthContextValue extends AuthState {
   login: (email: string, password: string) => Promise<void>;
   register: (data: RegisterData) => Promise<void>;
+  /** Sign out here at once, and ask the server to revoke the session. */
   logout: () => void;
+  /** Leave a session that the server has already revoked. */
+  leave: () => void;
+  /** Every other session is closed, and this one goes on with a new token. */
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   /** Ask the server about the session again. */
   retry: () => void;
   updateUser: (changes: Partial<User>) => void;
@@ -60,6 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const verify = useCallback(async () => {
     if (!getToken()) {
       attempts.invalidate();
+      clearPendingBankStates();
       setState(ANONYMOUS);
       return;
     }
@@ -81,24 +97,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [verify]);
 
   useEffect(() => {
-    function handleUnauthorized() {
-      attempts.invalidate();
-      setState(ANONYMOUS);
-      endSession(queryClient);
-      router.replace('/login');
-    }
-    function handleStorage(event: StorageEvent) {
-      if (!changesToken(event)) return;
-      queryClient.clear();
-      setSessionKey((key) => key + 1);
-      void verify();
-    }
-    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
-    window.addEventListener('storage', handleStorage);
+    const stopWatching = watchSession(queryClient, {
+      onExpired() {
+        attempts.invalidate();
+        setState(ANONYMOUS);
+        router.replace('/login');
+      },
+      onChanged() {
+        setSessionKey((key) => key + 1);
+        void verify();
+      },
+    });
     return () => {
       attempts.invalidate();
-      window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
-      window.removeEventListener('storage', handleStorage);
+      stopWatching();
     };
   }, [attempts, queryClient, router, verify]);
 
@@ -132,9 +144,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     attempts.invalidate();
     setState(ANONYMOUS);
+    void signOut(queryClient).then((confirmed) => {
+      if (confirmed) return;
+      setState((current) =>
+        current.status === 'anonymous' ? { ...current, signOutUnconfirmed: true } : current,
+      );
+    });
+    router.push('/login');
+  }, [attempts, queryClient, router]);
+
+  const leave = useCallback(() => {
+    attempts.invalidate();
+    setState(ANONYMOUS);
     endSession(queryClient);
     router.push('/login');
   }, [attempts, queryClient, router]);
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string) => {
+      const { access_token, user } = await authApi.changePassword(currentPassword, newPassword);
+      attempts.invalidate();
+      rotateSession(queryClient, access_token);
+      setState({ status: 'authenticated', user });
+    },
+    [attempts, queryClient],
+  );
 
   const updateUser = useCallback((changes: Partial<User>) => {
     setState((current) =>
@@ -143,8 +177,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ ...state, login, register, logout, retry: verify, updateUser }),
-    [state, login, register, logout, verify, updateUser],
+    () => ({
+      ...state,
+      login,
+      register,
+      logout,
+      leave,
+      changePassword,
+      retry: verify,
+      updateUser,
+    }),
+    [state, login, register, logout, leave, changePassword, verify, updateUser],
   );
 
   return (

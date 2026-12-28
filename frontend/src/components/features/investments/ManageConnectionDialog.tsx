@@ -8,6 +8,7 @@ import {
   useUpdateConnection,
 } from '@/hooks/useInvestments';
 import type { InvestmentConnectionResponse } from '@/types/investments';
+import { BrokerDisconnectNotice } from './BrokerDisconnectNotice';
 import { formatFullDate, validateQueryId, validateToken } from './format';
 
 interface ManageConnectionDialogProps {
@@ -120,7 +121,7 @@ export function ManageConnectionDialog({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#303333]/35 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-card-lg">
+      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-card-lg">
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2
@@ -247,10 +248,7 @@ export function ManageConnectionDialog({
             </button>
           ) : (
             <div className="space-y-3">
-              <p className="text-xs leading-relaxed text-[#303333]">
-                Se borrarán de Wallo los datos de tus inversiones. Tu cuenta de
-                Interactive Brokers no cambia.
-              </p>
+              <BrokerDisconnectNotice />
               <div className="flex gap-2">
                 <button
                   type="button"

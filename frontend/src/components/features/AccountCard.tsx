@@ -9,7 +9,10 @@ interface AccountCardProps {
 
 function maskIban(iban: string | null): string {
   if (!iban) return '—';
-  return `**** ${iban.slice(-4)}`;
+  const trimmed = iban.trim();
+  if (!trimmed) return '—';
+  if (trimmed.startsWith('****')) return trimmed;
+  return `**** ${trimmed.slice(-4)}`;
 }
 
 export function AccountCard({ account, mainCurrency }: AccountCardProps) {

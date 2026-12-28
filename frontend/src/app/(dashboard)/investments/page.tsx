@@ -21,6 +21,7 @@ import { ApiError } from '@/lib/api';
 import { queries } from '@/lib/queries';
 import { preloadCharts } from '@/components/charts';
 import { ActivityTab } from '@/components/features/investments/ActivityTab';
+import { BrokerDisconnectNotice } from '@/components/features/investments/BrokerDisconnectNotice';
 import { ConnectionStatus } from '@/components/features/investments/ConnectionStatus';
 import { IncomeTab } from '@/components/features/investments/IncomeTab';
 import { OverviewTab } from '@/components/features/investments/OverviewTab';
@@ -119,7 +120,7 @@ function ErrorWithoutDataView({
       ? updateConnection.error instanceof Error
         ? updateConnection.error.message
         : 'No se pudieron validar las credenciales.'
-      : null);
+      : (disconnectBroker.error?.message ?? null));
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
@@ -241,10 +242,7 @@ function ErrorWithoutDataView({
             </button>
           ) : (
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#303333]">
-              <span>
-                Se borrarán de Wallo los datos de tus inversiones. Tu cuenta de
-                Interactive Brokers no cambia.
-              </span>
+              <BrokerDisconnectNotice />
               <button
                 type="button"
                 onClick={() => disconnectBroker.mutate()}

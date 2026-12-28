@@ -1,17 +1,12 @@
 ﻿'use client';
 
-import { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
 import { CheckCircle, ExternalLink, Loader2, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useBankCallback } from '@/hooks/useBankCallback';
 import { ENABLE_BANKING_CP_URL } from '@/lib/countries';
 
-const settingsDestination = () => '/settings?connected=1';
-
 function CallbackContent() {
-  const code = useSearchParams().get('code');
-  const { status, errorMsg, noAccounts } = useBankCallback(code, settingsDestination);
+  const { status, errorMsg, noAccounts } = useBankCallback();
 
   if (status === 'loading') {
     return (
@@ -73,15 +68,7 @@ export default function SettingsCallbackPage() {
   return (
     <div className="mx-auto max-w-md">
       <div className="overflow-hidden rounded-3xl bg-white shadow-card-lg">
-        <Suspense
-          fallback={
-            <div className="flex flex-col items-center gap-4 py-16">
-              <Loader2 size={44} className="animate-spin text-[#8B1A1A]" />
-            </div>
-          }
-        >
-          <CallbackContent />
-        </Suspense>
+        <CallbackContent />
       </div>
     </div>
   );

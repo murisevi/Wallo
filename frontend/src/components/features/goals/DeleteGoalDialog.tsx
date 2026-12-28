@@ -19,7 +19,7 @@ export function DeleteGoalDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
+      <div className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
         <h3 className="text-lg font-semibold text-[#303333]">Eliminar objetivo</h3>
         <p className="mt-2 text-sm text-[#5d605f]">
           {hasSavings

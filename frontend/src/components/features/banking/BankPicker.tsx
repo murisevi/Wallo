@@ -1,10 +1,11 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { Building2, ChevronDown, ExternalLink, Globe, Loader2, Search } from 'lucide-react';
-import Image from 'next/image';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ExternalLink, Globe, Loader2, Search } from 'lucide-react';
+import { BankLogo } from '@/components/features/banking/BankLogo';
 import { useInstitutions } from '@/hooks/useConnections';
 import { bankingApi } from '@/lib/api';
+import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
 import {
   ALL_COUNTRIES,
   DEFAULT_BANK_COUNTRY,
@@ -19,17 +20,11 @@ import type { BankInstitution } from '@/types';
 interface BankPickerProps {
   /** Layout: 'grid' for /banking/connect, 'list' for the Settings modal. */
   variant: 'grid' | 'list';
-  /** Called immediately before requesting the bank redirect URL. */
-  onBeforeConnect?: () => void;
-  /** Called if starting the bank connection fails. */
-  onConnectError?: () => void;
+  /** Where to redirect after a successful bank callback. */
+  returnTo?: BankReturnPath;
 }
 
-export function BankPicker({
-  variant,
-  onBeforeConnect,
-  onConnectError,
-}: BankPickerProps) {
+export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps) {
   const [country, setCountry] = useState<string>(DEFAULT_BANK_COUNTRY);
   const [search, setSearch] = useState('');
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
@@ -48,16 +43,22 @@ export function BankPicker({
     [institutions, search],
   );
 
+  useEffect(() => {
+    // Going back from the bank may bring this page as it was left: waiting for it.
+    function handleShow(event: PageTransitionEvent) {
+      if (event.persisted) setConnectingKey(null);
+    }
+    window.addEventListener('pageshow', handleShow);
+    return () => window.removeEventListener('pageshow', handleShow);
+  }, []);
+
   async function handleConnect(bank: BankInstitution) {
     const key = institutionKey(bank);
     setConnectingKey(key);
     setConnectError(null);
-    onBeforeConnect?.();
     try {
-      const { url } = await bankingApi.connect(bank.name, bank.country);
-      window.location.assign(url);
+      leaveForBank(await bankingApi.connect(bank.name, bank.country), returnTo);
     } catch (err) {
-      onConnectError?.();
       setConnectError(err instanceof Error ? err.message : 'Error al conectar con el banco.');
       setConnectingKey(null);
     }
@@ -191,20 +192,7 @@ export function BankPicker({
                   disabled={connectingKey !== null}
                   className="flex items-center gap-4 rounded-2xl bg-white px-5 py-4 text-left shadow-card-md transition-all hover:shadow-card-lg disabled:opacity-60"
                 >
-                  {bank.logo ? (
-                    <Image
-                      src={bank.logo}
-                      alt={bank.name}
-                      width={36}
-                      height={36}
-                      className="rounded-xl object-contain"
-                      unoptimized
-                    />
-                  ) : (
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#f3f4f3]">
-                      <Building2 size={16} className="text-[#5d605f]" />
-                    </div>
-                  )}
+                  <BankLogo logo={bank.logo} size={36} />
 
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-bold text-[#303333]">{bank.name}</p>
@@ -237,20 +225,7 @@ export function BankPicker({
                   disabled={connectingKey !== null}
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-[#F5F5F5] disabled:opacity-60 transition-colors"
                 >
-                  {bank.logo ? (
-                    <Image
-                      src={bank.logo}
-                      alt={bank.name}
-                      width={28}
-                      height={28}
-                      className="rounded-lg object-contain"
-                      unoptimized
-                    />
-                  ) : (
-                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#F5F5F5]">
-                      <Building2 size={14} className="text-gray-400" />
-                    </div>
-                  )}
+                  <BankLogo logo={bank.logo} size={28} />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-[#1a1a1a]">
                     {bank.name}
                   </span>

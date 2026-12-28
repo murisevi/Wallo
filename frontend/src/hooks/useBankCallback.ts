@@ -1,55 +1,40 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
-import { invalidateAfter } from '@/lib/invalidation';
-import type { BankAccount } from '@/types';
-
-type CallbackStatus = 'loading' | 'success' | 'error';
+import { finishBankCallback, type BankCallbackResult } from '@/lib/bank-callback';
+import { useAuth } from '@/providers/auth-provider';
 
 /**
- * Finish the connection with the code that the bank sent back, and open the page that
- * `destination` returns. That page confirms the connection (see BankConnectedToast).
+ * Finish the connection with what the bank sent back, and return to the page it was
+ * started from. The code and the state are no longer in the address: see
+ * lib/banking-state.ts.
  */
-export function useBankCallback(code: string | null, destination: () => string) {
+export function useBankCallback() {
+  const { status: session } = useAuth();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<CallbackStatus>(code ? 'loading' : 'error');
-  const [noAccounts, setNoAccounts] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(
-    code ? null : 'No se recibió el código de autorización del banco.',
-  );
-  // The code works only once, even if React mounts the effect twice.
-  const called = useRef(false);
+  const [result, setResult] = useState<BankCallbackResult | null>(null);
 
   useEffect(() => {
-    if (!code || called.current) return;
-    called.current = true;
+    // The code works only once. If the server cannot be reached now, it waits for the
+    // user to try again instead of being wasted.
+    if (session !== 'authenticated') return;
+    let mounted = true;
+    void finishBankCallback(queryClient).then((answer) => {
+      if (!mounted) return;
+      setResult(answer);
+      if (answer.status === 'success') router.replace(`${answer.returnTo}?connected=1`);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [session, queryClient, router]);
 
-    api
-      .post<BankAccount[]>('/banking/callback', { code })
-      .then((accounts) => {
-        if (!Array.isArray(accounts) || accounts.length === 0) {
-          setNoAccounts(true);
-          setStatus('error');
-          setErrorMsg(
-            'El banco no devolvió ninguna cuenta. Si usas Enable Banking en modo personal (restringido), vincula primero tu cuenta en el Control Panel de Enable Banking y vuelve a intentarlo.',
-          );
-          return;
-        }
-        setStatus('success');
-        void invalidateAfter(queryClient, 'bankData');
-        router.replace(destination());
-      })
-      .catch((err: unknown) => {
-        setStatus('error');
-        setErrorMsg(
-          err instanceof Error ? err.message : 'Error al completar la conexión bancaria.',
-        );
-      });
-  }, [code, destination, queryClient, router]);
-
-  return { status, errorMsg, noAccounts };
+  return {
+    status: result?.status ?? 'loading',
+    errorMsg: result?.status === 'error' ? result.message : null,
+    noAccounts: result?.status === 'error' && Boolean(result.noAccounts),
+  };
 }

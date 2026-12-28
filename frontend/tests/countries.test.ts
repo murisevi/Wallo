@@ -6,6 +6,7 @@ import {
   filterAndSortInstitutions,
   institutionKey,
   normalizeBankSearch,
+  usableLogo,
 } from '@/lib/countries';
 import type { BankInstitution } from '@/types';
 
@@ -59,4 +60,12 @@ it('resolves Spanish country names and ALL label', () => {
   assert.equal(countryName('ES'), 'España');
   assert.equal(countryName(ALL_COUNTRIES), 'Todos los países');
   assert.equal(countryName('xx'), 'XX');
+});
+
+it('only shows the logos that can be downloaded safely', () => {
+  const logo = 'https://enablebanking.com/brands/ES/Banco%20Santander/';
+  assert.equal(usableLogo(logo), logo);
+  for (const value of [null, '', 'logo.png', '//cdn.test/a.png', 'http://banco.test/a.png', 'javascript:alert(1)']) {
+    assert.equal(usableLogo(value), null);
+  }
 });
