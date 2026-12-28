@@ -5,7 +5,9 @@ from __future__ import annotations
 import uuid
 from decimal import Decimal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field
+
+from app.core.validation import PositiveMoney
 
 
 class CategoryResponse(BaseModel):
@@ -20,41 +22,13 @@ class CategoryResponse(BaseModel):
 
 class BudgetCreate(BaseModel):
     category_id: uuid.UUID
-    amount_limit: Decimal
-    month: int
-    year: int
-
-    @field_validator("amount_limit")
-    @classmethod
-    def amount_must_be_positive(cls, v: Decimal) -> Decimal:
-        if v <= 0:
-            raise ValueError("amount_limit must be greater than 0")
-        return v
-
-    @field_validator("month")
-    @classmethod
-    def month_must_be_valid(cls, v: int) -> int:
-        if not 1 <= v <= 12:
-            raise ValueError("month must be between 1 and 12")
-        return v
-
-    @field_validator("year")
-    @classmethod
-    def year_must_be_valid(cls, v: int) -> int:
-        if v < 2000:
-            raise ValueError("year must be >= 2000")
-        return v
+    amount_limit: PositiveMoney
+    month: int = Field(ge=1, le=12)
+    year: int = Field(ge=2000, le=2100)
 
 
 class BudgetUpdate(BaseModel):
-    amount_limit: Decimal
-
-    @field_validator("amount_limit")
-    @classmethod
-    def amount_must_be_positive(cls, v: Decimal) -> Decimal:
-        if v <= 0:
-            raise ValueError("amount_limit must be greater than 0")
-        return v
+    amount_limit: PositiveMoney
 
 
 class BudgetResponse(BaseModel):

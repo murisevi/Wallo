@@ -4,78 +4,58 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.validation import STORABLE, Money, PositiveMoney, reject_null
+
+_Name = Annotated[str, Field(max_length=100), STORABLE]
+_Icon = Annotated[str, Field(max_length=50), STORABLE]
+_Color = Annotated[str, Field(max_length=7), STORABLE]
+_Note = Annotated[str, Field(max_length=200), STORABLE]
+
+
+def _clean_name(value: str | None) -> str | None:
+    if value is None:
+        return None
+    if not value.strip():
+        raise ValueError("El nombre no puede estar vacío.")
+    return value.strip()
 
 
 class GoalCreate(BaseModel):
-    name: str
-    target_amount: Decimal
-    icon: str = "piggy-bank"
-    color: str = "#3B82F6"
-    monthly_contribution: Decimal | None = None
+    name: _Name
+    target_amount: PositiveMoney
+    icon: _Icon = "piggy-bank"
+    color: _Color = "#3B82F6"
+    monthly_contribution: PositiveMoney | None = None
     deadline: date | None = None
-    priority: int = 0
+    priority: int = Field(default=0, ge=0, le=1000)
 
-    @field_validator("name")
-    @classmethod
-    def name_not_empty(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("name cannot be empty")
-        if len(v) > 100:
-            raise ValueError("name must be at most 100 characters")
-        return v.strip()
-
-    @field_validator("target_amount")
-    @classmethod
-    def target_must_be_positive(cls, v: Decimal) -> Decimal:
-        if v <= 0:
-            raise ValueError("target_amount must be greater than 0")
-        return v
-
-    @field_validator("monthly_contribution")
-    @classmethod
-    def contribution_must_be_positive_or_none(cls, v: Decimal | None) -> Decimal | None:
-        if v is not None and v <= 0:
-            raise ValueError("monthly_contribution must be greater than 0")
-        return v
+    _name = field_validator("name")(_clean_name)
 
 
 class GoalUpdate(BaseModel):
-    name: str | None = None
-    target_amount: Decimal | None = None
-    icon: str | None = None
-    color: str | None = None
-    monthly_contribution: Decimal | None = None
+    name: _Name | None = None
+    target_amount: PositiveMoney | None = None
+    icon: _Icon | None = None
+    color: _Color | None = None
+    # These two can be removed from a goal by sending null.
+    monthly_contribution: PositiveMoney | None = None
     deadline: date | None = None
-    priority: int | None = None
-    status: str | None = None
+    priority: int | None = Field(default=None, ge=0, le=1000)
+    status: Literal["active", "completed", "cancelled"] | None = None
 
-    @field_validator("status")
-    @classmethod
-    def status_must_be_valid(cls, v: str | None) -> str | None:
-        if v is not None and v not in ("active", "completed", "cancelled"):
-            raise ValueError("status must be 'active', 'completed', or 'cancelled'")
-        return v
-
-    @field_validator("target_amount")
-    @classmethod
-    def target_must_be_positive(cls, v: Decimal | None) -> Decimal | None:
-        if v is not None and v <= 0:
-            raise ValueError("target_amount must be greater than 0")
-        return v
+    _name = field_validator("name")(_clean_name)
+    _no_null = field_validator(
+        "name", "target_amount", "icon", "color", "priority", "status"
+    )(reject_null)
 
 
 class ContributionCreate(BaseModel):
-    amount: Decimal
-    note: str | None = None
-
-    @field_validator("note")
-    @classmethod
-    def note_max_length(cls, v: str | None) -> str | None:
-        if v is not None and len(v) > 200:
-            raise ValueError("note must be at most 200 characters")
-        return v
+    amount: Money
+    note: _Note | None = None
 
 
 class ContributionResponse(BaseModel):

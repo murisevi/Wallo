@@ -12,7 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.service import create_access_token
+from app.auth.service import create_user_session
 from app.banking.models import BankAccount
 from app.categories.models import Category
 from app.exchange_rates.models import ExchangeRate
@@ -59,10 +59,17 @@ async def books(db: AsyncSession) -> Books:
 
 
 class Api:
-    def __init__(self, client: AsyncClient, user_id: uuid.UUID) -> None:
-        token = create_access_token({"sub": str(user_id)})
+    def __init__(self, client: AsyncClient, token: str) -> None:
         self._client = client
         self._headers = {"Authorization": f"Bearer {token}"}
+
+    @classmethod
+    async def for_user(
+        cls, client: AsyncClient, db: AsyncSession, user_id: uuid.UUID
+    ) -> "Api":
+        token, _ = await create_user_session(db, user_id)
+        await db.commit()
+        return cls(client, token)
 
     async def call(self, method: str, url: str, status: int, **options: Any) -> Any:
         response = await self._client.request(
@@ -85,8 +92,8 @@ class Api:
 
 
 @pytest.fixture
-def api(client: AsyncClient, books: Books) -> Api:
-    return Api(client, books.user_id)
+async def api(client: AsyncClient, db: AsyncSession, books: Books) -> Api:
+    return await Api.for_user(client, db, books.user_id)
 
 
 # ── What is shown ─────────────────────────────────────────────────────────────
@@ -234,8 +241,8 @@ async def test_a_transfer_of_someone_else_cannot_be_rejected(
     stranger = await add_user(db)
     await db.commit()
 
-    await Api(client, stranger).reject(transfer_id, 404)
-    await Api(client, books.user_id).reject(uuid.uuid4(), 404)
+    await (await Api.for_user(client, db, stranger)).reject(transfer_id, 404)
+    await (await Api.for_user(client, db, books.user_id)).reject(uuid.uuid4(), 404)
 
     assert await db.scalar(select(Transfer.status)) == "active"
 

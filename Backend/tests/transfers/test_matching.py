@@ -65,7 +65,7 @@ def rev_in(amount: int, day: int, by: str = ME) -> Movement:
 def card(
     amount: int, day: int, value_day: int | None = None, bank: str = "SAN"
 ) -> Movement:
-    text = "COMPRA REVOLUT**1111*, Dublin, TARJETA 5555555555554444 , COMISION 0,00"
+    text = "COMPRA REVOLUT**1111*, Dublin, TARJETA 555555******4444 , COMISION 0,00"
     return move(bank, -amount, day, text, value_day=value_day)
 
 

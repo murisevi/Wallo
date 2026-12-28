@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, status
 
@@ -34,7 +34,7 @@ async def list_goals_endpoint(
     current_user: CurrentUser,
     db: DbSession,
     status: Annotated[
-        str,
+        Literal["active", "completed", "cancelled", "all"],
         Query(description="Filter by status: active, completed, cancelled, all"),
     ] = "all",
 ) -> GoalSummaryResponse:

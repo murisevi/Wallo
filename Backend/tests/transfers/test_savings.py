@@ -12,7 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.auth.service import create_access_token
+from app.auth.service import create_user_session
 from app.banking.models import BankAccount
 from app.banking.service import BankingService
 from app.dashboard.schemas import DashboardResponse
@@ -352,8 +352,13 @@ async def _connect_revolut(
         "access": {},
     }
     svc = BankingService(db, bank)
-    await svc.initiate_connection(user_id, "Revolut", "ES")
-    await svc.complete_connection(user_id, "code")
+    session_jti = uuid.uuid4().hex
+    init = await svc.initiate_connection(
+        user_id, "Revolut", "ES", session_jti=session_jti
+    )
+    await svc.complete_connection(
+        user_id, "code", state=init["state"], session_jti=session_jti
+    )
     await db.commit()
 
 
@@ -422,11 +427,15 @@ async def test_api(client: AsyncClient, db: AsyncSession, revolut: BankAccount) 
     stranger = await add_user(db)
     await db.commit()
 
+    tokens: dict[uuid.UUID, str] = {}
+    for uid in (revolut.user_id, stranger):
+        tokens[uid], _ = await create_user_session(db, uid)
+    await db.commit()
+
     async def call(
         method: str, url: str, user_id: uuid.UUID = revolut.user_id, **options: Any
     ) -> Any:
-        token = create_access_token({"sub": str(user_id)})
-        headers = {"Authorization": f"Bearer {token}"}
+        headers = {"Authorization": f"Bearer {tokens[user_id]}"}
         return await client.request(method, f"/api/v1{url}", headers=headers, **options)
 
     url = f"/transfers/savings/{revolut.id}/savings_account"

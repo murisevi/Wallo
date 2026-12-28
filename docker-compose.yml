@@ -1,35 +1,69 @@
-# Development: hot reload and every port open. The optimized version of the
-# application is in docker-compose.prod.yml.
+# Development: hot reload, ports open only on this machine and separated networks.
+# The optimized production setup is in docker-compose.prod.yml.
+# For an offline synthetic demo without .env, run: make demo
+#
+# Compose reads .env only to fill in the ${...} of this file. No container receives the
+# whole file: the backend gets the variables listed below and nobody else gets any secret.
+#
+# The addresses of .env (DATABASE_URL, REDIS_URL) are for programs started on the host,
+# with "localhost". Containers use the ones written here, with the names of the services.
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: wallo
-      POSTGRES_PASSWORD: wallo
+      # Not POSTGRES_PASSWORD, which is the one of production: PostgreSQL only reads it
+      # when it creates the volume, so sharing it would lock out an existing one.
+      POSTGRES_PASSWORD: ${DEV_POSTGRES_PASSWORD:-wallo}
       POSTGRES_DB: wallo
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U wallo -d wallo"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 10s
+    networks:
+      - data
+      - published
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 5s
+    networks:
+      - app
+      - published
+
+  # Run it with "make migrate". It receives only the database, never bank/JWT secrets.
+  migrate:
+    build:
+      context: ./Backend
+      dockerfile: Dockerfile
+      target: dev
+    profiles:
+      - migrate
+    command: alembic upgrade head
+    restart: "no"
+    environment:
+      WALLO_DISABLE_DOTENV: "1"
+      DATABASE_URL: postgresql+asyncpg://wallo:${DEV_POSTGRES_PASSWORD:-wallo}@db:5432/wallo
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - data
 
   backend:
     build:
@@ -43,33 +77,69 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "8000:8000"
-    env_file:
-      - .env
+      - "127.0.0.1:8000:8000"
     volumes:
-      # Mount keys/ explicitly so the .pem file is always available inside the container
-      # during development without syncing sensitive files through watch.
+      # Mount keys/ explicitly in read-only mode without syncing sensitive files via watch.
       - ./Backend/keys:/app/keys:ro
     environment:
-      - DATABASE_URL=postgresql+asyncpg://wallo:wallo@db:5432/wallo
-      - REDIS_URL=redis://redis:6379/0
+      WALLO_DISABLE_DOTENV: "1"
+      DATABASE_URL: postgresql+asyncpg://wallo:${DEV_POSTGRES_PASSWORD:-wallo}@db:5432/wallo
+      REDIS_URL: redis://redis:6379/0
+      # Only nginx, at its fixed address. Port 8000 is also open without going through it.
+      TRUSTED_PROXY_IPS: ${WALLO_DEV_PROXY_NET:-10.231.40}.2
+      # Without a value here, they are passed only if .env has them. A new setting of
+      # app/config.py that can be changed from .env has to be added to this list and to
+      # the one of docker-compose.prod.yml.
+      JWT_SECRET_KEY:
+      JWT_SECRET_KEY_FILE:
+      JWT_ALGORITHM:
+      JWT_ISSUER:
+      JWT_AUDIENCE:
+      ACCESS_TOKEN_EXPIRE_MINUTES:
+      ALLOW_REGISTRATION:
+      CORS_ORIGINS:
+      ENABLE_BANKING_APP_ID:
+      ENABLE_BANKING_PRIVATE_KEY_PATH:
+      ENABLE_BANKING_ENVIRONMENT:
+      ENABLE_BANKING_REDIRECT_URL:
+      BANKING_AUTO_SYNC:
+      INVESTMENTS_ENCRYPTION_KEY:
+      IBKR_FLEX_ENVIRONMENT:
+      IBKR_BACKFILL_MAX_YEARS:
+      INVESTMENTS_BENCHMARK_SYMBOL:
+      INVESTMENTS_RISK_FREE_RATE:
+      TIINGO_API_TOKEN:
     develop:
+      # Only what the image contains. Backend/.dockerignore applies here too.
       watch:
         - action: sync
-          path: ./Backend
-          target: /app
-          ignore:
-            - .venv/
-            - .pytest_cache/
-            - .mypy_cache/
-            - .ruff_cache/
-            - .coverage
-            - keys/
+          path: ./Backend/app
+          target: /app/app
+        - action: sync
+          path: ./Backend/alembic
+          target: /app/alembic
+        - action: sync
+          path: ./Backend/scripts
+          target: /app/scripts
+        # The model trained on the host and its base data, never the reports next to them.
+        - action: sync
+          path: ./Backend/data/models
+          target: /app/data/models
+        - action: sync
+          path: ./Backend/data/training_data.csv
+          target: /app/data/training_data.csv
+        - action: rebuild
+          path: ./Backend/alembic.ini
         - action: rebuild
           path: ./Backend/requirements.txt
         - action: rebuild
           path: ./Backend/constraints.txt
+    networks:
+      - proxy
+      - app
+      - data
 
+  # Frontend receives ONLY public configuration — never backend secrets or root .env.
   frontend:
     build:
       context: ./frontend
@@ -78,25 +148,33 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
-    # Port 3001 is only internal — nginx handles the external 3000 (HTTPS)
     expose:
       - "3001"
-    env_file:
-      - .env
     environment:
-      - NEXT_PUBLIC_API_URL=/api/v1
+      NEXT_PUBLIC_API_URL: /api/v1
     develop:
       watch:
         - action: sync
-          path: ./frontend
-          target: /app
-          ignore:
-            - node_modules/
-            - .next/
+          path: ./frontend/src
+          target: /app/src
+        - action: sync
+          path: ./frontend/public
+          target: /app/public
+        - action: sync
+          path: ./frontend/next.config.ts
+          target: /app/next.config.ts
+        - action: sync
+          path: ./frontend/tsconfig.json
+          target: /app/tsconfig.json
+        - action: sync
+          path: ./frontend/postcss.config.mjs
+          target: /app/postcss.config.mjs
         - action: rebuild
           path: ./frontend/package.json
         - action: rebuild
           path: ./frontend/package-lock.json
+    networks:
+      - proxy
 
   nginx:
     build:
@@ -106,26 +184,68 @@ services:
     depends_on:
       - frontend
       - backend
+    environment:
+      # A self-signed certificate, made when the container starts.
+      WALLO_TLS_MODE: ephemeral
+      # The hot reload of Next.js does not work with the policy of production.
+      WALLO_CSP_MODE: dev
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     develop:
       watch:
         - action: sync+restart
           path: ./nginx/nginx.conf
           target: /etc/nginx/nginx.conf
+        - action: sync+restart
+          path: ./nginx/security_headers.conf
+          target: /etc/nginx/security_headers.conf
+        - action: sync+restart
+          path: ./nginx/csp_dev.conf
+          target: /etc/nginx/csp_dev.conf
+    networks:
+      proxy:
+        ipv4_address: ${WALLO_DEV_PROXY_NET:-10.231.40}.2
 
-  # Optional, uses about 200 MB of memory: start it with "make tools".
+  # Optional, uses about 200 MB of memory: start it with "make tools", after setting
+  # PGADMIN_DEFAULT_PASSWORD in .env. The variable cannot be required here with ":?",
+  # because Compose would then refuse to start the other services as well. Without it,
+  # the image itself stops and explains the reason in its log.
   pgadmin:
     image: dpage/pgadmin4:8
     profiles:
       - tools
     environment:
-      PGADMIN_DEFAULT_EMAIL: admin@wallo.com
-      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@example.com}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-}
     ports:
-      - "5050:80"
+      - "127.0.0.1:5050:80"
     depends_on:
       - db
+    networks:
+      - data
+      - published
 
 volumes:
   postgres_data:
+
+networks:
+  # Fixed addresses, so that the backend can trust nginx and nobody else. The other
+  # containers take theirs from ip_range, which leaves the one of nginx out. Set
+  # WALLO_DEV_PROXY_NET, with three numbers, if another network already uses this one.
+  proxy:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${WALLO_DEV_PROXY_NET:-10.231.40}.0/27
+          ip_range: ${WALLO_DEV_PROXY_NET:-10.231.40}.16/28
+          gateway: ${WALLO_DEV_PROXY_NET:-10.231.40}.1
+  app:
+    internal: true
+  data:
+    internal: true
+  # Docker does not open the ports of a container that only has internal networks. This one
+  # opens them on the host, without masquerading: its containers get no way out.
+  published:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"

@@ -1,0 +1,7 @@
+# Nothing enters the image except what the Dockerfile copies.
+*
+!nginx.conf
+!security_headers.conf
+!csp_strict.conf
+!csp_dev.conf
+!entrypoint.sh

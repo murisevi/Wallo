@@ -159,44 +159,44 @@ async def shared() -> AsyncGenerator[Shared, None]:
 async def test_two_syncs_that_overlap_link_everything_once(
     shared: Shared, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Each one stores half of a transfer that the other cannot see yet.
+    """Two concurrent bank syncs race into the write phase and link everything once.
 
-    There were also some without linking, that both find.
+    With T3.5, ``_lock_connections`` serializes the post-download write phase per user,
+    so the second sync waits until the first commits and then links the crossing pair.
     """
     async with shared.sessions.begin() as db:
         for amount in range(1, 6):
             db.add(movement(shared.one, f"-{amount}.00"))
             db.add(movement(shared.other, f"{amount}.00"))
-    both_have_stored = asyncio.Barrier(2)
-    match = service.match_transfers
-
-    async def match_together(db: AsyncSession, user_id: uuid.UUID) -> Any:
-        await both_have_stored.wait()
-        return await match(db, user_id)
+    both_have_downloaded = asyncio.Barrier(2)
 
     async def sync(account: BankAccount, indicator: str, name: str) -> None:
         bank = create_autospec(EnableBankingClient, instance=True)
         bank.get_account_balances.return_value = []
-        bank.get_all_transactions.return_value = [
-            {
-                "entry_reference": uuid.uuid4().hex,
-                "amount": Decimal("500.00"),
-                "booking_date": DAY.isoformat(),
-                "credit_debit_indicator": indicator,
-                name: account.name,
-            }
-        ]
+
+        async def fetch_transactions(*_args: Any, **_kwargs: Any) -> list[Any]:
+            await both_have_downloaded.wait()
+            return [
+                {
+                    "entry_reference": uuid.uuid4().hex,
+                    "amount": Decimal("500.00"),
+                    "booking_date": DAY.isoformat(),
+                    "credit_debit_indicator": indicator,
+                    name: account.name,
+                }
+            ]
+
+        bank.get_all_transactions.side_effect = fetch_transactions
         async with shared.sessions() as db:
             stored = await db.get_one(BankAccount, account.id)
             await BankingService(db, bank)._refresh_accounts(shared.user_id, [stored])
             await db.commit()
 
-    with patch.object(service, "match_transfers", match_together):
-        async with asyncio.timeout(20):
-            await asyncio.gather(
-                sync(shared.one, "DBIT", "creditor_name"),
-                sync(shared.other, "CRDT", "debtor_name"),
-            )
+    async with asyncio.timeout(20):
+        await asyncio.gather(
+            sync(shared.one, "DBIT", "creditor_name"),
+            sync(shared.other, "CRDT", "debtor_name"),
+        )
 
     async with shared.sessions() as db:
         mine = Transfer.user_id == shared.user_id
@@ -209,10 +209,41 @@ async def test_two_syncs_that_overlap_link_everything_once(
             select(func.count()).where(Transaction.user_id == shared.user_id)
         )
     # A deadlock would only show here: PostgreSQL cancels one of them.
-    assert "Failed to match transfers" not in caplog.text
+    assert "banking_transfer_matching_failed" not in caplog.text
     assert stored == 12
     assert len({half for pair in pairs for half in pair}) == 12
     assert len(pairs) == 6
+
+
+async def test_concurrent_match_transfers_links_everything_once(
+    shared: Shared,
+) -> None:
+    """Two direct ``match_transfers`` calls (e.g. backfill) serialize cleanly."""
+    async with shared.sessions.begin() as db:
+        for amount in range(1, 6):
+            db.add(movement(shared.one, f"-{amount}.00"))
+            db.add(movement(shared.other, f"{amount}.00"))
+    ready = asyncio.Barrier(2)
+
+    async def run_match() -> None:
+        async with shared.sessions() as db:
+            await ready.wait()
+            await service.match_transfers(db, shared.user_id)
+            await db.commit()
+
+    async with asyncio.timeout(20):
+        await asyncio.gather(run_match(), run_match())
+
+    async with shared.sessions() as db:
+        pairs = (
+            await db.execute(
+                select(Transfer.outflow_id, Transfer.inflow_id).where(
+                    Transfer.user_id == shared.user_id
+                )
+            )
+        ).all()
+    assert len(pairs) == 5
+    assert len({half for pair in pairs for half in pair}) == 10
 
 
 async def test_two_links_of_the_same_movement(shared: Shared) -> None:
@@ -281,7 +312,7 @@ async def test_sync_and_correct_savings_do_not_deadlock(
         async with asyncio.timeout(20):
             await asyncio.gather(run_sync(), run_correct())
 
-    assert "Failed to match transfers" not in caplog.text
+    assert "banking_transfer_matching_failed" not in caplog.text
     async with shared.sessions() as db:
         stored = await db.scalar(
             select(SavingsBalance).where(SavingsBalance.account_id == revolut.id)

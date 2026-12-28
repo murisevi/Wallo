@@ -237,9 +237,9 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
     <div
       ref={overlayRef}
       onClick={handleOverlayClick}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 backdrop-blur-sm"
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
     >
-      <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-2xl">
+      <div className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
         {/* Header */}
         <div className="mb-4 flex items-start justify-between">
           <div>
@@ -709,9 +709,14 @@ export default function TransactionsPage() {
   const { user } = useAuth();
   const searchParams = useSearchParams();
 
-  // The applied filters are those of the address: here or in links from other pages.
-  const filters = readTransactionFilters(searchParams);
-  const { page, accountId } = filters;
+  // URL-safe filters come from the address; free-text search stays in memory (T3.2)
+  // so private queries never appear in browser history or server access logs.
+  const urlFilters = readTransactionFilters(searchParams);
+  const { page, accountId } = urlFilters;
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const filters: TransactionFilters & { page: number } = appliedSearch
+    ? { ...urlFilters, search: appliedSearch }
+    : urlFilters;
 
   // The filter bar follows them, and keeps what is not applied yet when only the
   // account or the page changes.
@@ -766,10 +771,12 @@ export default function TransactionsPage() {
 
   function handleApply(e: React.FormEvent) {
     e.preventDefault();
-    openView({ ...draft, search: draft.search.trim(), accountId });
+    setAppliedSearch(draft.search.trim());
+    openView({ ...draft, search: undefined, accountId, page: 1 });
   }
 
   function handleClearFilters() {
+    setAppliedSearch('');
     setDraft(draftOf({}));
     openView({ accountId });
   }

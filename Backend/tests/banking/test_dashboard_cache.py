@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import Session
 
 from app.auth.models import User
-from app.auth.service import create_access_token
+from app.auth.service import create_user_session
 from app.banking.exceptions import EnableBankingAPIError
 from app.banking.models import BankAccount, BankConnection
 from app.banking.router import get_eb_client
@@ -74,8 +74,7 @@ class BankUser:
         self.connection_id = uuid.uuid4()
         self.account_uid = f"acc-{self.id}"
         self.cache_key = f"dashboard:{self.id}"
-        token = create_access_token({"sub": str(self.id)})
-        self.headers = {"Authorization": f"Bearer {token}"}
+        self.headers: dict[str, str] = {}
 
 
 @pytest.fixture
@@ -114,6 +113,9 @@ def bank(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         ]
     )
     mock.get_all_transactions = AsyncMock(return_value=[])
+    mock.start_authorization = AsyncMock(
+        return_value={"url": "https://mock", "authorization_id": "auth-cache"}
+    )
     mock.create_session = AsyncMock(
         return_value={
             "session_id": "session-new",
@@ -121,6 +123,8 @@ def bank(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
             "aspsp": {"name": "Mock ASPSP", "country": "ES"},
         }
     )
+    mock.delete_session = AsyncMock(return_value=None)
+    mock.list_aspsps = AsyncMock(return_value=[])
     monkeypatch.setitem(app.dependency_overrides, get_eb_client, lambda: mock)
     return mock
 
@@ -137,6 +141,8 @@ async def _create_bank_user(sessions: Sessions) -> BankUser:
             )
         )
         await db.flush()
+        token, _session = await create_user_session(db, user.id, label="test")
+        user.headers = {"Authorization": f"Bearer {token}"}
         db.add(
             BankConnection(
                 id=user.connection_id,
@@ -193,12 +199,29 @@ async def _stored_total(sessions: Sessions, user: BankUser) -> Decimal:
         return sum((amount or Decimal(0) for amount in rows), Decimal(0))
 
 
-async def _run(api: AsyncClient, user: BankUser, operation: str) -> Response:
+async def _run(
+    api: AsyncClient,
+    user: BankUser,
+    operation: str,
+    *,
+    callback_state: str | None = None,
+) -> Response:
     if operation == "sync":
         return await api.post("/api/v1/banking/sync", headers=user.headers)
     if operation == "callback":
+        state = callback_state
+        if state is None:
+            init = await api.post(
+                "/api/v1/banking/connect",
+                json={"bank_name": "Mock ASPSP", "bank_country": "ES"},
+                headers=user.headers,
+            )
+            assert init.status_code == 200
+            state = init.json()["state"]
         return await api.post(
-            "/api/v1/banking/callback", json={"code": "code"}, headers=user.headers
+            "/api/v1/banking/callback",
+            json={"code": "code", "state": state},
+            headers=user.headers,
         )
     return await api.delete(
         f"/api/v1/banking/connections/{user.connection_id}", headers=user.headers
@@ -274,6 +297,15 @@ async def test_client_refetching_on_response_gets_fresh_data(
     been sent, so relying on that commit would let the refetch cache old data.
     """
     await _dashboard_total(api, user)
+    callback_state: str | None = None
+    if operation == "callback":
+        init = await api.post(
+            "/api/v1/banking/connect",
+            json={"bank_name": "Mock ASPSP", "bank_country": "ES"},
+            headers=user.headers,
+        )
+        assert init.status_code == 200
+        callback_state = init.json()["state"]
     refetched: list[Decimal] = []
 
     async def app_with_eager_client(scope: Any, receive: Any, send: Any) -> None:
@@ -286,7 +318,7 @@ async def test_client_refetching_on_response_gets_fresh_data(
 
     transport = ASGITransport(app=app_with_eager_client)
     async with AsyncClient(transport=transport, base_url="http://test") as eager:
-        resp = await _run(eager, user, operation)
+        resp = await _run(eager, user, operation, callback_state=callback_state)
 
     assert resp.status_code == status_code
     assert refetched == [expected]
@@ -304,13 +336,22 @@ async def test_failed_commit_rolls_back_and_keeps_the_cache(
     expected: Decimal,
 ) -> None:
     await _dashboard_total(api, user)
+    callback_state: str | None = None
+    if operation == "callback":
+        init = await api.post(
+            "/api/v1/banking/connect",
+            json={"bank_name": "Mock ASPSP", "bank_country": "ES"},
+            headers=user.headers,
+        )
+        assert init.status_code == 200
+        callback_state = init.json()["state"]
 
     def fail(_: Any) -> None:
         raise RuntimeError("commit failed")
 
     event.listen(IsolatedSession, "before_commit", fail)
     try:
-        resp = await _run(api, user, operation)
+        resp = await _run(api, user, operation, callback_state=callback_state)
     finally:
         event.remove(IsolatedSession, "before_commit", fail)
 

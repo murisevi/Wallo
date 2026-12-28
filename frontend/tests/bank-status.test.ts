@@ -45,3 +45,11 @@ it('dates the figures by the bank that was updated the longest ago', () => {
   assert.equal(lastBankUpdate([recent, old, expired, never]), old.last_synced_at);
   assert.equal(lastBankUpdate([expired, never]), null);
 });
+
+it('says nothing about a disconnected bank, nor dates the figures by it', () => {
+  const gone = bank({
+    status: 'disconnected', session_valid_until: '2026-05-01T00:00:00Z', sync_error: 'failed',
+  });
+  assert.equal(bankNotice(gone, NOW), null);
+  assert.equal(lastBankUpdate([gone]), null);
+});

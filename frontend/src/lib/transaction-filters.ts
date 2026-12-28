@@ -10,10 +10,11 @@ export interface TransactionFilters {
   categoryId?: string; // UUID, "uncategorized" or "transfers"
 }
 
-/** The address of the page and the API give each filter the same name. */
+/** The address of the page and the API give each URL-safe filter the same name.
+ *  Free-text `search` is intentionally excluded (T3.2) so private queries never
+ *  appear in browser URLs, history, or access logs. */
 const PARAMS = [
   ['accountId', 'account_id'],
-  ['search', 'search'],
   ['categoryId', 'category_id'],
   ['dateFrom', 'date_from'],
   ['dateTo', 'date_to'],

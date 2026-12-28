@@ -127,16 +127,19 @@ async def connect_bank(
 ) -> None:
     app.dependency_overrides[get_eb_client] = lambda: mock_client
     headers = auth(token)
-    await client.post(
+    # The callback rejects a session from any other bank.
+    bank = mock_client.create_session.return_value["aspsp"]
+    init = await client.post(
         "/api/v1/banking/connect",
-        json={"bank_name": "Mock Bank", "bank_country": "ES"},
+        json={"bank_name": bank["name"], "bank_country": bank["country"]},
         headers=headers,
     )
-    await client.post(
+    resp = await client.post(
         "/api/v1/banking/callback",
-        json={"code": code},
+        json={"code": code, "state": init.json()["state"]},
         headers=headers,
     )
+    assert resp.status_code == 200
 
 
 # ---------------------------------------------------------------------------
@@ -236,7 +239,9 @@ async def test_dashboard_accounts_have_bank_metadata(
     assert len(accounts) == 1
     acc = accounts[0]
     assert acc["bank_name"] == "Banco Mock"
-    assert acc["iban"] == "ES1234567890123456789012"
+    # T3.8: Dashboard minimizes account identifiers to the last 4 characters.
+    assert acc["iban"] == "**** 9012"
+    assert "ES1234567890123456789012" not in resp.text
     assert acc["name"] == "Cuenta Corriente"
     assert acc["currency"] == "EUR"
     assert Decimal(acc["balance"]) == Decimal("2000.00")
@@ -326,7 +331,7 @@ async def test_dashboard_account_iban_in_recent_transactions(
     app.dependency_overrides.pop(get_eb_client, None)
 
     for txn in resp.json()["recent_transactions"]:
-        assert txn["account_iban"] == "ES1234567890123456789012"
+        assert txn["account_iban"] == "**** 9012"
 
 
 @pytest.mark.asyncio

@@ -82,7 +82,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-md rounded-2xl bg-white shadow-xl">
+      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-[#f3f4f3] px-5 py-4">
           <h2 className="font-semibold text-[#303333]">
             {step === 'preset' ? 'Nuevo objetivo' : 'Configurar objetivo'}
@@ -95,7 +95,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
         {step === 'preset' ? (
           <div className="p-5">
             <p className="mb-4 text-sm text-[#5d605f]">¿Para qué quieres ahorrar?</p>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {PRESETS.map((preset) => {
                 const found = ICONS.find((i) => i.name === preset.icon);
                 const Icon = found ? found.Icon : PlusCircle;
@@ -172,7 +172,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
             </div>
             <div>
               <label className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</label>
-              <div className="grid grid-cols-10 gap-1">
+              <div className="grid grid-cols-7 gap-1 sm:grid-cols-10">
                 {ICONS.map(({ name: n, Icon }) => (
                   <button
                     key={n}

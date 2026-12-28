@@ -58,6 +58,11 @@ export function countryName(code: string): string {
   return COUNTRY_NAME_BY_CODE.get(upper) ?? upper;
 }
 
+/** The address of a logo if it can be shown, or null. The provider sends it as it is. */
+export function usableLogo(logo: string | null): string | null {
+  return logo && URL.canParse(logo) && new URL(logo).protocol === 'https:' ? logo : null;
+}
+
 /** Unique identifier for a bank + country pair (the same name can exist in several countries). */
 export function institutionKey(bank: Pick<BankInstitution, 'name' | 'country'>): string {
   return `${bank.country.toUpperCase()}::${bank.name}`;

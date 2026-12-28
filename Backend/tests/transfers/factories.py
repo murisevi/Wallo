@@ -77,7 +77,7 @@ def movement(
 def card_payment(account: BankAccount, amount: str, day: date = DAY) -> Transaction:
     """What the bank of the card writes for a top-up, or for a friend paid by link."""
     payment = movement(account, f"-{amount}", day, other="")
-    payment.description = "COMPRA REVOLUT**1111*, Dublin, TARJETA 5555555555554444"
+    payment.description = "COMPRA REVOLUT**1111*, Dublin, TARJETA 555555******4444"
     return payment
 
 

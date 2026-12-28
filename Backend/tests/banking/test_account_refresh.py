@@ -318,6 +318,7 @@ async def test_the_session_survives_a_bank_that_fails_after_connecting(
 ) -> None:
     """The authorization code cannot be used twice."""
     user_id, _ = await make_user(db, 0)
+    bank.start_authorization.return_value = {"url": "u", "authorization_id": "a"}
     bank.create_session.return_value = {
         "session_id": "new",
         "accounts": [{"uid": "a"}, {"uid": "b"}, {"uid": "a"}],
@@ -325,8 +326,14 @@ async def test_the_session_survives_a_bank_that_fails_after_connecting(
     }
     bank.get_account_balances.side_effect = asyncio.CancelledError
 
+    svc = BankingService(db, bank)
+    init = await svc.initiate_connection(
+        user_id, "Mock", "ES", session_jti="sess-cancel"
+    )
     with pytest.raises(asyncio.CancelledError):
-        await BankingService(db, bank).complete_connection(user_id, "code")
+        await svc.complete_connection(
+            user_id, "code", state=init["state"], session_jti="sess-cancel"
+        )
     await db.rollback()
 
     assert set(await accounts_by_uid(db)) == {"a", "b"}

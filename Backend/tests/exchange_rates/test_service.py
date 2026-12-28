@@ -152,8 +152,10 @@ async def test_a_rate_of_zero_cannot_be_stored(db: AsyncSession) -> None:
         await db.commit()
 
 
-async def test_updates_go_on_after_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
-    refresh = AsyncMock(side_effect=[httpx.ConnectError("down"), 2])
+async def test_updates_go_on_after_a_failure(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    refresh = AsyncMock(side_effect=[httpx.ConnectError("not-for-logs"), 2])
     waits = []
 
     async def sleep(seconds: float) -> None:
@@ -169,6 +171,8 @@ async def test_updates_go_on_after_a_failure(monkeypatch: pytest.MonkeyPatch) ->
 
     # Soon after a failure, and with the usual pace once it works.
     assert waits == [15 * 60, 6 * 60 * 60]
+    assert "ConnectError" in caplog.text
+    assert "not-for-logs" not in caplog.text
 
 
 # ── Conversion ────────────────────────────────────────────────────────────────

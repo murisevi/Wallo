@@ -22,17 +22,25 @@ import type {
   PortfolioResponse,
 } from '@/types/investments';
 import type {
+  ConnectBankResponse,
   RecurringCharge,
   RegisterResponse,
+  SavingsProduct,
   TokenResponse,
   Transfer,
-  SavingsProduct,
   TransferHalf,
   User,
 } from '@/types';
+import type {
+  BankConnection,
+  BankSessionClosure,
+  DisconnectBankResponse,
+  UserSessionInfo,
+} from '@/types/settings';
 import { clearToken, getToken } from '@/lib/auth';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1';
+const REVOKE_TIMEOUT_MS = 10_000;
 
 /** Dispatched on `window` when the server rejects the token of the current session. */
 export const UNAUTHORIZED_EVENT = 'wallo:unauthorized';
@@ -62,6 +70,11 @@ class SessionChangedError extends Error {
     super('La sesión ha cambiado.');
     this.name = 'SessionChangedError';
   }
+}
+
+/** The change may have been made although the browser has not been told so. */
+export function mayHaveHappened(error: unknown): boolean {
+  return error instanceof NetworkError || (error instanceof ApiError && error.status >= 500);
 }
 
 interface RequestOptions {
@@ -146,8 +159,8 @@ export const api = {
     return request<T>(path, { method: 'GET', signal }, readJson);
   },
 
-  post<T>(path: string, body?: unknown): Promise<T> {
-    return request<T>(path, { method: 'POST', body }, readJson);
+  post<T>(path: string, body?: unknown, { signal }: GetOptions = {}): Promise<T> {
+    return request<T>(path, { method: 'POST', body, signal }, readJson);
   },
 
   put<T>(path: string, body?: unknown): Promise<T> {
@@ -170,6 +183,14 @@ export const api = {
 // ─── Auth endpoints ──────────────────────────────────────────────────────────
 
 export const authApi = {
+  status({ signal }: GetOptions = {}): Promise<{ registration_open: boolean }> {
+    return request<{ registration_open: boolean }>(
+      '/auth/status',
+      { method: 'GET', anonymous: true, signal },
+      readJson,
+    );
+  },
+
   login(email: string, password: string): Promise<TokenResponse> {
     return request<TokenResponse>(
       '/auth/login',
@@ -189,17 +210,87 @@ export const authApi = {
   me(): Promise<User> {
     return api.get<User>('/auth/me');
   },
+
+  /**
+   * Revoke the session of `token`, which the browser has already forgotten. Says whether
+   * the server confirmed it. It is asked only once: trying later would mean keeping a
+   * credential that the user believes is gone.
+   */
+  async revoke(token: string): Promise<boolean> {
+    try {
+      const res = await fetch(`${BASE_URL}/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        // It has to arrive even if the user closes the tab next.
+        keepalive: true,
+        signal: AbortSignal.timeout(REVOKE_TIMEOUT_MS),
+      });
+      // 401: the server no longer accepted it.
+      return res.ok || res.status === 401;
+    } catch {
+      return false;
+    }
+  },
+
+  listSessions(options?: GetOptions): Promise<UserSessionInfo[]> {
+    return api.get<UserSessionInfo[]>('/auth/sessions', options);
+  },
+
+  revokeSession(sessionId: string): Promise<void> {
+    return api.delete<void>(`/auth/sessions/${sessionId}`);
+  },
+
+  revokeAllSessions(): Promise<{ revoked_count: number }> {
+    return api.post<{ revoked_count: number }>('/auth/sessions/revoke-all');
+  },
+
+  changePassword(currentPassword: string, newPassword: string): Promise<TokenResponse> {
+    return api.post<TokenResponse>('/auth/change-password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+  },
 };
 
 // ─── Banking endpoints ───────────────────────────────────────────────────────
 
 export const bankingApi = {
-  /** Start the authorisation of a bank, new or already connected. The user goes to `url`. */
-  connect(bankName: string, bankCountry: string): Promise<{ url: string }> {
-    return api.post<{ url: string }>('/banking/connect', {
+  /** Start the authorisation of a new bank. The user goes to `url` and comes back with `state`. */
+  connect(bankName: string, bankCountry: string): Promise<ConnectBankResponse> {
+    return api.post<ConnectBankResponse>('/banking/connect', {
       bank_name: bankName,
       bank_country: bankCountry,
+      operation: 'connect',
     });
+  },
+
+  /** Start the authorisation that extends the consent of one connection. */
+  renew(
+    connection: Pick<BankConnection, 'id' | 'bank_name' | 'bank_country'>,
+  ): Promise<ConnectBankResponse> {
+    return api.post<ConnectBankResponse>('/banking/connect', {
+      bank_name: connection.bank_name,
+      bank_country: connection.bank_country,
+      operation: 'renew',
+      source_connection_id: connection.id,
+    });
+  },
+
+  /** Disconnect locally, request external session closure, and keep preserved history. */
+  disconnect(connectionId: string, deleteHistory = false): Promise<DisconnectBankResponse> {
+    return api.post<DisconnectBankResponse>(`/banking/connections/${connectionId}/disconnect`, {
+      delete_history: deleteHistory,
+    });
+  },
+
+  /** Non-blocking list of external provider session closure statuses (T3.5). */
+  listClosures(options?: GetOptions): Promise<BankSessionClosure[]> {
+    return api.get<BankSessionClosure[]>('/banking/connections/closures', options);
+  },
+
+  /** Private CSV export of a connection's preserved transaction history (T3.5). */
+  exportConnectionCsv(connectionId: string): Promise<Blob> {
+    return api.getBlob(`/banking/connections/${connectionId}/export-csv`);
   },
 
   /** Only for when the user asks for it: the bank is told that they are present. */

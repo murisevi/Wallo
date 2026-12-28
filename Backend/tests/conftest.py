@@ -1,4 +1,7 @@
+import secrets
+import uuid
 from collections.abc import AsyncGenerator, Iterator
+from datetime import datetime, timezone
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -9,16 +12,51 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from app.auth.models import UserSession
+from app.auth.rate_limit import reset_memory_rate_limits
+from app.auth.service import create_access_token, decode_access_token
+from app.config import settings
 from app.database import Base
 from app.dependencies import get_db
 from app.main import app
+
+# Ephemeral strong signing secret generated per test run (never hardcoded).
+if settings.session_secret_status()["status"] != "ok":
+    settings.jwt_secret_key = secrets.token_urlsafe(48)
+
+# Every test runs with the policy of production, whatever the environment says. The
+# exceptions are the files below, which only want a user to get a token.
+settings.allow_registration = False
+settings.enforce_password_policy = True
+
+TESTS_DIR = Path(__file__).resolve().parent
+# They also register passwords that the policy rejects.
+SHORT_PASSWORD_FILES = frozenset(
+    {
+        "auth/test_auth.py",
+        "banking/test_banking_service.py",
+        "dashboard/test_dashboard.py",
+        "transactions/test_transactions.py",
+    }
+)
+OPEN_REGISTRATION_FILES = SHORT_PASSWORD_FILES | {
+    "banking/test_security_t34_t35.py",
+    "test_logging_t32.py",
+    "test_validation_and_csv_t39.py",
+}
+# It signs a token without a session, which the application rejects, and it cannot be
+# edited: the categories are out of the scope of the security work.
+SESSIONLESS_TOKEN_FILES = frozenset({"categories/test_batches.py"})
 
 # Use an in-memory SQLite for tests (async via aiosqlite).
 # For full integration tests, point at a real PostgreSQL test database.
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
 # These tests exercise real authentication, so they keep the production bcrypt cost.
-AUTH_TESTS_DIR = Path(__file__).resolve().parent / "auth"
+AUTH_TESTS_DIR = TESTS_DIR / "auth"
+
+# Claims of the tokens signed by SESSIONLESS_TOKEN_FILES, still without a session.
+_PENDING_TEST_SESSIONS: list[dict[str, Any]] = []
 
 engine_test = create_async_engine(TEST_DATABASE_URL, echo=False)
 TestSessionLocal = async_sessionmaker(
@@ -50,13 +88,17 @@ def _create_schema(dbapi_connection: Any, _record: Any) -> None:
 
 @pytest.fixture(autouse=True)
 async def setup_db() -> AsyncGenerator[None, None]:
-    """Give each test its own empty database.
+    """Give each test its own empty database and clean rate-limit state.
 
     The in-memory database lives as long as its single connection. Dropping that
     connection discards all data, and keeps its asyncio lock from leaking into the
     next test, which runs on a different event loop.
     """
+    _PENDING_TEST_SESSIONS.clear()
+    reset_memory_rate_limits()
     yield
+    _PENDING_TEST_SESSIONS.clear()
+    reset_memory_rate_limits()
     await engine_test.dispose()
 
 
@@ -75,8 +117,51 @@ def fast_password_hashing(request: pytest.FixtureRequest) -> Iterator[None]:
         yield
 
 
+@pytest.fixture
+def open_registration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For the tests that create their users with POST /auth/register."""
+    monkeypatch.setattr(settings, "allow_registration", True)
+
+
+@pytest.fixture(autouse=True)
+def legacy_accounts(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Relax the policy only for the files that need it, listed above."""
+    file = request.path.resolve().relative_to(TESTS_DIR).as_posix()
+    if file in OPEN_REGISTRATION_FILES:
+        request.getfixturevalue("open_registration")
+    if file in SHORT_PASSWORD_FILES:
+        monkeypatch.setattr(settings, "enforce_password_policy", False)
+    if file in SESSIONLESS_TOKEN_FILES:
+
+        def create_token(data: dict[str, Any]) -> str:
+            token = create_access_token(data)
+            _PENDING_TEST_SESSIONS.append(decode_access_token(token))
+            return token
+
+        monkeypatch.setattr(request.module, "create_access_token", create_token)
+
+
+async def _store_pending_test_sessions(session: AsyncSession) -> None:
+    if not _PENDING_TEST_SESSIONS:
+        return
+    session.add_all(
+        UserSession(
+            user_id=uuid.UUID(claims["sub"]),
+            jti=claims["jti"],
+            expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc),
+            label="test",
+        )
+        for claims in _PENDING_TEST_SESSIONS
+    )
+    _PENDING_TEST_SESSIONS.clear()
+    await session.commit()
+
+
 async def _override_get_db() -> AsyncGenerator[AsyncSession, None]:
     async with TestSessionLocal() as session:
+        await _store_pending_test_sessions(session)
         try:
             yield session
             await session.commit()

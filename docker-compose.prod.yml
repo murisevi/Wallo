@@ -1,26 +1,24 @@
-# The optimized application, to use it and to measure it on this machine:
+# The optimized application for personal production use:
 #   make prod-up      (or: docker compose -f docker-compose.prod.yml up -d --build --wait)
 #
-# It is a project of its own: its images, network and database are not those of
-# development, and neither can touch the other. Only nginx is reachable from outside.
+# Network & secret isolation (T2.2, T2.7, T3.8):
+# - Dedicated Compose project (`wallo-prod`) with its own database and volumes.
+# - Only nginx publishes a port, bound strictly to 127.0.0.1 (remote access goes through
+#   the owner's authorized private channel). Only the backend can call the Internet.
+# - Compose reads .env only to fill in the ${...} of this file. No container receives the
+#   whole file, so each secret below reaches exactly the services that name it.
+# - Three database roles: the administrator (`wallo`) prepares the other two, `migrate`
+#   changes the schema as `wallo_migrator`, and the backend works as `wallo_app`.
+# - Without the TLS certificate of WALLO_TLS_CERTS_DIR, nothing is served.
+#
+# Required in .env: POSTGRES_PASSWORD, MIGRATION_DB_PASSWORD, APP_DB_PASSWORD,
+# WALLO_TLS_CERTS_DIR and the secrets of the backend. See .env.example.
+#
+# PostgreSQL only reads POSTGRES_PASSWORD when it creates the volume. If the volume is
+# older than that variable, set it inside once, before the first "make prod-up":
+#   docker compose -p wallo-prod -f docker-compose.prod.yml up -d --wait db
+#   make prod-admin-password
 name: wallo-prod
-
-x-backend: &backend
-  image: wallo-prod-backend
-  build:
-    context: ./Backend
-    target: prod
-  env_file:
-    - .env
-  environment:
-    DATABASE_URL: postgresql+asyncpg://wallo:wallo@db:5432/wallo
-    REDIS_URL: redis://redis:6379/0
-  volumes:
-    # The .pem file is never copied into the image.
-    - ./Backend/keys:/app/keys:ro
-    # Keeps what the model learns when the container is replaced. A new volume starts
-    # with the model of the image.
-    - model_data:/app/data/models
 
 services:
   db:
@@ -28,7 +26,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: wallo
-      POSTGRES_PASSWORD: wallo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: wallo
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -39,6 +37,8 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 1s
+    networks:
+      - data
 
   # Only a cache, and every entry expires: nothing is written to disk.
   redis:
@@ -52,27 +52,102 @@ services:
       retries: 5
       start_period: 10s
       start_interval: 1s
+    networks:
+      - app
 
-  # Applies the pending migrations and ends. The backend waits for it.
+  # Creates the two limited roles, or sets their passwords again, and ends. With the
+  # administrator and before migrating. psql reads every password from its environment.
+  roles:
+    image: postgres:16-alpine
+    command: ["psql", "-X", "-f", "/sql/init_db_roles.sql"]
+    restart: "no"
+    environment:
+      PGHOST: db
+      PGUSER: wallo
+      PGDATABASE: wallo
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      MIGRATION_DB_PASSWORD: ${MIGRATION_DB_PASSWORD:?Set MIGRATION_DB_PASSWORD in .env}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}
+    volumes:
+      - ./Backend/scripts/init_db_roles.sql:/sql/init_db_roles.sql:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - data
+
+  # Applies pending migrations with its own role and NO JWT or banking secrets.
   migrate:
-    <<: *backend
+    image: wallo-prod-backend
+    build:
+      context: ./Backend
+      target: prod
     command: alembic upgrade head
     restart: "no"
     healthcheck:
       disable: true
+    environment:
+      WALLO_DISABLE_DOTENV: "1"
+      DATABASE_URL: postgresql+asyncpg://wallo_migrator:${MIGRATION_DB_PASSWORD:?Set MIGRATION_DB_PASSWORD in .env}@db:5432/wallo
     depends_on:
-      db:
-        condition: service_healthy
+      roles:
+        condition: service_completed_successfully
+    networks:
+      - data
 
   backend:
-    <<: *backend
+    image: wallo-prod-backend
+    build:
+      context: ./Backend
+      target: prod
     restart: unless-stopped
+    environment:
+      WALLO_DISABLE_DOTENV: "1"
+      DATABASE_URL: postgresql+asyncpg://wallo_app:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in .env}@db:5432/wallo
+      REDIS_URL: redis://redis:6379/0
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-false}
+      # Uvicorn (the first) and the application (the second) believe the origin of a
+      # request only when nginx says it, from its fixed address.
+      FORWARDED_ALLOW_IPS: ${WALLO_PROD_PROXY_NET:-10.231.41}.2
+      TRUSTED_PROXY_IPS: ${WALLO_PROD_PROXY_NET:-10.231.41}.2
+      # Without a value here, they are passed only if .env has them. A new setting of
+      # app/config.py that can be changed from .env has to be added to this list and to
+      # the one of docker-compose.yml.
+      JWT_SECRET_KEY:
+      JWT_SECRET_KEY_FILE:
+      JWT_ALGORITHM:
+      JWT_ISSUER:
+      JWT_AUDIENCE:
+      ACCESS_TOKEN_EXPIRE_MINUTES:
+      CORS_ORIGINS:
+      ENABLE_BANKING_APP_ID:
+      ENABLE_BANKING_PRIVATE_KEY_PATH:
+      ENABLE_BANKING_ENVIRONMENT:
+      ENABLE_BANKING_REDIRECT_URL:
+      BANKING_AUTO_SYNC:
+      INVESTMENTS_ENCRYPTION_KEY:
+      IBKR_FLEX_ENVIRONMENT:
+      IBKR_BACKFILL_MAX_YEARS:
+      INVESTMENTS_BENCHMARK_SYMBOL:
+      INVESTMENTS_RISK_FREE_RATE:
+      TIINGO_API_TOKEN:
+    volumes:
+      # The .pem file is never copied into the image; mounted read-only.
+      - ./Backend/keys:/app/keys:ro
+      # Keeps what the model learns when the container is replaced (T3.3 boundary intact).
+      - model_data:/app/data/models
     depends_on:
       migrate:
         condition: service_completed_successfully
       redis:
         condition: service_healthy
+    networks:
+      - proxy
+      - app
+      - data
+      - egress
 
+  # Public configuration only — never loads `.env`.
   frontend:
     image: wallo-prod-frontend
     build:
@@ -82,6 +157,10 @@ services:
         # Relative: the browser asks the same address that served the page.
         NEXT_PUBLIC_API_URL: /api/v1
     restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: /api/v1
+    networks:
+      - proxy
 
   nginx:
     image: wallo-prod-nginx
@@ -93,11 +172,50 @@ services:
         condition: service_healthy
       frontend:
         condition: service_healthy
+    environment:
+      # Never a self-signed certificate instead of the missing one.
+      WALLO_TLS_MODE: required
+    volumes:
+      # T3.8: localhost.crt and localhost.key, managed outside the repository. No private
+      # key is in the image. Docker must not create the folder if it does not exist.
+      - type: bind
+        source: ${WALLO_TLS_CERTS_DIR:?Set WALLO_TLS_CERTS_DIR to the folder with localhost.crt and localhost.key}
+        target: /etc/nginx/certs
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
-      # Enable Banking returns to https://localhost:3000, the port that development
-      # also uses. Change it only to have both running at once without banks.
-      - "${WALLO_PORT:-3000}:3000"
+      # Loopback-only: remote access goes through the owner's authorized private channel.
+      - "127.0.0.1:${WALLO_PORT:-3000}:3000"
+    networks:
+      edge:
+      proxy:
+        ipv4_address: ${WALLO_PROD_PROXY_NET:-10.231.41}.2
 
 volumes:
   postgres_data:
   model_data:
+
+networks:
+  # Publishes the port of nginx, without masquerading: it gives no way out.
+  edge:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+  # Fixed addresses, so that the backend can trust nginx and nobody else. The other
+  # containers take theirs from ip_range, which leaves the one of nginx out. Set
+  # WALLO_PROD_PROXY_NET, with three numbers, if another network already uses this one.
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${WALLO_PROD_PROXY_NET:-10.231.41}.0/27
+          ip_range: ${WALLO_PROD_PROXY_NET:-10.231.41}.16/28
+          gateway: ${WALLO_PROD_PROXY_NET:-10.231.41}.1
+  app:
+    internal: true
+  data:
+    internal: true
+  # Enable Banking, IBKR, Tiingo and the ECB. Only for the backend.
+  egress:
+    driver: bridge

@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
+from app.core.validation import MAX_MONEY
 from app.exchange_rates.service import converted_balance
 from app.goals.models import GoalContribution, SavingsGoal
 from app.goals.schemas import (
@@ -55,8 +56,12 @@ def _compute_estimated_completion(
     remaining = target - current
     if remaining <= 0:
         return None
-    months_needed = math.ceil(float(remaining / monthly))
-    return date.today() + timedelta(days=months_needed * 30)
+    days_needed = math.ceil(remaining / monthly) * 30
+    today = date.today()
+    if days_needed > (date.max - today).days:
+        # Thousands of years away: no date can express it.
+        return None
+    return today + timedelta(days=days_needed)
 
 
 def _compute_pace_status(
@@ -396,6 +401,11 @@ async def add_contribution(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="El importe acumulado no puede ser negativo",
+        )
+    if new_amount > MAX_MONEY:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="El importe acumulado supera el máximo admitido",
         )
     if data.amount > 0:
         available = await get_available_to_reserve(db, user_id, user_currency)

@@ -40,7 +40,10 @@ export function convertedLabel(
 /** The end of an IBAN, enough to recognise it, e.g. "**** 1332". */
 export function maskIban(iban: string | null): string {
   if (!iban) return '—';
-  return `**** ${iban.slice(-4)}`;
+  const trimmed = iban.trim();
+  if (!trimmed) return '—';
+  if (trimmed.startsWith('****')) return trimmed;
+  return `**** ${trimmed.slice(-4)}`;
 }
 
 /** With the currency, because a bank can hold several under the same IBAN. */

@@ -8,7 +8,7 @@ import { installBrowser, requests } from './browser';
 
 const read = (href: string) => readTransactionFilters(new URL(href, 'http://wallo').searchParams);
 
-it('reads from an address the same filters that were written in it', () => {
+it('reads from an address the same URL-safe filters and omits private search', () => {
   const filters = {
     accountId: 'revolut-dkk',
     search: 'café & té',
@@ -17,12 +17,21 @@ it('reads from an address the same filters that were written in it', () => {
     dateTo: '2026-12-31',
     page: 3,
   };
-  assert.deepEqual(read(transactionsHref(filters)), filters);
+  const href = transactionsHref(filters);
+  assert.ok(!href.includes('search='), 'search must not leak into URL');
+  assert.deepEqual(read(href), {
+    accountId: 'revolut-dkk',
+    categoryId: 'uncategorized',
+    dateFrom: '2026-12-01',
+    dateTo: '2026-12-31',
+    page: 3,
+  });
 });
 
 it('keeps the address clean without filters', () => {
   assert.equal(transactionsHref({}), '/transactions');
   assert.equal(transactionsHref({ search: '', page: 1 }), '/transactions');
+  assert.equal(transactionsHref({ search: 'clínica privada', page: 1 }), '/transactions');
   assert.equal(transactionsHref({ accountId: 'a' }), '/transactions?account_id=a');
 });
 

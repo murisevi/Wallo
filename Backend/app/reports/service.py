@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.banking.models import BankAccount, BankConnection
 from app.budgets.models import Category
 from app.categories.seed import NON_SPENDING_CATEGORIES
+from app.core.csv_utils import sanitize_csv_cell
 from app.exchange_rates.service import converted, load_rates
 from app.reports.schemas import (
     BalanceEvolutionPoint,
@@ -770,11 +771,11 @@ async def export_transactions_csv(
         writer.writerow(
             [
                 day.isoformat(),
-                description or creditor or debtor or "—",
-                category or UNCATEGORIZED_LABEL,
-                iban or "—",
+                sanitize_csv_cell(description or creditor or debtor or "—"),
+                sanitize_csv_cell(category or UNCATEGORIZED_LABEL),
+                sanitize_csv_cell(iban or "—"),
                 str(amount),
-                currency,
+                sanitize_csv_cell(currency),
                 "" if eur is None else str(eur),
             ]
         )

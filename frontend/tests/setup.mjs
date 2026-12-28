@@ -9,7 +9,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     const url = specifier.startsWith('@/')
       ? new URL(specifier.slice(2), SRC)
-      : specifier === './browser'
+      : specifier === './browser' || specifier === '../next.config'
         ? new URL(specifier, import.meta.url)
         : null;
     if (!url) return nextResolve(specifier, context);

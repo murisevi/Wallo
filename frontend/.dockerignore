@@ -1,11 +1,25 @@
-node_modules/
-.next/
-out/
-build/
-coverage/
-*.tsbuildinfo
-npm-debug.log*
-**/*.pem
+# In the image, and in what "docker compose watch" syncs, only what is listed here. A new
+# file in this folder that the build needs has to be added.
+*
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!postcss.config.mjs
+!eslint.config.mjs
+!src/
+!public/
+
+# Never, even inside those folders.
 **/.env
 **/.env.*
-*.md
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.sql
+**/*.dump
+**/*.age
+**/*.gpg
+**/*.log
+**/*.tsbuildinfo

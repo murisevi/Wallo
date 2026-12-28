@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { accountLabel, convertedLabel, formatCurrency } from '@/lib/format';
+import { accountLabel, convertedLabel, formatCurrency, maskIban } from '@/lib/format';
 
 /** Intl separates the amount and the currency with a non-breaking space. */
 const plain = (text: string | null) => text?.replace(/\u00a0/g, ' ');
@@ -29,4 +29,11 @@ it('tells apart the accounts that share an IBAN', () => {
   assert.equal(accountLabel({ iban, currency: 'DKK' }), '·· 1234 · DKK');
   assert.equal(accountLabel({ iban: null, name: 'Ahorro', currency: 'EUR' }), 'Ahorro · EUR');
   assert.equal(accountLabel({ iban: null, name: null, currency: 'EUR' }), 'EUR');
+});
+
+it('masks full IBANs and preserves already-masked dashboard IBANs', () => {
+  assert.equal(maskIban('LT000000000000001234'), '**** 1234');
+  assert.equal(maskIban('**** 1234'), '**** 1234');
+  assert.equal(maskIban('   '), '—');
+  assert.equal(maskIban(null), '—');
 });

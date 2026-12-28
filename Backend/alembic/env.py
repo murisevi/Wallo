@@ -4,22 +4,28 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from app.config import settings
-from app.database import Base
-
 # ---------------------------------------------------------------------------
 # Import ALL domain models here so Alembic autogenerate picks them up.
 # Add each new models.py import as domains are created:
 # ---------------------------------------------------------------------------
-from app.auth.models import User  # noqa: F401
+from app.auth.models import (  # noqa: F401
+    AppBootstrapState,
+    EmailChangeRequest,
+    User,
+    UserSession,
+)
 from app.banking.models import (  # noqa: F401
     BankAccount,
     BankConnection,
+    BankOAuthState,
+    BankSessionClosure,
     BankSyncAttempt,
 )
 from app.budgets.models import Budget  # noqa: F401
-from app.categories.models import Category, CategoryCorrection  # noqa: F401
 from app.categories.merchant_mapping import MerchantMapping  # noqa: F401
+from app.categories.models import Category, CategoryCorrection  # noqa: F401
+from app.config import settings
+from app.database import Base
 from app.exchange_rates.models import ExchangeRate  # noqa: F401
 from app.goals.models import GoalContribution, SavingsGoal  # noqa: F401
 from app.investments.models import (  # noqa: F401

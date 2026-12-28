@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
-from app.auth.service import create_access_token
+from app.auth.service import create_user_session
 from app.banking.models import BankAccount, BankConnection
 from app.budgets.models import Budget
 from app.budgets.service import get_monthly_summary
@@ -338,7 +338,8 @@ async def test_each_movement_comes_with_its_amount_in_euros(
 
     # Also in the answer to a change of category, which replaces the one on screen.
     id_ = await db.scalar(select(Transaction.id).where(Transaction.currency == "DKK"))
-    token = create_access_token({"sub": str(euros.user_id)})
+    token, _ = await create_user_session(db, euros.user_id)
+    await db.commit()
     response = await client.patch(
         f"/api/v1/transactions/{id_}",
         json={"category_id": None},

@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, bankingApi } from '@/lib/api';
-import { invalidateAfter } from '@/lib/invalidation';
+import { bankingApi, mayHaveHappened, SessionChangedError } from '@/lib/api';
+import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
+import { forgetBankData, invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
+import { tellOtherTabs } from '@/lib/tabs';
 import type { BankConnection } from '@/types/settings';
 
 const BANK_SYNC = ['bank-sync'];
@@ -17,17 +19,35 @@ export function useConnections() {
   return useQuery(queries.connections());
 }
 
+/** Also the disconnected ones whose history can still be downloaded. */
+export function useAllConnections() {
+  return useQuery(queries.allConnections());
+}
+
 export function useInstitutions(country = 'ES') {
   return useQuery(queries.institutions(country));
+}
+
+export function useSessionClosures() {
+  return useQuery(queries.closures());
 }
 
 export function useDisconnectBank() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (connectionId: string) =>
-      api.delete<void>(`/banking/connections/${connectionId}`),
-    onSuccess: () => {
-      void invalidateAfter(queryClient, 'bankData');
+    mutationFn: (connectionId: string) => bankingApi.disconnect(connectionId, false),
+    onSuccess: ({ history_preserved }, connectionId) => {
+      void forgetBankData(queryClient, { id: connectionId, historyPreserved: history_preserved });
+      tellOtherTabs('bank-disconnected');
+    },
+    onError: (error) => {
+      if (mayHaveHappened(error)) {
+        void forgetBankData(queryClient);
+        tellOtherTabs('bank-disconnected');
+      } else if (!(error instanceof SessionChangedError)) {
+        // Another tab may have been faster.
+        void invalidateAfter(queryClient, 'bankData');
+      }
     },
   });
 }
@@ -38,7 +58,8 @@ export function useSyncBanks() {
     mutationKey: BANK_SYNC,
     mutationFn: () => bankingApi.sync(),
     // Also after an error: some accounts may have been updated.
-    onSettled: () => {
+    onSettled: (_answer, error) => {
+      if (error instanceof SessionChangedError) return;
       void invalidateAfter(queryClient, 'bankData');
     },
   });
@@ -93,13 +114,9 @@ export function useIsSyncingBanks(): boolean {
 }
 
 /** Take the user to the bank to renew its consent, and back to `returnTo` afterwards. */
-export function useRenewConsent(returnTo: '/dashboard' | '/settings') {
+export function useRenewConsent(returnTo: BankReturnPath) {
   return useMutation({
-    mutationFn: (connection: BankConnection) =>
-      bankingApi.connect(connection.bank_name, connection.bank_country),
-    onSuccess: ({ url }) => {
-      sessionStorage.setItem('wallo:banking_return_to', returnTo);
-      window.location.assign(url);
-    },
+    mutationFn: async (connection: BankConnection) =>
+      leaveForBank(await bankingApi.renew(connection), returnTo),
   });
 }

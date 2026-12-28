@@ -44,6 +44,8 @@ class RecurringCharge(Base):
         String(3), nullable=False, default="EUR", server_default="EUR"
     )
     periodicity: Mapped[str] = mapped_column(String(10), nullable=False)
+    # possible | confirmed | dismissed (by the user) | suspended (paid only from banks
+    # that the user disconnected)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="possible", server_default="possible"
     )

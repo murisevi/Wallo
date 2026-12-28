@@ -400,5 +400,6 @@ async def test_users_do_not_share_rates(investor: AsyncClient) -> None:
     await _store(FakeProvider({_days_ago(1): 100, TODAY: 101}))
 
     # Luis has no dollar rate, and Ana's is not used instead.
-    response = await investor.get("/performance", headers=auth_headers(other.id))
+    headers = await auth_headers(other.id)
+    response = await investor.get("/performance", headers=headers)
     assert response.json()["benchmark"] is None

@@ -3,20 +3,35 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
+from collections.abc import Collection, Sequence
 from datetime import date
 from decimal import Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.categories.text_cleaner import clean_bank_description, extract_merchant_key
+from app.core.logging_utils import opaque_ref
 from app.recurring_charges.detector import DetectedCharge, detect_recurring
 from app.recurring_charges.models import RecurringCharge
 from app.recurring_charges.schemas import RecurringChargeResponse
 from app.transactions.models import Transaction
+
+logger = logging.getLogger(__name__)
+
+# Paid only from banks that the user disconnected. It is not shown, but it keeps what
+# the user decided about it, and comes back with the bank.
+SUSPENDED = "suspended"
+
+# What tells who was paid
+_MOVEMENT_TEXT = func.coalesce(
+    func.nullif(Transaction.creditor_name, ""), Transaction.description
+)
 
 # ---------------------------------------------------------------------------
 # Detection
@@ -41,11 +56,12 @@ def _compute_status(
 def _detect(
     rows: list[tuple[str | None, Decimal, str, date, uuid.UUID | None]],
     sub_category_id: uuid.UUID | None,
-) -> list[DetectedCharge]:
+) -> tuple[list[DetectedCharge], set[str]]:
     """Run the detector on (text, amount, currency, date, category) rows.
 
-    CPU-bound: call it from a worker thread. Descriptions repeat a lot, so each
-    distinct one is cleaned once.
+    Also returns the merchants of all the rows, regular or not. CPU-bound: call it
+    from a worker thread. Descriptions repeat a lot, so each distinct one is cleaned
+    once.
     """
     names: dict[str, tuple[str, str]] = {}
     movements = []
@@ -61,13 +77,75 @@ def _detect(
         movements.append(
             (merchant_key, display_name, abs(amount), currency, day, is_sub)
         )
-    return detect_recurring(movements)
+    return detect_recurring(movements), {key for key, _ in names.values() if key}
+
+
+def _merchant_keys(texts: Sequence[str | None]) -> set[str]:
+    """CPU-bound: call it from a worker thread."""
+    keys = (extract_merchant_key(clean_bank_description(t or "")) for t in texts)
+    return {key for key in keys if key}
+
+
+async def _paid_merchants(
+    db: AsyncSession, user_id: uuid.UUID, *, disconnected: bool
+) -> set[str]:
+    """Merchants paid from the disconnected banks, or from the others."""
+    texts = await db.scalars(
+        select(_MOVEMENT_TEXT)
+        .select_from(Transaction)
+        .join(BankAccount, Transaction.account_id == BankAccount.id)
+        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
+        .where(
+            Transaction.user_id == user_id,
+            Transaction.credit_debit_indicator == "DBIT",
+            BankConnection.status == "disconnected"
+            if disconnected
+            else BankConnection.status != "disconnected",
+        )
+        .distinct()
+    )
+    return await asyncio.to_thread(_merchant_keys, texts.all())
+
+
+async def _load_charges(db: AsyncSession, user_id: uuid.UUID) -> list[RecurringCharge]:
+    """All the charges of the user, also dismissed and suspended."""
+    rows = await db.scalars(
+        select(RecurringCharge).where(RecurringCharge.user_id == user_id)
+    )
+    return list(rows.all())
+
+
+async def _suspend_exclusive(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    charges: Collection[RecurringCharge],
+    active_merchants: set[str],
+) -> None:
+    """Suspend the charges paid only from disconnected banks, and resume the others.
+
+    A charge that is no longer regular is still paid from an active bank, so it stays,
+    and so does one without movements that explain it: that is no proof of anything.
+    """
+    kept = [charge for charge in charges if charge.status != "dismissed"]
+    disconnected_merchants: set[str] = set()
+    if any(charge.merchant_key not in active_merchants for charge in kept):
+        disconnected_merchants = await _paid_merchants(db, user_id, disconnected=True)
+    for charge in kept:
+        if charge.merchant_key in disconnected_merchants - active_merchants:
+            charge.status = SUSPENDED
+        elif charge.status == SUSPENDED:
+            charge.status = _compute_status(
+                charge.occurrence_count,
+                is_subscription=False,
+                user_confirmed=charge.user_confirmed,
+            )
 
 
 async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
     """Run detection on all user DBIT transactions and upsert recurring_charges.
 
     Called once at the end of each banking sync. Skips charges with status=dismissed.
+    It never deletes a charge because its pattern is gone.
     """
     # Resolve subscription category id for boost signal
     sub_stmt = select(Category.id).where(
@@ -79,21 +157,22 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
         await db.execute(sub_stmt)
     ).scalar_one_or_none()
 
-    # All user debit transactions with a usable text field
+    # All user debit transactions on non-disconnected connections (T3.5)
     rows = (
         await db.execute(
             select(
-                func.coalesce(
-                    func.nullif(Transaction.creditor_name, ""),
-                    Transaction.description,
-                ),
+                _MOVEMENT_TEXT,
                 Transaction.amount,
                 Transaction.currency,
                 Transaction.date,
                 Transaction.category_id,
-            ).where(
+            )
+            .join(BankAccount, Transaction.account_id == BankAccount.id)
+            .join(BankConnection, BankAccount.connection_id == BankConnection.id)
+            .where(
                 Transaction.user_id == user_id,
                 Transaction.credit_debit_indicator == "DBIT",
+                BankConnection.status != "disconnected",
                 or_(
                     Transaction.description.isnot(None),
                     Transaction.creditor_name.isnot(None),
@@ -101,15 +180,12 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
             )
         )
     ).all()
-    detected = await asyncio.to_thread(
+    detected, active_merchants = await asyncio.to_thread(
         _detect, [tuple(row) for row in rows], sub_category_id
     )
 
-    # Load all existing charges for this user (including dismissed)
-    existing_stmt = select(RecurringCharge).where(RecurringCharge.user_id == user_id)
-    existing: dict[str, RecurringCharge] = {
-        rc.merchant_key: rc for rc in (await db.execute(existing_stmt)).scalars().all()
-    }
+    existing = {rc.merchant_key: rc for rc in await _load_charges(db, user_id)}
+    await _suspend_exclusive(db, user_id, existing.values(), active_merchants)
 
     for charge in detected:
         rc = existing.get(charge.merchant_key)
@@ -157,6 +233,45 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
                     continue
 
     await db.flush()
+
+
+async def _suspend_without_detecting(db: AsyncSession, user_id: uuid.UUID) -> None:
+    active_merchants = await _paid_merchants(db, user_id, disconnected=False)
+    charges = await _load_charges(db, user_id)
+    await _suspend_exclusive(db, user_id, charges, active_merchants)
+    await db.flush()
+
+
+async def _suspend_all(db: AsyncSession, user_id: uuid.UUID) -> None:
+    await db.execute(
+        update(RecurringCharge)
+        .where(
+            RecurringCharge.user_id == user_id,
+            RecurringCharge.status.in_(("possible", "confirmed")),
+        )
+        .values(status=SUSPENDED)
+    )
+
+
+async def reconcile_after_disconnect(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Stop showing the charges of a bank that was just disconnected. Never raises.
+
+    A failure must neither prevent the disconnection nor leave those charges on
+    screen, so there are simpler ways to fall back on. The last one also hides the
+    charges of the other banks, until the next detection resumes them.
+    """
+    for step in (detect_and_upsert, _suspend_without_detecting, _suspend_all):
+        try:
+            async with db.begin_nested():
+                await step(db, user_id)
+            return
+        except Exception as exc:
+            logger.warning(
+                "recurring_reconcile_failed user=%s step=%s code=%s",
+                opaque_ref(user_id),
+                getattr(step, "__name__", "detect"),
+                type(exc).__name__,
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -210,8 +325,9 @@ async def confirm(
 ) -> RecurringChargeResponse:
     """User manually confirms a possible charge."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
-    rc.status = "confirmed"
     rc.user_confirmed = True
+    if rc.status != SUSPENDED:  # Or it would be back without its bank
+        rc.status = "confirmed"
     await db.flush()
     return RecurringChargeResponse.model_validate(rc)
 

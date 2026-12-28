@@ -1,22 +1,41 @@
-# Claves privadas: compose las monta en /app/keys, nunca deben ir en la imagen
-keys/
+# En la imagen, y en la sincronización de "docker compose watch", solo entra lo que
+# aparece aquí. Backend/Dockerfile copia la misma lista.
+*
+!requirements.txt
+!constraints.txt
+!alembic.ini
+!alembic/
+!app/
+!scripts/
+# De data/, solo los datos base y el modelo entrenado, que el contenedor necesita (T3.3
+# aplazada). Los diagnósticos se escriben en la misma carpeta y se quedan fuera (T1.4).
+!data/training_data.csv
+!data/models/
+
+# Lo que nunca debe entrar, aunque esté dentro de las carpetas anteriores. Las claves las
+# monta compose en /app/keys.
+**/keys/
 **/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
 **/.env
 **/.env.*
+**/diagnostico_*
+**/*.sql
+**/*.dump
+**/*.bak
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+**/*.log
+**/*.age
+**/*.gpg
 
-# Entornos, cachés y cobertura (**/ = a cualquier profundidad)
-.venv/
+# Cachés (**/ = a cualquier profundidad)
 **/.pytest_cache/
 **/.mypy_cache/
 **/.ruff_cache/
 **/__pycache__/
 **/*.py[cod]
-.coverage
-.coverage.*
-htmlcov/
-
-# Documentación y tests
 **/*.md
-tests/
-
-# data/models/ NO se excluye: el contenedor necesita el modelo entrenado

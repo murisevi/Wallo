@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "descripcion": "Manifiesto de procedencia y huellas SHA-256 autorizadas para XML, binarios y datos versionados (T1.8).",
+  "archivos_autorizados": {
+    "Backend/tests/investments/fixtures/statement.xml": {
+      "sha256": "c53bb79ded7ed1a1730c7e0509c469cae24a3898c07369fa95e845c40e601d23",
+      "tipo": "xml_sintetico",
+      "procedencia": "Muestra sintetica de prueba IBKR Flex con cuenta ficticia U0000001 y persona inventada.",
+      "revisado": true
+    },
+    "frontend/src/app/favicon.ico": {
+      "sha256": "2b8ad2d33455a8f736fc3a8ebf8f0bdea8848ad4c0db48a2833bd0f9cd775932",
+      "tipo": "binario_icono",
+      "procedencia": "Icono de aplicacion Wallo verificado.",
+      "revisado": true
+    },
+    "Backend/data/training_data.csv": {
+      "sha256": "f54137515755a7a7f3b1ad9ad8b1e40c47af0c4815ccd308519f9f645756b44a",
+      "tipo": "datos_aplazados_t3_3",
+      "procedencia": "Fichero excluido de edicion por aplazamiento de T3.3; sujeto a control de salida T1.6.",
+      "estado": "aplazado_t3_3",
+      "revisado": true
+    },
+    "Backend/scripts/init_db_roles.sql": {
+      "sha256": "0b4d9c12b0065981e26cef46df421ef2797c3742de52375eec837f469e54fa57",
+      "tipo": "sql_sin_datos",
+      "procedencia": "Roles de PostgreSQL con permisos minimos para migraciones y aplicacion. Leido entero: sin datos ni contrasenas, que llegan por variables de entorno.",
+      "revisado": true
+    }
+  },
+  "ibans_ejemplo_tests": {
+    "descripcion": "Huellas SHA-256 de IBAN de ejemplo publicos o inventados, validos solo en estas rutas. Un IBAN real nunca se autoriza aqui: su huella se puede adivinar.",
+    "rutas_permitidas": [
+      "Backend/tests/",
+      "Backend/scripts/perf/seed.py"
+    ],
+    "huellas_sha256": [
+      "b179add486f3c7e1a11795d0948ce1744fbd1981d9c97ab48bb943099ab83982",
+      "bbb011054ca051c10be5d18345af9e3e0741769a5d1c2915c31b070fe105dece"
+    ]
+  },
+  "dominios_correo_sinteticos": [
+    "example.com",
+    "example.org",
+    "example.net",
+    "users.noreply.github.com",
+    "wallo.com",
+    "wallo.local",
+    "wallo.test",
+    "email.com"
+  ],
+  "correos_servicio_metadatos": [
+    {"local": "noreply", "dominio": "github.com"},
+    {"local": "noreply", "dominio": "anthropic.com"},
+    {"local": "49699333+dependabot[bot]", "dominio": "users.noreply.github.com"},
+    {"local": "dependabot[bot]", "dominio": "users.noreply.github.com"}
+  ]
+}

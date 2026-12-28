@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import uuid
+from functools import partial
 from typing import Annotated, Any, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 
 from app.banking.client import EnableBankingClient
 from app.banking.exceptions import (
@@ -19,16 +21,20 @@ from app.banking.schemas import (
     AutomaticSyncResponse,
     BankAccountResponse,
     BankConnectionResponse,
+    BankSessionClosureResponse,
     CallbackRequest,
     ConnectBankRequest,
     ConnectBankResponse,
     ConnectedAccountResponse,
+    DisconnectBankRequest,
+    DisconnectBankResponse,
 )
 from app.banking.service import BankingService
 from app.banking.sync import Trigger, sync_user
 from app.config import settings
 from app.core.cache import cached_response, commit_and_invalidate_dashboard
-from app.dependencies import CurrentUser, DbSession, RedisClient
+from app.core.logging_utils import opaque_ref
+from app.dependencies import CurrentSessionJti, CurrentUser, DbSession, RedisClient
 
 logger = logging.getLogger(__name__)
 
@@ -91,11 +97,7 @@ def get_eb_client(request: Request) -> EnableBankingClient:
     if client is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=(
-                "Enable Banking service is not available — check that "
-                "ENABLE_BANKING_APP_ID and ENABLE_BANKING_PRIVATE_KEY_PATH "
-                "are set correctly in your .env file."
-            ),
+            detail="El servicio bancario no está disponible en este servidor.",
         )
     return client
 
@@ -103,11 +105,36 @@ def get_eb_client(request: Request) -> EnableBankingClient:
 EBClient = Annotated[EnableBankingClient, Depends(get_eb_client)]
 
 
-def get_banking_service(db: DbSession, eb_client: EBClient) -> BankingService:
+def get_banking_service(db: DbSession, eb_client: EBClientOrNone) -> BankingService:
+    """For what Wallo stores: it has to work also without the provider."""
     return BankingService(db=db, eb_client=eb_client)
 
 
 BankingSvc = Annotated[BankingService, Depends(get_banking_service)]
+
+
+def get_connected_banking_service(db: DbSession, eb_client: EBClient) -> BankingService:
+    """For what cannot be done without asking the provider."""
+    return BankingService(db=db, eb_client=eb_client)
+
+
+ConnectedBankingSvc = Annotated[BankingService, Depends(get_connected_banking_service)]
+
+
+def _provider_failure(
+    exc: EnableBankingError, operation: str, user_id: uuid.UUID, detail: str
+) -> HTTPException:
+    """Answer for a failure of the provider, without repeating what it said."""
+    if isinstance(exc, EnableBankingAPIError):
+        code = f"HTTP_{exc.status_code}"
+    else:
+        code = type(exc).__name__
+    logger.error(
+        "banking_%s_failed user=%s code=%s", operation, opaque_ref(user_id), code
+    )
+    if isinstance(exc, EnableBankingAuthError):
+        detail = "No se pudo autenticar con el proveedor bancario."
+    return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
 
 
 class PsuHeaders(TypedDict):
@@ -119,10 +146,13 @@ def get_psu_headers(request: Request) -> PsuHeaders:
     """What tells the bank that the user is asking for the data right now.
 
     With them, the limit of 4 downloads a day does not apply. Use them only for what
-    the user asks for explicitly.
+    the user asks for explicitly. Trust X-Forwarded-For ONLY when the direct peer
+    matches ``TRUSTED_PROXY_IPS`` (T2.7, T3.9).
     """
-    forwarded_for = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
     client_host = request.client.host if request.client else None
+    forwarded_for = ""
+    if settings.is_trusted_proxy(client_host):
+        forwarded_for = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
     return {
         "psu_ip": forwarded_for or client_host or None,
         "psu_user_agent": request.headers.get("User-Agent") or None,
@@ -172,13 +202,11 @@ async def _get_institutions(
 
     async def fetch() -> list[dict[str, Any]]:
         raw = await svc.list_aspsps(country)
-        trimmed: list[dict[str, Any]] = []
-        for item in raw:
-            compact = _trim_aspsp(item)
-            if compact is not None:
-                trimmed.append(compact)
-            else:
-                logger.warning("Skipping malformed ASPSP entry: %r", item)
+        trimmed = [entry for item in raw if (entry := _trim_aspsp(item)) is not None]
+        if len(trimmed) < len(raw):
+            logger.warning(
+                "banking_institutions_malformed count=%d", len(raw) - len(trimmed)
+            )
         return trimmed
 
     # The same public list for everyone, and it takes the provider a while.
@@ -196,8 +224,9 @@ async def _get_institutions(
 
 @router.get("/institutions", response_model=list[ASPSPResponse])
 async def list_institutions(
+    current_user: CurrentUser,
+    svc: BankingSvc,
     eb_client: EBClientOrNone,
-    db: DbSession,
     redis: RedisClient,
     country: Annotated[
         str,
@@ -211,9 +240,10 @@ async def list_institutions(
 ) -> list[ASPSPResponse]:
     """List banks available for connection in a country (default: ES) or ALL.
 
-    Falls back to a hardcoded sandbox list when Enable Banking credentials
-    are not configured, so development can continue without real API keys.
+    Requires authentication (T3.9). Falls back to a hardcoded sandbox list when
+    Enable Banking credentials are not configured.
     """
+    user_id: uuid.UUID = current_user.id
     country_upper = _normalize_country_filter(country)
     country_arg = None if country_upper == "ALL" else country_upper
 
@@ -234,32 +264,22 @@ async def list_institutions(
         ]
 
     # ── Real API path ─────────────────────────────────────────────────────────
-    svc = BankingService(db=db, eb_client=eb_client)
     try:
         aspsps = await _get_institutions(svc, redis, country_arg)
-    except EnableBankingAuthError as exc:
-        logger.error(
-            "Enable Banking auth failed while listing institutions: %s — "
-            "check that your .pem private key and APP_ID are correct.",
+    except EnableBankingError as exc:
+        raise _provider_failure(
             exc,
-        )
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Enable Banking authentication failed: {exc}",
-        ) from exc
-    except EnableBankingAPIError as exc:
-        logger.error("Enable Banking API error listing institutions: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Enable Banking API error: {exc}",
-        ) from exc
+            "institutions",
+            user_id,
+            "No se pudo obtener el catálogo de entidades bancarias.",
+        ) from None
 
     result: list[ASPSPResponse] = []
     for aspsp in aspsps:
         try:
             result.append(ASPSPResponse(**aspsp))
-        except Exception:
-            logger.warning("Skipping malformed ASPSP entry: %r", aspsp)
+        except ValueError:
+            logger.warning("banking_institutions_malformed count=1")
 
     # Merge supplementary sandbox banks that are not already in the API response
     if settings.enable_banking_environment.lower() == "sandbox":
@@ -284,50 +304,70 @@ async def list_institutions(
 async def list_connections(
     current_user: CurrentUser,
     svc: BankingSvc,
+    include_disconnected: Annotated[
+        bool,
+        Query(description="Add the disconnected banks whose movements are kept"),
+    ] = False,
 ) -> list[BankConnectionResponse]:
-    """List all active bank connections for the authenticated user."""
-    return await svc.get_connections(current_user.id)
+    """List the bank connections of the authenticated user.
+
+    By default, those in use and those whose consent has expired.
+    """
+    return await svc.get_connections(
+        current_user.id, include_disconnected=include_disconnected
+    )
 
 
 @router.post("/connect", response_model=ConnectBankResponse)
 async def connect_bank(
     body: ConnectBankRequest,
     current_user: CurrentUser,
-    svc: BankingSvc,
+    session_jti: CurrentSessionJti,
+    svc: ConnectedBankingSvc,
     redis: RedisClient,
 ) -> ConnectBankResponse:
-    """Initiate PSD2 bank authorization, for a new bank or to renew its consent.
+    """Initiate PSD2 bank authorization bound to a single-use expiring state (T3.4).
 
-    Returns a redirect URL — the frontend must redirect the user there.
-    After bank authentication, Enable Banking redirects to the configured
-    callback URL with `?code=xxx`.
+    Returns a redirect URL and single-use state token — the frontend must store
+    the state for verification and redirect the user to ``url``. A renewal needs
+    ``source_connection_id``, an active or expired connection of the user.
     """
+    # Read now: a rollback inside the service would expire the user.
+    user_id: uuid.UUID = current_user.id
+    await svc.check_connect_request(
+        user_id,
+        body.bank_name,
+        body.bank_country,
+        body.redirect_url,
+        operation=body.operation,
+        source_connection_id=body.source_connection_id,
+    )
     try:
         institutions = await _get_institutions(svc, redis, body.bank_country.upper())
     except EnableBankingError as exc:
         # Only to know how long the consent can last: there is a safe default.
-        logger.warning("Could not read the longest consent of the bank: %s", exc)
+        logger.warning(
+            "banking_institutions_consent_fallback code=%s", type(exc).__name__
+        )
         institutions = []
     try:
         result = await svc.initiate_connection(
-            user_id=current_user.id,
+            user_id=user_id,
             bank_name=body.bank_name,
             bank_country=body.bank_country,
             redirect_url=body.redirect_url,
             institutions=institutions,
+            session_jti=session_jti,
+            operation=body.operation,
+            source_connection_id=body.source_connection_id,
         )
-    except EnableBankingAuthError as exc:
-        logger.error("Enable Banking auth error on /connect: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Enable Banking authentication failed: {exc}",
-        ) from exc
-    except EnableBankingAPIError as exc:
-        logger.error("Enable Banking API error on /connect: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from exc
+    except EnableBankingError as exc:
+        raise _provider_failure(
+            exc,
+            "connect",
+            user_id,
+            "No se pudo iniciar la autorización con el banco.",
+        ) from None
     return ConnectBankResponse(**result)
 
 
@@ -335,36 +375,36 @@ async def connect_bank(
 async def bank_callback(
     body: CallbackRequest,
     current_user: CurrentUser,
-    svc: BankingSvc,
+    session_jti: CurrentSessionJti,
+    svc: ConnectedBankingSvc,
     db: DbSession,
     redis: RedisClient,
     psu: Psu,
 ) -> list[BankAccountResponse]:
-    """Complete bank connection after OAuth redirect.
+    """Complete bank connection after OAuth redirect (T3.4).
 
-    Exchange the one-time `code` from Enable Banking for a session,
-    store the accounts, and fetch initial balances.
+    Atomically verifies and consumes the single-use ``state`` bound to this
+    user and Wallo session before exchanging ``code`` for an Enable Banking
+    session.
     """
+    # Read now: a rollback inside the service would expire the user.
+    user_id: uuid.UUID = current_user.id
     try:
-        accounts = await svc.complete_connection(
-            user_id=current_user.id,
+        return await svc.complete_connection(
+            user_id=user_id,
             code=body.code,
+            state=body.state,
+            session_jti=session_jti,
+            on_committed=partial(commit_and_invalidate_dashboard, db, redis, user_id),
             **psu,
         )
-    except EnableBankingAuthError as exc:
-        logger.error("Enable Banking auth error on /callback: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Enable Banking authentication failed: {exc}",
-        ) from exc
-    except EnableBankingAPIError as exc:
-        logger.error("Enable Banking API error on /callback: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=str(exc),
-        ) from exc
-    await commit_and_invalidate_dashboard(db, redis, current_user.id)
-    return accounts
+    except EnableBankingError as exc:
+        raise _provider_failure(
+            exc,
+            "callback",
+            user_id,
+            "No se pudo completar la autorización con el banco.",
+        ) from None
 
 
 @router.get("/accounts", response_model=list[ConnectedAccountResponse])
@@ -411,17 +451,84 @@ async def sync_automatically(
     return AutomaticSyncResponse(updated=updated)
 
 
-@router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+@router.get("/connections/closures", response_model=list[BankSessionClosureResponse])
+async def list_session_closures(
+    current_user: CurrentUser,
+    svc: BankingSvc,
+) -> list[BankSessionClosureResponse]:
+    """List external provider session closure statuses (non-blocking, T3.5)."""
+    return await svc.list_session_closures(current_user.id)
+
+
+@router.post(
+    "/connections/{connection_id}/disconnect",
+    response_model=DisconnectBankResponse,
+)
+async def disconnect_bank_detailed(
+    connection_id: uuid.UUID,
+    body: DisconnectBankRequest,
+    current_user: CurrentUser,
+    svc: BankingSvc,
+    db: DbSession,
+    redis: RedisClient,
+) -> DisconnectBankResponse:
+    """Disconnect a bank locally, request external session closure, keep history.
+
+    Separates local disconnection, external provider session closure, and
+    preserved transaction history (T3.5). The disconnection is stored first, and works
+    even if the provider does not. Destructive history deletion is refused with 409
+    while T3.3 cascade dependencies remain deferred.
+    """
+    user_id: uuid.UUID = current_user.id
+    return await svc.disconnect_bank(
+        user_id=user_id,
+        connection_id=connection_id,
+        delete_history=body.delete_history,
+        on_committed=partial(commit_and_invalidate_dashboard, db, redis, user_id),
+    )
+
+
+@router.delete(
+    "/connections/{connection_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+)
 async def disconnect_bank(
     connection_id: uuid.UUID,
     current_user: CurrentUser,
     svc: BankingSvc,
     db: DbSession,
     redis: RedisClient,
+    delete_history: bool = Query(default=False),
 ) -> None:
-    """Disconnect a bank — deletes the connection and all its accounts."""
+    """Disconnect a bank locally and request external provider session closure.
+
+    Historical transactions are preserved and excluded from active views, syncs,
+    and recurring charge detection. Permanent history deletion (``delete_history``)
+    is refused with 409 while T3.3 cascade dependencies remain deferred.
+    """
+    user_id: uuid.UUID = current_user.id
     await svc.disconnect_bank(
-        user_id=current_user.id,
+        user_id=user_id,
         connection_id=connection_id,
+        delete_history=delete_history,
+        on_committed=partial(commit_and_invalidate_dashboard, db, redis, user_id),
     )
-    await commit_and_invalidate_dashboard(db, redis, current_user.id)
+
+
+@router.get("/connections/{connection_id}/export-csv")
+async def export_connection_history_csv(
+    connection_id: uuid.UUID,
+    current_user: CurrentUser,
+    svc: BankingSvc,
+) -> StreamingResponse:
+    """Download the preserved transaction history of a bank connection as CSV."""
+    filename, buffer = await svc.export_connection_csv(current_user.id, connection_id)
+    return StreamingResponse(
+        iter([buffer.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
