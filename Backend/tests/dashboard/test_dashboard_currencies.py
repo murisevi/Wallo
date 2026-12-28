@@ -4,12 +4,14 @@ import uuid
 from collections.abc import AsyncGenerator
 from datetime import date
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
+from app.banking.service import BankingService
 from app.dashboard.schemas import DashboardResponse
 from app.dashboard.service import DashboardService
 from app.exchange_rates.models import ExchangeRate
@@ -65,6 +67,27 @@ async def _seed(
     )
     await db.commit()
     return user_id
+
+
+async def test_the_accounts_are_the_cards_of_the_dashboard(db: AsyncSession) -> None:
+    accounts = (("USD", "0.53"), ("SEK", "10.00"), ("DKK", "160.40"), ("EUR", None))
+    user_id = await _seed(db, *accounts)
+    await _add_accounts(db, user_id, ("DKK", "99.00"), status="disconnected")
+
+    listed = await BankingService(db, AsyncMock()).get_user_accounts(user_id, "EUR")
+    cards = (await DashboardService(db).get_dashboard(user_id, "EUR")).accounts
+
+    # The same ones and in the same order, which does not depend on the insertion.
+    assert [(a.id, a.bank_name, a.converted_balance) for a in listed] == [
+        (c.id, c.bank_name, c.converted_balance) for c in cards
+    ]
+    one_bank = [a for a in listed if a.bank_name == "Synthetic"]
+    assert [(a.currency, a.converted_balance) for a in one_bank] == [
+        ("DKK", Decimal("21.46")),
+        ("EUR", None),  # Without a balance
+        ("SEK", None),  # Without an exchange rate
+        ("USD", Decimal("0.50")),
+    ]
 
 
 async def test_every_account_adds_up_in_the_currency_of_the_user(

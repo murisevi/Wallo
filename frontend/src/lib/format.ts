@@ -37,6 +37,22 @@ export function convertedLabel(
   return `≈ ${formatCurrency(converted, currency)}`;
 }
 
+/** The end of an IBAN, enough to recognise it, e.g. "**** 1332". */
+export function maskIban(iban: string | null): string {
+  if (!iban) return '—';
+  return `**** ${iban.slice(-4)}`;
+}
+
+/** With the currency, because a bank can hold several under the same IBAN. */
+export function accountLabel(account: {
+  iban: string | null;
+  name?: string | null;
+  currency: string;
+}): string {
+  const { iban, name, currency } = account;
+  return [iban ? `·· ${iban.slice(-4)}` : name, currency].filter(Boolean).join(' · ');
+}
+
 /** How long ago something happened, e.g. "Hace 2h". */
 export function relativeTime(iso: string | null): string {
   if (!iso) return 'Nunca';

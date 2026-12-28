@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { convertedLabel, formatCurrency } from '@/lib/format';
+import { accountLabel, convertedLabel, formatCurrency } from '@/lib/format';
 
 /** Intl separates the amount and the currency with a non-breaking space. */
 const plain = (text: string | null) => text?.replace(/\u00a0/g, ' ');
@@ -21,4 +21,12 @@ it('does not repeat an amount that is already in the main currency', () => {
 
 it('says nothing without an exchange rate', () => {
   assert.equal(convertedLabel('SEK', null, 'EUR'), null);
+});
+
+it('tells apart the accounts that share an IBAN', () => {
+  const iban = 'LT000000000000001234';
+  assert.equal(accountLabel({ iban, currency: 'EUR' }), '·· 1234 · EUR');
+  assert.equal(accountLabel({ iban, currency: 'DKK' }), '·· 1234 · DKK');
+  assert.equal(accountLabel({ iban: null, name: 'Ahorro', currency: 'EUR' }), 'Ahorro · EUR');
+  assert.equal(accountLabel({ iban: null, name: null, currency: 'EUR' }), 'EUR');
 });

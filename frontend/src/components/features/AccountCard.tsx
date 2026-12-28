@@ -1,5 +1,8 @@
-﻿import type { AccountSummary } from '@/types';
-import { convertedLabel, formatCurrency } from '@/lib/format';
+﻿import { ChevronRight } from 'lucide-react';
+import type { AccountSummary } from '@/types';
+import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
+import { convertedLabel, formatCurrency, maskIban } from '@/lib/format';
+import { transactionsHref } from '@/lib/transaction-filters';
 
 interface AccountCardProps {
   account: AccountSummary;
@@ -7,11 +10,7 @@ interface AccountCardProps {
   mainCurrency: string;
 }
 
-function maskIban(iban: string | null): string {
-  if (!iban) return '—';
-  return `**** ${iban.slice(-4)}`;
-}
-
+/** The balance of an account, and the way to its movements. */
 export function AccountCard({ account, mainCurrency }: AccountCardProps) {
   const balance =
     account.balance != null ? formatCurrency(account.balance, account.currency) : '—';
@@ -24,7 +23,10 @@ export function AccountCard({ account, mainCurrency }: AccountCardProps) {
   const isNegative = account.balance != null && parseFloat(account.balance) < 0;
 
   return (
-    <div className="flex flex-col rounded-2xl bg-white p-5 shadow-card-md transition-shadow hover:shadow-card-lg">
+    <NavLinkWithPrefetch
+      href={transactionsHref({ accountId: account.id })}
+      className="group flex flex-col rounded-2xl bg-white p-5 shadow-card-md outline-none transition-shadow hover:shadow-card-lg focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
+    >
       {/* Header row: bank name + currency badge */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -54,6 +56,11 @@ export function AccountCard({ account, mainCurrency }: AccountCardProps) {
       {converted && (
         <p className="mt-0.5 text-sm font-medium tabular-nums text-[#5d605f]">{converted}</p>
       )}
-    </div>
+
+      <p className="mt-auto flex items-center gap-0.5 pt-4 text-xs font-semibold text-[#0060ad]">
+        Ver movimientos
+        <ChevronRight size={14} className="transition-transform group-hover:translate-x-0.5" />
+      </p>
+    </NavLinkWithPrefetch>
   );
 }

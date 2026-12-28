@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.banking.models import BankAccount, BankConnection
+from app.banking.service import ACCOUNT_ORDER
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
 from app.core.cache import cached_response, invalidate_key
@@ -60,7 +61,7 @@ class DashboardService:
                 BankAccount.user_id == user_id,
                 BankConnection.status != "disconnected",
             )
-            .order_by(BankConnection.bank_name, BankAccount.name)
+            .order_by(*ACCOUNT_ORDER)
         )
         rows = (await self._db.execute(stmt)).all()
 

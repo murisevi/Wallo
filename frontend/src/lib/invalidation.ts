@@ -19,8 +19,8 @@ const AFFECTED = {
   budgets: ['budgets', 'budget-copy-source'],
   goals: ['goals', 'dashboard'],
   recurringCharges: ['recurring-charges', 'dashboard'],
-  /** The main currency decides which balances the dashboard adds up. */
-  profile: ['dashboard'],
+  /** The main currency decides what the balances are converted to. */
+  profile: ['dashboard', 'accounts'],
 } as const;
 
 export type Change = keyof typeof AFFECTED;

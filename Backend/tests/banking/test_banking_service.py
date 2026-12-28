@@ -417,6 +417,8 @@ async def test_list_accounts_after_connection(
     accounts = resp.json()
     assert len(accounts) == 1
     assert accounts[0]["iban"] == "ES9121000418450200051332"
+    assert accounts[0]["bank_name"] == "Mock Bank"
+    assert accounts[0]["converted_balance"] == accounts[0]["balance_amount"]
 
 
 # ---------------------------------------------------------------------------

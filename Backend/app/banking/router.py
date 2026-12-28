@@ -22,6 +22,7 @@ from app.banking.schemas import (
     CallbackRequest,
     ConnectBankRequest,
     ConnectBankResponse,
+    ConnectedAccountResponse,
 )
 from app.banking.service import BankingService
 from app.banking.sync import Trigger, sync_user
@@ -366,13 +367,13 @@ async def bank_callback(
     return accounts
 
 
-@router.get("/accounts", response_model=list[BankAccountResponse])
+@router.get("/accounts", response_model=list[ConnectedAccountResponse])
 async def list_accounts(
     current_user: CurrentUser,
     svc: BankingSvc,
-) -> list[BankAccountResponse]:
-    """List all connected bank accounts with their latest balances."""
-    return await svc.get_user_accounts(current_user.id)
+) -> list[ConnectedAccountResponse]:
+    """List all connected bank accounts with their bank and latest balances."""
+    return await svc.get_user_accounts(current_user.id, current_user.currency)
 
 
 @router.post("/sync", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

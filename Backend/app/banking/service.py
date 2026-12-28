@@ -26,11 +26,21 @@ from app.banking.models import BankAccount, BankConnection, BankSyncAttempt
 from app.banking.schemas import (
     BankAccountResponse,
     BankConnectionResponse,
+    ConnectedAccountResponse,
     SyncError,
 )
 from app.config import settings
+from app.exchange_rates.service import converted_balance
 
 logger = logging.getLogger(__name__)
+
+# One bank can hold several accounts with the same name, one per currency.
+ACCOUNT_ORDER = (
+    BankConnection.bank_name,
+    BankAccount.name,
+    BankAccount.currency,
+    BankAccount.id,
+)
 
 # Balance type priority: best → worst
 _BALANCE_PRIORITY = ["ITAV", "XPCD", "CLBD"]
@@ -733,18 +743,32 @@ class BankingService:
 
     # ── Account queries ───────────────────────────────────────────────────────
 
-    async def get_user_accounts(self, user_id: uuid.UUID) -> list[BankAccountResponse]:
-        """Return all BankAccounts belonging to a user on active connections."""
+    async def get_user_accounts(
+        self, user_id: uuid.UUID, user_currency: str
+    ) -> list[ConnectedAccountResponse]:
+        """Return the user's accounts that are not disconnected, as the dashboard does.
+
+        In the same order, too.
+        """
         result = await self._db.execute(
-            select(BankAccount)
+            select(
+                BankAccount, BankConnection.bank_name, converted_balance(user_currency)
+            )
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
             .where(
                 BankAccount.user_id == user_id,
                 BankConnection.status != "disconnected",
             )
+            .order_by(*ACCOUNT_ORDER)
         )
-        accounts = result.scalars().all()
-        return [BankAccountResponse.model_validate(a) for a in accounts]
+        return [
+            ConnectedAccountResponse(
+                **BankAccountResponse.model_validate(account).model_dump(),
+                bank_name=bank_name,
+                converted_balance=converted,
+            )
+            for account, bank_name, converted in result
+        ]
 
     # ── Disconnection ─────────────────────────────────────────────────────────
 
