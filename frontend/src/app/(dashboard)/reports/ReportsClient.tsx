@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import PeriodSelector from '@/components/features/PeriodSelector';
 import DateNavigator from '@/components/features/DateNavigator';
 import ExportCSVButton from '@/components/features/ExportCSVButton';
+import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import {
   LazyBalanceEvolutionChart,
@@ -15,6 +16,7 @@ import {
   LazySpendingDonutChart,
   preloadCharts,
 } from '@/components/charts';
+import { useAccounts } from '@/hooks/useAccounts';
 import { useNearViewport } from '@/hooks/useNearViewport';
 import { useCashflow, useReportsOverview } from '@/hooks/useReports';
 import { queries } from '@/lib/queries';
@@ -144,6 +146,9 @@ export default function ReportsClient() {
   const overview = overviewQuery.data;
   const updating = overviewQuery.isPlaceholderData;
 
+  const { data: accounts } = useAccounts();
+  const severalCurrencies = accounts?.some((account) => account.currency !== 'EUR') ?? false;
+
   // The cash flow is at the bottom of the page: ask for it when the user gets near.
   const [cashflowRef, nearCashflow] = useNearViewport<HTMLDivElement>();
   const cashflowQuery = useCashflow(apiPeriod, apiDateStr, nearCashflow);
@@ -235,6 +240,11 @@ export default function ReportsClient() {
             <p className="mt-1 text-sm text-gray-500">
               Visualiza tu evolución y optimiza tus decisiones financieras.
             </p>
+            {severalCurrencies && (
+              <p className="mt-1 text-sm text-gray-500">
+                Todo en euros, al cambio del Banco Central Europeo de cada día.
+              </p>
+            )}
           </div>
           <PeriodSelector value={viewPeriod} onChange={handlePeriodChange} />
         </div>
@@ -252,6 +262,8 @@ export default function ReportsClient() {
           />
         </div>
       </div>
+
+      <UnconvertedNotice currencies={reports?.unconverted_currencies ?? []} />
 
       {/* ── Evolución del Patrimonio: full width ─────────────────────── */}
       <div className="rounded-xl bg-white p-6 shadow-sm">

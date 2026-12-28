@@ -83,4 +83,6 @@ export interface ReportsOverviewResponse {
   income: IncomeByCategoryResponse;
   income_vs_expenses: IncomeVsExpensesResponse;
   balance: BalanceEvolutionResponse;
+  /** Left out of the reports: there is no exchange rate for them. */
+  unconverted_currencies: string[];
 }

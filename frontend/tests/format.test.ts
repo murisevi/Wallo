@@ -1,0 +1,24 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { convertedLabel, formatCurrency } from '@/lib/format';
+
+/** Intl separates the amount and the currency with a non-breaking space. */
+const plain = (text: string | null) => text?.replace(/\u00a0/g, ' ');
+
+it('writes every currency with its own symbol or code', () => {
+  assert.equal(plain(formatCurrency('75.00', 'DKK')), '75,00 DKK');
+  assert.equal(plain(formatCurrency('-10.05', 'EUR')), '-10,05 €');
+});
+
+it('says what an amount in another currency is worth', () => {
+  assert.equal(plain(convertedLabel('DKK', '10.05', 'EUR')), '≈ 10,05 €');
+  assert.equal(plain(convertedLabel('DKK', 0, 'EUR')), '≈ 0,00 €');
+});
+
+it('does not repeat an amount that is already in the main currency', () => {
+  assert.equal(convertedLabel('EUR', '10.05', 'EUR'), null);
+});
+
+it('says nothing without an exchange rate', () => {
+  assert.equal(convertedLabel('SEK', null, 'EUR'), null);
+});

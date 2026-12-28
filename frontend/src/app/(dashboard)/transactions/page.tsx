@@ -34,7 +34,8 @@ import {
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { queries } from '@/lib/queries';
-import { formatDate as formatWith, numberFormat } from '@/lib/format';
+import { formatDate as formatWith } from '@/lib/format';
+import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
@@ -125,17 +126,6 @@ function renderCategoryIcon(icon: string | null, className: string) {
   if (iconName === 'repeat') return <Repeat size={15} className={className} />;
   if (iconName === 'trending-up') return <TrendingUp size={15} className={className} />;
   return <CreditCard size={15} className={className} />;
-}
-
-// ─── Euro formatter ──────────────────────────────────────────────────────────
-
-function formatEuro(amount: string, currency: string): string {
-  return numberFormat({
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Math.abs(parseFloat(amount)));
 }
 
 function formatDate(value: string | null): string {
@@ -360,8 +350,6 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
 
   const formattedDate = formatDate(txn.date);
 
-  const formattedAmount = formatEuro(txn.amount, txn.currency);
-
   const colours = getCategoryColours(txn.category_name, isCredit);
   const accountDisplay = txn.account_iban
     ? `·· ${txn.account_iban.slice(-4)}`
@@ -467,11 +455,11 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
 
         {/* Amount */}
         <td
-          className={`py-4 px-4 text-right text-sm font-bold tabular-nums ${
+          className={`whitespace-nowrap py-4 px-4 text-right text-sm font-bold tabular-nums ${
             isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
           }`}
         >
-          {isCredit ? '+ ' : '- '}{formattedAmount}
+          <MovementAmount transaction={txn} />
         </td>
 
         {/* Actions */}
@@ -894,9 +882,11 @@ export default function TransactionsPage() {
               >
                 <option value="">Todas</option>
                 {(accounts ?? []).map((acc) => {
-                  const label = acc.iban
+                  // Accounts in several currencies can share the same IBAN.
+                  const name = acc.iban
                     ? `·· ${acc.iban.slice(-4)}`
                     : (acc.name ?? acc.id);
+                  const label = `${name} · ${acc.currency}`;
                   return (
                     <option key={acc.id} value={acc.id}>
                       {label}

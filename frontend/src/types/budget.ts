@@ -31,6 +31,8 @@ export interface BudgetSummary {
   status: 'DENTRO DEL LÍMITE' | 'CERCA DEL LÍMITE' | 'SUPERADO';
   budgets: Budget[];
   comparison_message: string;
+  /** Left out of the spending: there is no exchange rate for them. */
+  unconverted_currencies: string[];
 }
 
 export interface BudgetCreate {

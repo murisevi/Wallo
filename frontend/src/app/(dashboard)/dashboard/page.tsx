@@ -6,10 +6,12 @@ import { RefreshCw, PlusCircle, Calendar, TrendingDown, TrendingUp, CheckCircle,
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
+import { AccountCard } from '@/components/features/AccountCard';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankNotices } from '@/components/features/banking/BankNotices';
 import { SyncBanksButton } from '@/components/features/banking/SyncBanksButton';
 import { TransactionRow } from '@/components/features/TransactionRow';
+import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { GoalProgressBar } from '@/components/features/goals/GoalProgressBar';
 import {
   formatDayMonth,
@@ -82,8 +84,8 @@ export default function DashboardPage() {
   const hasAccounts = accountCount > 0;
   const userCurrency = data?.currency ?? user?.currency ?? 'EUR';
   const investments = data?.investments ?? null;
-  const sameCurrencyInvestments =
-    investments !== null && investments.currency === userCurrency;
+  const severalCurrencies =
+    data?.accounts.some((account) => account.currency !== userCurrency) ?? false;
 
   const availableBalance =
     data?.available_balance != null
@@ -158,6 +160,7 @@ export default function DashboardPage() {
       </div>
 
       <BankNotices />
+      <UnconvertedNotice currencies={data?.unconverted_currencies ?? []} />
 
       {/* Hero balance card — soft mint green */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-4 py-12 text-center sm:px-8 shadow-card-md">
@@ -189,11 +192,6 @@ export default function DashboardPage() {
         {investments && (
           <p className="relative mt-2 text-sm font-semibold text-[#1a3a2a] tabular-nums">
             Patrimonio neto: {netWorth}
-            {!sameCurrencyInvestments && (
-              <span className="ml-1.5 text-xs font-normal text-[#5d605f]">
-                (sin inversiones en {investments.currency})
-              </span>
-            )}
           </p>
         )}
       </div>
@@ -240,12 +238,6 @@ export default function DashboardPage() {
               )}
             </div>
           </div>
-
-          {!sameCurrencyInvestments && (
-            <p className="mt-3 text-xs text-[#5d605f]">
-              En {investments.currency}: se muestra por separado y no se suma al patrimonio neto en {userCurrency}.
-            </p>
-          )}
         </Link>
       )}
 
@@ -269,6 +261,25 @@ export default function DashboardPage() {
             Conectar banco
           </Link>
         </div>
+      )}
+
+      {/* Accounts */}
+      {hasAccounts && (
+        <section>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4">
+            <h2 className="text-base font-bold text-[#303333]">Tus cuentas</h2>
+            {severalCurrencies && (
+              <p className="text-xs text-[#5d605f]">
+                Convertido con el último cambio del Banco Central Europeo
+              </p>
+            )}
+          </div>
+          <div className="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
+            {data?.accounts.map((account) => (
+              <AccountCard key={account.id} account={account} mainCurrency={userCurrency} />
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Two-column: recent transactions + próximos cobros */}
