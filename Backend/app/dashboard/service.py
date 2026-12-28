@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -17,6 +17,7 @@ from app.categories.models import Category
 from app.categories.schemas import CategoryResponse
 from app.core.cache import cached_response, invalidate_key
 from app.dashboard.schemas import AccountSummary, DashboardResponse, InvestmentSummary
+from app.exchange_rates.service import converted_balance, load_rates
 from app.goals.service import get_active_goal_and_reserved_with_status
 from app.investments.portfolio import get_dashboard_summary
 from app.recurring_charges.service import get_upcoming as get_upcoming_charges
@@ -41,12 +42,17 @@ class DashboardService:
     async def _fetch_accounts(
         self, user_id: uuid.UUID, user_currency: str
     ) -> tuple[list[AccountSummary], Decimal, datetime | None]:
-        """Load all active accounts for the user and compute total balance."""
+        """Load all active accounts for the user and add up their balances.
+
+        Those in other currencies are converted. Without an exchange rate they are
+        listed, but left out of the total.
+        """
         stmt = (
             select(
                 BankAccount,
                 BankConnection.bank_name,
                 BankConnection.bank_logo,
+                converted_balance(user_currency),
             )
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
             .where(
@@ -61,7 +67,7 @@ class DashboardService:
         total_balance = Decimal("0")
         last_synced_at: datetime | None = None
 
-        for account, bank_name, bank_logo in rows:
+        for account, bank_name, bank_logo, converted in rows:
             summary = AccountSummary(
                 id=account.id,
                 iban=account.iban,
@@ -70,11 +76,12 @@ class DashboardService:
                 bank_logo=bank_logo,
                 balance=account.balance_amount,
                 currency=account.currency,
+                converted_balance=converted,
             )
             accounts.append(summary)
 
-            if account.currency == user_currency and account.balance_amount is not None:
-                total_balance += account.balance_amount
+            if converted is not None:
+                total_balance += converted
 
             if account.last_synced_at is not None:
                 if last_synced_at is None or account.last_synced_at > last_synced_at:
@@ -171,9 +178,20 @@ class DashboardService:
                 )
                 degraded = True
 
+            unconverted = {
+                account.currency
+                for account in accounts
+                if account.balance is not None and account.converted_balance is None
+            }
             net_worth = total_balance
-            if investments is not None and investments.currency == user_currency:
-                net_worth += investments.value
+            if investments is not None:
+                source, today = investments.currency, date.today()
+                rates = await load_rates(self._db, (source, user_currency), (today,))
+                value = rates.convert(investments.value, source, today, user_currency)
+                if value is None:
+                    unconverted.add(source)
+                else:
+                    net_worth += value
 
             return DashboardResponse(
                 total_balance=total_balance,
@@ -187,6 +205,7 @@ class DashboardService:
                 active_goal=active_goal,
                 investments=investments,
                 net_worth=net_worth,
+                unconverted_currencies=sorted(unconverted),
             )
 
         return await cached_response(

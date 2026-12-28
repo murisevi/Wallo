@@ -19,7 +19,10 @@ from typing import Any
 import httpx
 from sqlalchemy import (
     ColumnElement,
+    Date,
+    Numeric,
     ScalarSelect,
+    SQLColumnExpression,
     case,
     func,
     insert,
@@ -42,6 +45,7 @@ REFRESH_EVERY = timedelta(hours=6)
 RETRY_AFTER = timedelta(minutes=15)
 
 _CENT = Decimal("0.01")
+_MONEY = Numeric(12, 2)
 
 
 # ── Download ──────────────────────────────────────────────────────────────────
@@ -93,7 +97,7 @@ async def run_rate_updates(session_factory: async_sessionmaker[AsyncSession]) ->
 
 
 def _rate_on(
-    currency: ColumnElement[str], day: ColumnElement[date]
+    currency: SQLColumnExpression[str], day: SQLColumnExpression[date]
 ) -> ScalarSelect[Decimal]:
     """The rate of that day or, on weekends and holidays, of the last one before."""
     return (
@@ -106,9 +110,9 @@ def _rate_on(
 
 
 def converted(
-    amount: ColumnElement[Decimal],
-    currency: ColumnElement[str],
-    day: ColumnElement[date],
+    amount: SQLColumnExpression[Any],
+    currency: SQLColumnExpression[str],
+    day: SQLColumnExpression[date],
     to: str = EURO,
 ) -> ColumnElement[Any]:
     """SQL expression with the amount in the currency ``to``, or NULL without a rate.
@@ -119,9 +123,13 @@ def converted(
     if to != EURO:
         target = _rate_on(literal(to), day)
         result = case((currency == EURO, amount * target), else_=result * target)
-    return case(
-        (currency == to, amount), else_=func.round(result, 2, type_=amount.type)
-    )
+    return case((currency == to, amount), else_=func.round(result, 2, type_=_MONEY))
+
+
+def converted_balance(to: str = EURO) -> ColumnElement[Any]:
+    """``converted`` for the balance of a BankAccount, with the latest rate."""
+    today = literal(date.today(), Date)
+    return converted(BankAccount.balance_amount, BankAccount.currency, today, to)
 
 
 class Rates:

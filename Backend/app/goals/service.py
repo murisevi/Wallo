@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
+from app.exchange_rates.service import converted_balance
 from app.goals.models import GoalContribution, SavingsGoal
 from app.goals.schemas import (
     ContributionCreate,
@@ -227,14 +228,13 @@ async def get_reserved_for_goals(db: AsyncSession, user_id: uuid.UUID) -> Decima
 async def get_total_bank_balance(
     db: AsyncSession, user_id: uuid.UUID, user_currency: str
 ) -> Decimal:
+    """Same total as the dashboard: every account, converted to the user's currency."""
     stmt = (
-        select(func.coalesce(func.sum(BankAccount.balance_amount), Decimal("0")))
+        select(func.coalesce(func.sum(converted_balance(user_currency)), Decimal("0")))
         .select_from(BankAccount)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .where(
             BankAccount.user_id == user_id,
-            BankAccount.currency == user_currency,
-            BankAccount.balance_amount.is_not(None),
             BankConnection.status != "disconnected",
         )
     )

@@ -287,10 +287,10 @@ async def test_dashboard_last_synced_at_populated(
 
 
 @pytest.mark.asyncio
-async def test_dashboard_multi_currency_excludes_foreign_from_total(
+async def test_dashboard_currency_without_rate_is_left_out_of_the_total(
     client: AsyncClient, mock_eur_client: MagicMock, mock_usd_client: MagicMock
 ) -> None:
-    """USD account balance must NOT be added to the EUR total."""
+    """Without an exchange rate, 500 USD must not be taken for 500 EUR."""
     token = await register_and_login(client)
 
     # Connect EUR account
@@ -306,10 +306,11 @@ async def test_dashboard_multi_currency_excludes_foreign_from_total(
     data = resp.json()
     # Both accounts listed
     assert len(data["accounts"]) == 2
-    # Only EUR balance (2000) in total — USD (500) excluded
+    # Only the EUR balance (2000) in the total, and the user can be told so
     assert Decimal(data["total_balance"]) == Decimal("2000.00")
     assert Decimal(data["available_balance"]) == Decimal("2000.00")
     assert data["currency"] == "EUR"
+    assert data["unconverted_currencies"] == ["USD"]
 
 
 @pytest.mark.asyncio
