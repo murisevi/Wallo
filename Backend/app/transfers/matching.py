@@ -1,0 +1,217 @@
+"""Rules that recognise money moved between accounts of the same user.
+
+Hiding a real expense is worse than missing a transfer. An equal amount on close days
+proves nothing on its own, so without a proof the two movements keep counting.
+"""
+
+import re
+import unicodedata
+import uuid
+from collections import defaultdict, deque
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+Reason = Literal["reference", "own_name"]
+
+# Banks book each half on its own day: this covers weekends and holidays.
+MAX_DAYS = 5
+
+# Relatives share surnames, so the name must be complete to tell who it is.
+_MIN_NAME_WORDS = 3
+_MIN_REFERENCE_LENGTH = 10
+
+# Where the banks that do not give the name apart write it. Anywhere else, a name may
+# be the one of the holder: a bill includes who pays it.
+_RECIPIENT = re.compile(
+    r"(?:BIZUM|TRANSFERENCIA)(?: INMEDIATA)? (?:A FAVOR DE|A) (?P<name>.+)"
+)
+_SENDER = re.compile(r"(?:BIZUM|TRANSFERENCIA)(?: INMEDIATA)? DE (?P<name>.+)")
+# There is someone on the other side of the texts that begin like this.
+_WITH_SOMEONE = {"ADEUDO", "BIZUM", "COMPRA", "PAGO", "RECIBO", "TRANSFERENCIA"}
+
+
+@dataclass(frozen=True, slots=True, eq=False)  # Compared by identity, which is faster
+class Movement:
+    """A booked movement, with what is needed to recognise its other half."""
+
+    id: uuid.UUID
+    account_id: uuid.UUID
+    bank: str
+    holder: str | None  # Name of the account
+    amount: Decimal  # Negative when the money goes out
+    currency: str
+    date: date
+    value_date: date | None
+    description: str | None
+    counterparty: str | None  # Only if the bank gives it apart from the text
+
+
+@dataclass(frozen=True, slots=True)
+class Pair:
+    outflow: Movement
+    inflow: Movement
+    reason: Reason
+
+
+def find_pairs(movements: Iterable[Movement]) -> list[Pair]:
+    """Pair the halves of each transfer. The order of ``movements`` does not matter.
+
+    When several could go together, as many as possible are paired and, among those
+    options, the ones with fewer days in between. The amount is the same in all of
+    them, so choosing one or another does not change the totals.
+    """
+    inflows: dict[tuple[str, Decimal], list[Movement]] = defaultdict(list)
+    outflows = []
+    for movement in sorted(movements, key=lambda m: (m.date, m.id)):
+        if movement.amount > 0:
+            inflows[movement.currency, movement.amount].append(movement)
+        elif movement.amount < 0:
+            outflows.append(movement)
+
+    reasons: dict[tuple[Movement, Movement], Reason] = {}
+    options: dict[Movement, dict[Movement, int]] = defaultdict(dict)
+    for outflow in outflows:
+        for inflow in inflows.get((outflow.currency, -outflow.amount), ()):
+            days = _days_between(outflow, inflow)
+            if inflow.account_id == outflow.account_id or days > MAX_DAYS:
+                continue
+            if reason := _proof(outflow, inflow):
+                reasons[outflow, inflow] = reason
+                options[outflow][inflow] = days
+    return [
+        Pair(outflow, inflow, reasons[outflow, inflow])
+        for outflow, inflow in _assign(options).items()
+    ]
+
+
+def _days_between(one: Movement, other: Movement) -> int:
+    """Between the closest dates: the value date is often the one that matches."""
+    return min(
+        abs((a - b).days)
+        for a in (one.date, one.value_date or one.date)
+        for b in (other.date, other.value_date or other.date)
+    )
+
+
+# ── Proof ─────────────────────────────────────────────────────────────────────
+
+
+def _proof(outflow: Movement, inflow: Movement) -> Reason | None:
+    # With accounts of several people, only what names both holders is a transfer.
+    holders = (_words(outflow.holder), _words(inflow.holder))
+    parties = {_other_party(half, holders) for half in (outflow, inflow)}
+    if "someone_else" in parties or "me" not in parties:
+        return None
+    # A purchase and its refund share it too: it only completes the name of one half.
+    if _references(outflow) & _references(inflow):
+        return "reference"
+    return "own_name" if parties == {"me"} else None
+
+
+def _other_party(
+    movement: Movement, holders: Iterable[list[str]]
+) -> Literal["me", "someone_else", "unknown"]:
+    """Who is on the other side of the movement.
+
+    The name given by the bank decides. Without it, only the text before «CONCEPTO»
+    counts, because anyone can write what comes after.
+    """
+    if movement.counterparty and movement.counterparty.strip():
+        is_me = _is_name_of(_words(movement.counterparty), holders)
+        return "me" if is_me else "someone_else"
+
+    text = _words(_plain(movement.description).split("CONCEPTO")[0])
+    pattern = _RECIPIENT if movement.amount < 0 else _SENDER
+    match = pattern.fullmatch(" ".join(text))
+    if match and _is_name_of(match["name"].split(), holders):
+        return "me"
+    return "someone_else" if text and text[0] in _WITH_SOMEONE else "unknown"
+
+
+def _is_name_of(name: list[str], holders: Iterable[list[str]]) -> bool:
+    """Whether it is the name of every holder, with the words in any order.
+
+    One word more is someone else: a relative with a middle name, or a company.
+    """
+    return all(
+        len(holder) >= _MIN_NAME_WORDS and sorted(name) == sorted(holder)
+        for holder in holders
+    )
+
+
+def _references(movement: Movement) -> set[str]:
+    """Words that look like the identifier of an operation."""
+    return {
+        word
+        for word in _words(movement.description)
+        if len(word) >= _MIN_REFERENCE_LENGTH
+        and any(char.isdigit() for char in word)
+        and any(char.isalpha() for char in word)
+    }
+
+
+def _words(text: str | None) -> list[str]:
+    return re.findall(r"[^\W_]+", _plain(text))
+
+
+def _plain(text: str | None) -> str:
+    """In capitals and without accents."""
+    decomposed = unicodedata.normalize("NFKD", text or "")
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).upper()
+
+
+# ── Choice ────────────────────────────────────────────────────────────────────
+
+
+def _assign(
+    options: Mapping[Movement, Mapping[Movement, int]],
+) -> dict[Movement, Movement]:
+    """Choose an inflow for each outflow: most pairs first, then fewest days.
+
+    Outflows are added one by one. Each looks for the cheapest chain of changes that
+    makes room for it, so the choice is the best one after every step (this is the
+    Hungarian method on a graph with few edges).
+    """
+    # Leaving one outflow out costs more than the days of all the others together.
+    left_out = (MAX_DAYS + 1) * len(options)
+    chosen: dict[Movement, Movement] = {}
+    taken_by: dict[Movement, Movement] = {}
+
+    for new in options:
+        # What it costs that each outflow loses its inflow, and who takes it.
+        cost = {new: 0}
+        replaced: dict[Movement, tuple[Movement, Movement]] = {}
+        best: tuple[int, Movement, Movement | None] = (left_out, new, None)
+        pending = deque([new])
+        while pending:
+            outflow = pending.popleft()
+            if cost[outflow] + left_out < best[0]:
+                best = (cost[outflow] + left_out, outflow, None)
+            for inflow, days in options[outflow].items():
+                total = cost[outflow] + days
+                rival = taken_by.get(inflow)
+                if rival is None:
+                    if total < best[0]:
+                        best = (total, outflow, inflow)
+                elif rival != outflow:
+                    total -= options[rival][inflow]
+                    if total < cost.get(rival, left_out):
+                        cost[rival] = total
+                        replaced[rival] = (outflow, inflow)
+                        pending.append(rival)
+
+        # Apply the chain from its end, up to the new outflow.
+        _, outflow, free = best
+        if free is None:
+            chosen.pop(outflow, None)
+        else:
+            chosen[outflow] = free
+            taken_by[free] = outflow
+        while outflow != new:
+            outflow, inflow = replaced[outflow]
+            chosen[outflow] = inflow
+            taken_by[inflow] = outflow
+    return chosen

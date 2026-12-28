@@ -1,0 +1,483 @@
+"""Rules that recognise a transfer. Every name, number and amount is made up."""
+
+import random
+import uuid
+from datetime import date, timedelta
+from decimal import Decimal
+from itertools import count, permutations
+
+import pytest
+
+from app.transfers.matching import MAX_DAYS, Movement, Pair, find_pairs
+
+ME = "Ana Perez Gomez"
+_ids = count(1)
+
+
+def move(
+    bank: str,
+    amount: str | int,
+    day: int,
+    description: str | None = "",
+    other: str | None = None,
+    *,
+    value_day: int | None = None,
+    currency: str = "EUR",
+    holder: str | None = ME,
+) -> Movement:
+    """``other`` is the name of the other party, when the bank gives it apart."""
+    start = date(2027, 1, 1)
+    return Movement(
+        id=uuid.UUID(int=next(_ids)),
+        account_id=uuid.uuid5(uuid.NAMESPACE_OID, bank + currency),
+        bank=bank,
+        holder=holder,
+        amount=Decimal(amount),
+        currency=currency,
+        date=start + timedelta(days=day),
+        value_date=None if value_day is None else start + timedelta(days=value_day),
+        description=description,
+        counterparty=other,
+    )
+
+
+# The bank SAN only writes text, and REV gives the name of the other party.
+def san_out(amount: int, day: int, to: str = ME, **kwargs: int) -> Movement:
+    text = f"TRANSFERENCIA INMEDIATA A FAVOR DE {to.upper()}"
+    return move("SAN", -amount, day, text, **kwargs)
+
+
+def san_in(amount: int, day: int, by: str = ME, concept: str = "COSAS") -> Movement:
+    text = f"TRANSFERENCIA INMEDIATA DE {by}, CONCEPTO {concept}"
+    return move("SAN", amount, day, text)
+
+
+def rev_out(amount: str | int, day: int, to: str = ME) -> Movement:
+    return move("REV", f"-{amount}", day, f"To {to}", to)
+
+
+def rev_in(amount: int, day: int, by: str = ME) -> Movement:
+    return move("REV", amount, day, f"Payment from {by}", by)
+
+
+def card(amount: int, day: int, value_day: int | None = None) -> Movement:
+    text = "COMPRA REVOLUT**1111*, Dublin, TARJETA 5555555555554444 , COMISION 0,00"
+    return move("SAN", -amount, day, text, value_day=value_day)
+
+
+def top_up(amount: int, day: int, digits: str = "2222") -> Movement:
+    return move("REV", amount, day, f"Apple Pay top-up by *{digits}")
+
+
+def shop(amount: int, day: int) -> Movement:
+    return move("REV", -amount, day, "Tienda Inventada", "Tienda Inventada")
+
+
+def ids(pairs: list[Pair]) -> set[tuple[uuid.UUID, uuid.UUID]]:
+    return {(pair.outflow.id, pair.inflow.id) for pair in pairs}
+
+
+FRIEND = "Juan Lopez Ruiz"
+CASES = {
+    "between two banks": (1, [san_out(500, 2, value_day=0), rev_in(500, 0)]),
+    "card top-up": (0, [card(80, 2, 0), top_up(80, 0)]),
+    "there and back on the same day": (
+        2,
+        [san_out(1210, 1), rev_in(1210, 1), rev_out(1210, 1), san_in(1210, 1)],
+    ),
+    "two equal in a row": (
+        2,
+        [san_out(50, 0), rev_in(50, 0), san_out(50, 2), rev_in(50, 2)],
+    ),
+    "two equal card top-ups": (
+        0,
+        [card(50, 2, 0), top_up(50, 0), card(50, 4, 2), top_up(50, 2)],
+    ),
+    "the other half comes 4 days later": (1, [san_out(300, 0), rev_in(300, 4)]),
+    "the other half comes 9 days later": (0, [san_out(300, 0), rev_in(300, 9)]),
+    "the other half has not come yet": (0, [san_out(300, 29)]),
+    "own account that is not connected": (0, [san_out(500, 0)]),
+    "sent once, received in three parts": (
+        0,
+        [san_out(300, 0), rev_in(100, 0), rev_in(100, 1), rev_in(100, 1)],
+    ),
+    "with a fee": (0, [san_out(1003, 0), rev_in(1000, 1)]),
+    "to another currency": (
+        0,
+        [
+            rev_out(100, 0),
+            move(
+                "DAN",
+                730,
+                0,
+                f"Transfer from Intermediario Ltd ordenante: {ME}",
+                "Intermediario Ltd",
+                currency="DKK",
+            ),
+        ],
+    ),
+    "in another currency": (
+        1,
+        [
+            move("REV", -100, 0, f"To {ME}", ME, currency="DKK"),
+            move("DAN", 100, 0, f"From {ME}", ME, currency="DKK"),
+        ],
+    ),
+    "same amount from euros to kroner": (
+        0,
+        [rev_out(100, 0), move("DAN", 100, 0, f"From {ME}", ME, currency="DKK")],
+    ),
+    "same amount from kroner to euros": (
+        0,
+        [move("DAN", -100, 0, f"To {ME}", ME, currency="DKK"), rev_in(100, 0)],
+    ),
+    "my name in only one of the halves": (
+        0,
+        [rev_out(100, 0), move("SAN", 100, 0, "ABONO RECIBIDO")],
+    ),
+    "exchange inside a bank": (
+        0,
+        [
+            move("REV", -100, 0, "To DKK"),
+            move("REV", 745, 0, "To DKK", currency="DKK"),
+        ],
+    ),
+    "to a savings product": (0, [move("REV", -2000, 0, "To Cuenta Remunerada")]),
+    "rent, and a returned bill in kroner": (
+        0,
+        [
+            rev_out("319.50", 4, "Casero Inventado"),
+            move("DAN", "2375.20", 0, "Casero Inventado", currency="DKK"),
+        ],
+    ),
+    "money from a friend and a purchase": (
+        0,
+        [move("SAN", 25, 0, f"BIZUM DE {FRIEND} CONCEPTO CENA"), shop(25, 1)],
+    ),
+    "a relative sends what the rent costs": (
+        0,
+        [san_in(300, 0, "LUIS PEREZ SOTO", "ANA REGALO."), rev_out(300, 1, "Casero")],
+    ),
+    "a relative with both surnames": (
+        0,
+        [san_in(300, 0, "LUIS PEREZ GOMEZ"), rev_out(300, 0)],
+    ),
+    "a loan that a friend returns to another bank": (
+        0,
+        [rev_out(40, 0, FRIEND), san_in(40, 2, FRIEND, "GRACIAS")],
+    ),
+    "cash and money received": (
+        0,
+        [
+            move("SAN", -50, 0, "RETIRADA DE EFECTIVO EN CAJERO AUTOMATICO 000000"),
+            rev_in(50, 1, FRIEND),
+        ],
+    ),
+    "my name in what someone else wrote": (
+        0,
+        [san_in(50, 0, FRIEND, f"PARA {ME.upper()}"), rev_out(50, 0)],
+    ),
+    "a salary equal to what I send": (
+        0,
+        [san_in(1210, 0, "EMPRESA INVENTADA SL", "NOMINA"), rev_out(1210, 0)],
+    ),
+    "to a broker, and money of mine": (
+        0,
+        [san_out(500, 0, "INTERACTIVE BROKERS IRELAND"), rev_in(500, 0)],
+    ),
+    "a friend paid through a link": (0, [card(50, 0)]),
+    "a friend paid through a link, and a top-up": (
+        0,
+        [card(50, 0), card(50, 0), top_up(50, 0, "9999")],
+    ),
+    "a charge cancelled in the same account": (
+        0,
+        [
+            move("SAN", "-21.49", 0, "SUSCRIPCION INVENTADA"),
+            move("SAN", "21.49", 0, "LIQUIDACION POR BONIFICACION"),
+        ],
+    ),
+    "both halves in the same account": (0, [san_out(100, 0), san_in(100, 0)]),
+    "around three accounts": (
+        3,
+        [
+            san_out(100, 0),
+            rev_in(100, 0),
+            rev_out(100, 0),
+            move("BBV", 100, 0, f"TRANSFERENCIA DE {ME.upper()}"),
+            move("BBV", -100, 0, f"TRANSFERENCIA A FAVOR DE {ME.upper()}"),
+            san_in(100, 0),
+        ],
+    ),
+    "two sent and only one received": (
+        1,
+        [san_out(60, 0), san_out(60, 1), rev_in(60, 0)],
+    ),
+    "verification of a card": (0, [san_out(0, 0), rev_in(0, 0)]),
+    # Accepted limit: only the account number could tell them apart.
+    "a relative with exactly my full name": (1, [rev_out(200, 0), san_in(200, 1)]),
+}
+
+
+@pytest.mark.parametrize(("expected", "movements"), CASES.values(), ids=CASES)
+def test_made_up_cases(expected: int, movements: list[Movement]) -> None:
+    pairs = find_pairs(movements)
+
+    assert len(pairs) == expected
+    assert {pair.reason for pair in pairs} <= {"own_name"}
+
+
+# ── Whose name it is ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["PEREZ GOMEZ ANA", "Ana Pérez Gómez", "ana perez-gomez"],
+)
+def test_the_name_may_be_written_in_another_way(written: str) -> None:
+    assert len(find_pairs([rev_out(80, 0, written), san_in(80, 0, written)])) == 1
+
+
+@pytest.mark.parametrize(
+    ("holder", "written"),
+    [
+        pytest.param("Ana Perez", "Ana Perez", id="two words are not enough"),
+        pytest.param(None, ME, id="account without a name"),
+        pytest.param("", ME, id="account with an empty name"),
+        pytest.param("Ana Perez Perez", "Ana Lopez Perez", id="repeated surname"),
+        pytest.param("Анна Иванова Петрова", "Иван Сидоров Орлов", id="other script"),
+    ],
+)
+def test_names_that_prove_nothing(holder: str | None, written: str) -> None:
+    outflow = move("REV", -80, 0, "", written, holder=holder)
+    inflow = move("BBV", 80, 0, "", written, holder=holder)
+
+    assert find_pairs([outflow, inflow]) == []
+
+
+@pytest.mark.parametrize("sender", [ME, "Luis Perez Soto"])
+def test_accounts_of_two_people(sender: str) -> None:
+    """What I send to myself has not gone to the account of someone else."""
+    mine = move("REV", -80, 0, "", ME)
+    theirs = move("BBV", 80, 0, "", sender, holder="Luis Perez Soto")
+    assert find_pairs([mine, theirs]) == []
+
+    # Nor the other way round.
+    theirs = move("BBV", -80, 0, "", sender, holder="Luis Perez Soto")
+    mine = move("REV", 80, 0, "", ME)
+    assert find_pairs([theirs, mine]) == []
+
+
+def test_the_name_given_by_the_bank_wins_over_the_text() -> None:
+    outflow = move("REV", -80, 0, f"To {ME}", FRIEND)
+
+    assert find_pairs([outflow, san_in(80, 0)]) == []
+
+
+@pytest.mark.parametrize("longer", ["Ana Maria Perez Gomez", "Ana Perez Gomez SL"])
+def test_a_longer_name_is_someone_else(longer: str) -> None:
+    """A relative or a company, even though it has every word of mine."""
+    assert find_pairs([rev_out(80, 0, longer), move("BBV", 80, 0, "", longer)]) == []
+    assert find_pairs([san_out(80, 0, longer), rev_in(80, 0)]) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"TRANSFERENCIA DE {ME} A FAVOR DE LUIS SOTO LAGO",
+        f"TRANSFERENCIA DE {ME}",
+        f"TRANSFERENCIA A FAVOR DE LUIS SOTO LAGO DE {ME}",
+        f"RECIBO SEGUROS INVENTADOS, TITULAR {ME}",
+        f"ADEUDO SEGUROS INVENTADOS TITULAR {ME}",
+        f"COMISION DE MANTENIMIENTO {ME}",
+        f"COMISION TRANSFERENCIA A FAVOR DE {ME}",
+        ME,
+    ],
+)
+def test_my_name_as_the_one_who_pays_proves_nothing(text: str) -> None:
+    assert find_pairs([move("SAN", -80, 0, text), rev_in(80, 0)]) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"TRANSFERENCIA DE EVA SOL LUNA A FAVOR DE {ME}",
+        f"TRANSFERENCIA A FAVOR DE {ME}",
+        f"ABONO NOMINA BENEFICIARIO {ME}",
+    ],
+)
+def test_my_name_as_the_one_who_receives_proves_nothing(text: str) -> None:
+    assert find_pairs([rev_out(80, 0), move("SAN", 80, 0, text)]) == []
+
+
+def test_the_name_of_a_product_is_not_a_person() -> None:
+    name = "Cuenta corriente EUR"
+    fee = move("SAN", -80, 0, f"Comision {name}", holder=name)
+    interest = move("REV", 80, 0, f"Intereses {name}", holder=name)
+
+    assert find_pairs([fee, interest]) == []
+
+
+# ── Shared reference ──────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("out_text", "in_text", "expected"),
+    [
+        ("AB12345678", "Recibido ab12345678.", 1),
+        ("AB1234567", "Recibido AB1234567", 0),  # Too short
+        ("1234567890", "Recibido 1234567890", 0),  # Only digits
+        ("MOVIMIENTO", "Recibido MOVIMIENTO", 0),  # Only letters
+        ("AB12345678", "Recibido AB12345679", 0),
+        ("AB12345678", None, 0),
+        ("AB12345678", f"BIZUM DE {FRIEND} CONCEPTO AB12345678", 0),
+        ("AB12345678", "TRANSFERENCIA CONCEPTO AB12345678", 0),
+    ],
+)
+def test_reference(out_text: str, in_text: str | None, expected: int) -> None:
+    """One half names me, and the other one does not say who it is."""
+    outflow = move("SAN", -80, 0, f"TRANSFERENCIA A FAVOR DE {ME} CONCEPTO {out_text}")
+    pairs = find_pairs([outflow, move("REV", 80, 0, in_text)])
+
+    assert [pair.reason for pair in pairs] == ["reference"] * expected
+
+
+@pytest.mark.parametrize(
+    ("out_text", "in_text"),
+    [
+        ("TRF. A LUIS SOTO LAGO AB12345678", "TRF. DE EVA SOL LUNA AB12345678"),
+        ("Card payment to Tienda AB12345678", "Refund from Tienda AB12345678"),
+        ("RECIBO LUZ INVENTADA AB12345678", "Abono AB12345678"),
+        ("Envio AB12345678", "Recibido AB12345678"),
+    ],
+)
+def test_a_reference_without_my_name_is_not_enough(out_text: str, in_text: str) -> None:
+    """A purchase and its refund share it too."""
+    pairs = find_pairs([move("SAN", -80, 0, out_text), move("REV", 80, 0, in_text)])
+
+    assert pairs == []
+
+
+@pytest.mark.parametrize("bill", ["ADEUDO", "COMPRA", "PAGO", "RECIBO"])
+def test_a_bill_does_not_match_by_reference(bill: str) -> None:
+    outflow = move("SAN", -80, 0, f"{bill} TIENDA INVENTADA AB12345678")
+
+    assert find_pairs([outflow, move("REV", 80, 0, "AB12345678", ME)]) == []
+
+
+def test_a_reference_shared_with_someone_else_is_not_enough() -> None:
+    text = "Pedido AB12345678"
+
+    for outflow, inflow in (
+        (move("REV", -80, 0, text, FRIEND), move("SAN", 80, 0, text, ME)),
+        (move("SAN", -80, 0, text, ME), move("REV", 80, 0, text, FRIEND)),
+    ):
+        assert find_pairs([outflow, inflow]) == []
+
+
+def test_a_reference_counts_before_the_name() -> None:
+    text = f"TRANSFERENCIA A FAVOR DE {ME} CONCEPTO AB12345678"
+    outflow = move("SAN", -80, 0, text)
+    inflow = move("REV", 80, 0, "Payment AB12345678", ME)
+
+    assert [pair.reason for pair in find_pairs([outflow, inflow])] == ["reference"]
+
+
+# ── Which goes with which ─────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("days", [MAX_DAYS, MAX_DAYS + 1])
+def test_days_between_the_halves(days: int) -> None:
+    pairs = find_pairs([san_out(80, 0), rev_in(80, days)])
+
+    assert len(pairs) == (days == MAX_DAYS)
+
+
+@pytest.mark.parametrize(("out_value", "in_value"), [(1, None), (None, 7)])
+def test_the_value_date_may_be_the_closest(
+    out_value: int | None, in_value: int | None
+) -> None:
+    outflow = move("REV", -80, 8, "", ME, value_day=out_value)
+    inflow = move("BBV", 80, 0, "", ME, value_day=in_value)
+
+    assert len(find_pairs([outflow, inflow])) == 1
+
+
+def test_as_many_pairs_as_possible_and_then_the_closest() -> None:
+    first, second = san_out(80, 0), san_out(80, 5)
+    early, late = rev_in(80, 4), rev_in(80, 10)
+
+    # The closest pair is (second, early), but it would leave the other two alone.
+    assert ids(find_pairs([first, second, early, late])) == {
+        (first.id, early.id),
+        (second.id, late.id),
+    }
+    # With one left over, the closest wins.
+    assert ids(find_pairs([first, second, early])) == {(second.id, early.id)}
+
+
+def _random_movements(rng: random.Random, size: int) -> list[Movement]:
+    """Few amounts and days, so that many of them compete."""
+    movements = []
+    for _ in range(size):
+        amount, day = rng.choice([50, 80]), rng.randint(0, 14)
+        other = rng.choice([ME, ME, ME, FRIEND])
+        make = rng.choice([san_out, san_in, rev_out, rev_in])
+        movements.append(make(amount, day, other))
+    return movements
+
+
+def _gap(outflow: Movement, inflow: Movement) -> int:
+    return abs((outflow.date - inflow.date).days)
+
+
+def _best_by_brute_force(movements: list[Movement]) -> tuple[int, int]:
+    """Most pairs and, among those, fewest days, by trying every combination."""
+    mine = [
+        m
+        for m in movements
+        if ME.upper() in f"{m.description} {m.counterparty}".upper()
+    ]
+    total_pairs = total_days = 0
+    for amount in {abs(m.amount) for m in mine}:
+        outs = [m for m in mine if m.amount == -amount]
+        ins: list[Movement | None] = [m for m in mine if m.amount == amount]
+        best = (0, 0)
+        for order in permutations([*ins, *[None] * len(outs)], len(outs)):
+            days = [
+                _gap(o, i)
+                for o, i in zip(outs, order, strict=True)
+                if i and i.account_id != o.account_id and _gap(o, i) <= MAX_DAYS
+            ]
+            best = max(best, (len(days), -sum(days)))
+        total_pairs, total_days = total_pairs + best[0], total_days - best[1]
+    return total_pairs, total_days
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_the_choice_is_the_best_one(seed: int) -> None:
+    movements = _random_movements(random.Random(seed), 9)  # noqa: S311
+
+    pairs = find_pairs(movements)
+
+    days = sum(_gap(pair.outflow, pair.inflow) for pair in pairs)
+    assert (len(pairs), days) == _best_by_brute_force(movements)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_properties(seed: int) -> None:
+    rng = random.Random(seed)  # noqa: S311 - repeatable test data
+    movements = _random_movements(rng, 120)
+
+    pairs = find_pairs(movements)
+
+    assert pairs
+    halves = [half.id for pair in pairs for half in (pair.outflow, pair.inflow)]
+    assert len(halves) == len(set(halves)), "a movement is in two transfers"
+    for pair in pairs:
+        assert pair.outflow.amount == -pair.inflow.amount < 0
+        assert pair.outflow.account_id != pair.inflow.account_id
+        assert FRIEND.upper() not in str(pair).upper()
+
+    shuffled = rng.sample(movements, len(movements))
+    assert find_pairs(shuffled) == pairs, "the order of arrival changes the result"
