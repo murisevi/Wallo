@@ -613,7 +613,7 @@ class BankingService:
                     BankAccount.id.in_(ids),
                 )
                 .order_by(BankAccount.id)
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
             if set(locked.scalars()) != ids:
                 raise HTTPException(

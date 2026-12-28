@@ -92,6 +92,10 @@ async def _find_changes(
     the movements and on what the user decided, but not on the order they came in.
     """
     # In the order of Movement
+    other_party = case(
+        (Transaction.amount < 0, Transaction.debtor_name),
+        else_=Transaction.creditor_name,
+    )
     columns: list[Any] = [
         Transaction.id,
         Transaction.account_id,
@@ -104,6 +108,7 @@ async def _find_changes(
         Transaction.description,
         counterparty_of(Transaction),
         Transaction.bank_transaction_code,
+        other_party,
     ]
     rows = await db.execute(
         select(*columns, BankConnection.status)
@@ -121,6 +126,7 @@ async def _find_changes(
 
     linked: dict[tuple[uuid.UUID | None, uuid.UUID | None], Transfer] = {}
     card_uses: Counter[CardUse] = Counter()
+    rejected_uses: Counter[CardUse] = Counter()
     decided: set[uuid.UUID] = set()
     for transfer in await db.scalars(
         select(Transfer).where(Transfer.user_id == user_id)
@@ -139,10 +145,16 @@ async def _find_changes(
         if outflow_id in movements and inflow_id in movements:
             use = card_use(movements[outflow_id], movements[inflow_id])
             if use:
-                card_uses[use] += 1 if transfer.status == "active" else -1
+                if transfer.status == "active":
+                    card_uses[use] += 1
+                else:
+                    rejected_uses[use] += 1
 
     free = [movement for id_, movement in connected.items() if id_ not in decided]
-    pairs = [*find_savings(free), *find_pairs(free, card_uses)]
+    paired = find_pairs(free, card_uses, rejected_uses)
+    used = {half.id for pair in paired for half in (pair.outflow, pair.inflow) if half}
+    unpaired = [movement for movement in free if movement.id not in used]
+    pairs = [*paired, *find_savings(unpaired)]
     new = [pair for pair in pairs if linked.pop(_ids(pair), None) is None]
     return new, list(linked.values())
 
@@ -158,9 +170,12 @@ async def match_transfers(db: AsyncSession, user_id: uuid.UUID) -> list[Pair]:
     await lock_transfers(db, user_id)
     pairs, outdated = await _find_changes(db, user_id)
     # First of all, so that their movements are free to go with others.
-    await db.execute(
-        delete(Transfer).where(Transfer.id.in_([transfer.id for transfer in outdated]))
-    )
+    if outdated:
+        await db.execute(
+            delete(Transfer).where(
+                Transfer.id.in_([transfer.id for transfer in outdated])
+            )
+        )
     for pair in pairs:
         outflow_id, inflow_id = _ids(pair)
         db.add(
@@ -201,8 +216,13 @@ async def link_transfer(
     await lock_transfers(db, user_id)
     ids = {transaction_id} if other_id is None else {transaction_id, other_id}
     rows = await db.execute(
-        select(Transaction.id, Transaction.account_id, Transaction.amount).where(
-            Transaction.id.in_(ids), Transaction.user_id == user_id
+        select(Transaction.id, Transaction.account_id, Transaction.amount)
+        .join(BankAccount, Transaction.account_id == BankAccount.id)
+        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
+        .where(
+            Transaction.id.in_(ids),
+            Transaction.user_id == user_id,
+            BankConnection.status != "disconnected",
         )
     )
     halves = rows.all()
@@ -224,7 +244,11 @@ async def link_transfer(
     # The indexes do not stop a movement from being each half of a different one.
     if await db.scalar(
         select(Transfer.id)
-        .where(Transfer.status == "active", _has_any_of(ids))
+        .where(
+            Transfer.user_id == user_id,
+            Transfer.status == "active",
+            _has_any_of(ids),
+        )
         .limit(1)
     ):
         raise HTTPException(
@@ -282,6 +306,8 @@ async def find_candidates(
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Movimiento no encontrado.")
     movement, value = row
+    if movement.amount == 0:
+        return []
 
     rows = await db.execute(
         _select_halves(in_euros).where(
@@ -337,13 +363,21 @@ def _half_columns(
     ]
 
 
-def product_columns(movement: type[Transaction]) -> list[Any]:
+def product_columns(
+    movement: type[Transaction], connection: type[BankConnection]
+) -> list[Any]:
     """The columns that ``savings_product`` needs, in its order."""
+    any_party = func.coalesce(
+        func.nullif(func.trim(movement.creditor_name), ""),
+        func.nullif(func.trim(movement.debtor_name), ""),
+    )
     return [
+        connection.bank_name,
         movement.amount,
         movement.description,
-        counterparty_of(movement),
+        any_party,
         movement.bank_transaction_code,
+        movement.status,
     ]
 
 
@@ -385,7 +419,7 @@ async def load_transfers(
         movement, account = aliased(Transaction), aliased(BankAccount)
         connection = aliased(BankConnection)
         columns += _half_columns(movement, connection)
-        texts.append(product_columns(movement))
+        texts.append(product_columns(movement, connection))
         joins += [
             (movement, movement.id == half_id),
             (account, account.id == movement.account_id),

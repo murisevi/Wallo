@@ -108,6 +108,36 @@ async def test_a_rejection_takes_away_from_the_card(db: AsyncSession) -> None:
     assert await linked(db, user_id) == {second, third, fourth}
 
 
+async def test_rejecting_one_card_pair_never_hands_the_card_to_another_bank(
+    db: AsyncSession,
+) -> None:
+    """If bank A has 3 matches and rival B has 2, rejecting 1 on A ties them."""
+    user_id = await add_user(db)
+    bank_a = await add_account(db, user_id, "Uno")
+    bank_b = await add_account(db, user_id, "Dos")
+    revolut = await add_account(db, user_id, "Revolut")
+    p1 = await use_card(db, bank_a, revolut, "80.00", 0)
+    p2 = await use_card(db, bank_a, revolut, "50.00", 9)
+    p3 = await use_card(db, bank_a, revolut, "30.00", 18)
+    # Coincidental friend link payments from bank B on the same days/amounts as p1, p2.
+    db.add_all(
+        [
+            card_payment(bank_b, "80.00", DAY),
+            card_payment(bank_b, "50.00", DAY + timedelta(days=9)),
+        ]
+    )
+    await match_transfers(db, user_id)
+    assert await linked(db, user_id) == {p1, p2, p3}
+
+    wrong = await db.scalar(select(Transfer.id).where(Transfer.outflow_id == p3[0]))
+    assert wrong is not None
+    await reject_transfer(db, user_id, wrong)
+    await match_transfers(db, user_id)
+
+    # Bank A and bank B tie at 2 unrejected matches each: B must NOT steal the card.
+    assert await linked(db, user_id) == set()
+
+
 async def test_what_the_user_links_counts_for_the_card(db: AsyncSession) -> None:
     user_id = await add_user(db)
     bank = await add_account(db, user_id, "Uno")

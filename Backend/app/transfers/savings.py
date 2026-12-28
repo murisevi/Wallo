@@ -66,11 +66,10 @@ async def load_savings(db: AsyncSession, user_id: uuid.UUID) -> list[Savings]:
     rows = await db.execute(
         select(
             Transaction.account_id,
-            BankConnection.bank_name,
             BankConnection.bank_logo,
             BankAccount.currency,
             Transaction.date,
-            *product_columns(Transaction),
+            *product_columns(Transaction, BankConnection),
         )
         .join(
             Transfer,
@@ -93,8 +92,8 @@ async def load_savings(db: AsyncSession, user_id: uuid.UUID) -> list[Savings]:
         .order_by(BankConnection.bank_name, BankAccount.currency, BankAccount.id)
     )
     found: dict[tuple[uuid.UUID, str], Savings] = {}
-    for account_id, bank_name, bank_logo, currency, day, amount, *texts in rows:
-        product = savings_product(amount, *texts)
+    for account_id, bank_logo, currency, day, bank_name, amount, *texts in rows:
+        product = savings_product(bank_name, amount, *texts)
         if product is None:
             continue
         savings = found.setdefault(
@@ -126,6 +125,8 @@ async def get_total_savings(
 ) -> Decimal:
     """What there is now in all of them. Without an exchange rate, it is left out."""
     products, today = await load_savings(db, user_id), date.today()
+    if not products:
+        return _ZERO
     rates = await load_rates(db, {currency, *(p.currency for p in products)}, (today,))
     amounts = (
         rates.convert(p.balance_on(today), p.currency, today, currency)

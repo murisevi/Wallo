@@ -531,6 +531,7 @@ async def _load_transfers_left_out(
     ).join(
         Transfer,
         and_(
+            Transfer.user_id == user_id,
             Transfer.status == "active",
             or_(
                 Transfer.outflow_id == Transaction.id,

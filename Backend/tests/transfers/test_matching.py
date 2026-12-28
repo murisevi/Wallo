@@ -151,8 +151,8 @@ CASES = {
     "rent, and a returned bill in kroner": (
         0,
         [
-            rev_out("319.50", 4, "Casero Inventado"),
-            move("DAN", "2375.20", 0, "Casero Inventado", currency="DKK"),
+            rev_out("385.40", 4, "Casero Inventado"),
+            move("DAN", "2870.50", 0, "Casero Inventado", currency="DKK"),
         ],
     ),
     "money from a friend and a purchase": (
@@ -434,13 +434,46 @@ def test_a_card_that_could_be_of_two_accounts_is_not_used() -> None:
     assert len(pairs) == 3
 
 
-@pytest.mark.parametrize(("known", "expected"), [(-1, 0), (0, 0), (1, 1), (2, 1)])
-def test_what_is_already_known_of_a_card_counts(known: int, expected: int) -> None:
+@pytest.mark.parametrize(
+    ("known", "rejected", "expected"),
+    [(0, 0, 0), (1, 0, 1), (2, 0, 1), (1, 1, 0), (2, 1, 1)],
+)
+def test_what_is_already_known_of_a_card_counts(
+    known: int, rejected: int, expected: int
+) -> None:
     outflow, inflow = card(80, 0), top_up(80, 0)
     use = card_use(outflow, inflow)
     assert use == ("2222", outflow.account_id)
 
-    assert len(find_pairs([outflow, inflow], {use: known})) == expected
+    assert len(find_pairs([outflow, inflow], {use: known}, {use: rejected})) == expected
+
+
+def test_a_rejection_never_hands_the_card_to_another_account() -> None:
+    """Two accounts tie at 2 matches; rejecting one on SAN must not let BBV win."""
+    top_ups = [top_up(80, 0), top_up(50, 9)]
+    san = [card(80, 0, bank="SAN"), card(50, 9, bank="SAN")]
+    bbv = [card(80, 0, bank="BBV"), card(50, 9, bank="BBV")]
+    san_use = ("2222", san[0].account_id)
+
+    assert find_pairs([*top_ups, *san, *bbv], rejected_uses={san_use: 1}) == []
+
+
+def test_strong_proof_wins_over_card() -> None:
+    """A strong proof at 4 days beats a weaker card match on the same day."""
+    known_out = card(80, 0)
+    by_card = top_up(80, 10)
+    by_name = move("REV", 80, 14, f"Payment from {ME}", ME)
+    outflow = move(
+        "SAN",
+        -80,
+        10,
+        f"COMPRA REVOLUT**1111*, TRANSFERENCIA A FAVOR DE {ME}",
+        ME,
+    )
+    use = ("2222", known_out.account_id)
+
+    [pair] = find_pairs([outflow, by_card, by_name], known_uses={use: 3})
+    assert (pair.inflow.id, pair.reason) == (by_name.id, "own_name")
 
 
 def test_a_known_card_may_tie_with_what_is_known_of_another_account() -> None:

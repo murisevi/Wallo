@@ -91,6 +91,8 @@ async def linked(db: AsyncSession) -> set[uuid.UUID | None]:
         ("-20", None, {}, False),
         # Someone with that name, or another kind of operation.
         ("-20", "To Cuenta Remunerada", {"creditor_name": "Cuenta Remunerada"}, False),
+        ("-20", "To Cuenta Remunerada", {"debtor_name": "Ana Perez Gomez"}, False),
+        ("0", "From Cuenta Remunerada", {}, False),
         ("-20", "To Cuenta Remunerada", {"bank_transaction_code": "CARD"}, False),
         ("-20", "To Cuenta Remunerada", {"bank_transaction_code": None}, False),
         ("-20", "To Cuenta Remunerada", {"creditor_name": " "}, True),
@@ -119,6 +121,16 @@ async def test_text(
         # And it is linked only once.
         assert await match_transfers(db, revolut.user_id) == []
         assert len((await db.scalars(select(Transfer))).all()) == 1
+
+
+async def test_other_bank_with_same_text_is_not_revolut_savings(
+    db: AsyncSession,
+) -> None:
+    other_bank = await add_account(db, await add_user(db), "Santander")
+    await add(db, savings(other_bank, "-200.00", YESTERDAY))
+
+    assert (await db.scalars(select(Transfer))).all() == []
+    assert await saved(db, other_bank.user_id) == {}
 
 
 # ── The balance of each day ───────────────────────────────────────────────────
@@ -330,6 +342,21 @@ async def test_correct_the_balance_and_take_some_out(
     assert len((await db.scalars(select(SavingsBalance))).all()) == 1
 
 
+async def _connect_revolut(
+    db: AsyncSession, bank: Any, user_id: uuid.UUID, *accounts: dict[str, Any]
+) -> None:
+    bank.create_session.return_value = {
+        "session_id": uuid.uuid4().hex,
+        "accounts": list(accounts),
+        "aspsp": {"name": "Revolut", "country": "ES"},
+        "access": {},
+    }
+    svc = BankingService(db, bank)
+    await svc.initiate_connection(user_id, "Revolut", "ES")
+    await svc.complete_connection(user_id, "code")
+    await db.commit()
+
+
 async def test_disconnecting_hides_it_and_renewing_brings_it_back(
     db: AsyncSession, bank: Any
 ) -> None:
@@ -347,7 +374,7 @@ async def test_disconnecting_hides_it_and_renewing_brings_it_back(
         }
     ]
     with patch("app.transactions.service.categorize_batch", new=AsyncMock()):
-        await renewal.connect(db, bank, user_id, renewal.account("old"))
+        await _connect_revolut(db, bank, user_id, renewal.account("old"))
         assert await saved(db, user_id) == {"savings_account": Decimal("600.00")}
         account = (await renewal.stored(db))["old"]
         old_connection = account.connection_id
@@ -360,7 +387,7 @@ async def test_disconnecting_hides_it_and_renewing_brings_it_back(
         hidden = await dashboard(db, user_id)
         assert (hidden.savings, hidden.total_balance) == ([], 0)
 
-        await renewal.connect(db, bank, user_id, renewal.account("new"))
+        await _connect_revolut(db, bank, user_id, renewal.account("new"))
 
     account = (await renewal.stored(db))["new"]
     assert account.connection_id != old_connection
@@ -427,3 +454,17 @@ async def test_api(client: AsyncClient, db: AsyncSession, revolut: BankAccount) 
     [listed] = (await call("GET", "/transactions/")).json()["transactions"]
     assert listed["transfer"]["product"] == "savings_account"
     assert listed["transfer"]["inflow"] is None
+
+    # A pending movement marked by hand is not shown as a savings product,
+    # matching load_savings (which only counts booked movements).
+    pending = savings(revolut, "-50.00", TODAY)
+    pending.status = "PDNG"
+    db.add(pending)
+    await db.commit()
+    linked_pending = await call(
+        "POST",
+        "/transfers",
+        json={"transaction_id": str(pending.id), "other_id": None},
+    )
+    assert linked_pending.status_code == 201
+    assert linked_pending.json()["product"] is None

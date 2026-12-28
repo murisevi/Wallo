@@ -95,6 +95,7 @@ it('a change of a transfer makes the lists and the figures out of date', async (
     queries.dashboard().queryKey,
     queries.budgets(1, 2027).queryKey,
     queries.reportsOverview('month', '2027-01-01').queryKey,
+    queries.goals().queryKey,
   ];
   for (const key of keys) client.setQueryData(key as readonly unknown[], {});
 

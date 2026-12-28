@@ -21,9 +21,10 @@ from app.banking.client import EnableBankingClient
 from app.banking.models import BankAccount
 from app.banking.service import BankingService
 from app.transactions.models import Transaction
-from app.transfers import service
-from app.transfers.models import Transfer
+from app.transfers import savings, service
+from app.transfers.models import SavingsBalance, Transfer
 from tests.transfers.factories import DAY, add_account, add_user, movement
+from tests.transfers.factories import savings as savings_movement
 
 
 @pytest.fixture
@@ -232,3 +233,78 @@ async def test_two_links_of_the_same_movement(shared: Shared) -> None:
 
     async with asyncio.timeout(20):
         assert sorted(await asyncio.gather(*map(link, options))) == [201, 409]
+
+
+async def test_sync_and_correct_savings_do_not_deadlock(
+    shared: Shared, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Sync locks bank_accounts then users; correcting savings locks users then FK."""
+    async with shared.sessions.begin() as db:
+        revolut = await add_account(db, shared.user_id, "Revolut")
+        moved = savings_movement(revolut, "-600.00")
+        db.add(moved)
+        await db.flush()
+        db.add(Transfer(user_id=shared.user_id, outflow_id=moved.id, reason="product"))
+
+    both_hold_first_lock = asyncio.Barrier(2)
+    match = service.match_transfers
+    lock = service.lock_transfers
+
+    async def sync_match(db: AsyncSession, user_id: uuid.UUID) -> Any:
+        await both_hold_first_lock.wait()
+        return await match(db, user_id)
+
+    async def savings_lock(db: AsyncSession, user_id: uuid.UUID) -> None:
+        await lock(db, user_id)
+        await both_hold_first_lock.wait()
+
+    async def run_sync() -> None:
+        bank = create_autospec(EnableBankingClient, instance=True)
+        bank.get_account_balances.return_value = []
+        bank.get_all_transactions.return_value = []
+        async with shared.sessions() as db:
+            stored = await db.get_one(BankAccount, revolut.id)
+            await BankingService(db, bank)._refresh_accounts(shared.user_id, [stored])
+            await db.commit()
+
+    async def run_correct() -> None:
+        async with shared.sessions() as db:
+            await savings.correct_savings(
+                db, shared.user_id, revolut.id, "savings_account", Decimal("605.00")
+            )
+            await db.commit()
+
+    with (
+        patch.object(service, "match_transfers", sync_match),
+        patch.object(savings, "lock_transfers", savings_lock),
+    ):
+        async with asyncio.timeout(20):
+            await asyncio.gather(run_sync(), run_correct())
+
+    assert "Failed to match transfers" not in caplog.text
+    async with shared.sessions() as db:
+        stored = await db.scalar(
+            select(SavingsBalance).where(SavingsBalance.account_id == revolut.id)
+        )
+        assert stored is not None
+        assert stored.amount == Decimal("605.00")
+
+
+async def test_savings_balance_goes_with_its_account(db: AsyncSession) -> None:
+    user_id = await add_user(db)
+    revolut = await add_account(db, user_id, "Revolut")
+    db.add(
+        SavingsBalance(
+            account_id=revolut.id,
+            product="savings_account",
+            user_id=user_id,
+            amount=Decimal("200.00"),
+            as_of=DAY,
+        )
+    )
+    await db.flush()
+
+    await db.execute(delete(BankAccount).where(BankAccount.id == revolut.id))
+
+    count = select(func.count()).where(SavingsBalance.user_id == user_id)
+    assert await db.scalar(count) == 0

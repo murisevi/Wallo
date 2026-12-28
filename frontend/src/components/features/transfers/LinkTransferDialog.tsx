@@ -27,7 +27,8 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
 
   // The browser keeps the focus inside and closes it with Escape.
   useEffect(() => {
-    dialogRef.current?.showModal();
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
   }, []);
 
   const halves = candidates.data ?? [];

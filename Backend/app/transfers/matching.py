@@ -64,6 +64,7 @@ class Movement:
     description: str | None
     counterparty: str | None  # Only if the bank gives it apart from the text
     code: str | None  # Kind of operation, as the bank calls it
+    other_counterparty: str | None = None  # The opposite party field, if any
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,16 +81,19 @@ CardUse = tuple[str, uuid.UUID]
 
 
 def find_pairs(
-    movements: Iterable[Movement], known_uses: Mapping[CardUse, int] | None = None
+    movements: Iterable[Movement],
+    known_uses: Mapping[CardUse, int] | None = None,
+    rejected_uses: Mapping[CardUse, int] | None = None,
 ) -> list[Pair]:
     """Pair the halves of each transfer. The order of ``movements`` does not matter.
 
-    ``known_uses`` is how many times other transfers, which are not among the
-    movements, show that a card is of an account. Those rejected are subtracted.
+    ``known_uses`` is how many times other active transfers, which are not among the
+    movements, show that a card is of an account. ``rejected_uses`` raises how many
+    matches that pair of card and account needs, without helping a rival account win.
 
-    When several could go together, as many as possible are paired and, among those
-    options, the ones with fewer days in between. The amount is the same in all of
-    them, so choosing one or another does not change the totals.
+    When several could go together, as many as possible are paired; then stronger
+    proofs before card top-ups; then the ones with fewer days in between. The amount
+    is the same in all of them, so choosing one or another does not change the totals.
     """
     inflows: dict[tuple[str, Decimal], list[Movement]] = defaultdict(list)
     outflows = []
@@ -107,7 +111,8 @@ def find_pairs(
                 continue
             close.append((outflow, inflow, days))
 
-    card_accounts = _card_accounts(close, known_uses or {})
+    card_accounts = _card_accounts(close, known_uses or {}, rejected_uses or {})
+    card_penalty = (MAX_DAYS + 1) * max(len(outflows), 1)
     reasons: dict[tuple[Movement, Movement], Reason] = {}
     options: _Options = defaultdict(dict)
     for outflow, inflow, days in close:
@@ -116,7 +121,7 @@ def find_pairs(
             reason = "card"
         if reason:
             reasons[outflow, inflow] = reason
-            options[outflow][inflow] = days
+            options[outflow][inflow] = days + (card_penalty if reason == "card" else 0)
     return [
         Pair(outflow, inflow, reasons[outflow, inflow])
         for outflow, inflow in _assign(options).items()
@@ -128,18 +133,32 @@ def find_savings(movements: Iterable[Movement]) -> list[Pair]:
     return [
         Pair(m, None, "product") if m.amount < 0 else Pair(None, m, "product")
         for m in movements
-        if savings_product(m.amount, m.description, m.counterparty, m.code)
+        if savings_product(
+            m.bank,
+            m.amount,
+            m.description,
+            (m.counterparty or "").strip() or (m.other_counterparty or "").strip(),
+            m.code,
+        )
     ]
 
 
 def savings_product(
+    bank: str | None,
     amount: Decimal,
     description: str | None,
     counterparty: str | None,
     code: str | None,
+    status: str = "BOOK",
 ) -> Product | None:
     """The savings product that a movement goes to or comes from."""
-    if code != _PRODUCT_CODE or (counterparty and counterparty.strip()):
+    if (
+        status != "BOOK"
+        or not amount
+        or "revolut" not in (bank or "").lower()
+        or code != _PRODUCT_CODE
+        or (counterparty and counterparty.strip())
+    ):
         return None
     # Revolut writes some of them with a hard space.
     way, _, name = " ".join(_plain(description).split()).partition(" ")
@@ -210,11 +229,14 @@ def card_use(outflow: Movement, inflow: Movement) -> CardUse | None:
 
 
 def _card_accounts(
-    close: Iterable[tuple[Movement, Movement, int]], known_uses: Mapping[CardUse, int]
+    close: Iterable[tuple[Movement, Movement, int]],
+    known_uses: Mapping[CardUse, int],
+    rejected_uses: Mapping[CardUse, int],
 ) -> set[CardUse]:
     """The account of each card, for those whose use leaves no doubt.
 
     It counts top-ups and not pairs: one that fits two equal payments is only one.
+    Rejections raise what that account needs without helping a rival account win.
     """
     options: dict[CardUse, _Options] = defaultdict(lambda: defaultdict(dict))
     for outflow, inflow, days in close:
@@ -224,12 +246,15 @@ def _card_accounts(
     uses: dict[str, Counter[CardUse]] = defaultdict(Counter)
     for use in options.keys() | known_uses.keys():
         found = len(_assign(options[use])) if use in options else 0
-        uses[use[0]][use] = found + known_uses.get(use, 0)
+        total = found + known_uses.get(use, 0)
+        if total > 0:
+            uses[use[0]][use] = total
 
     accounts = set()
     for counter in uses.values():
         (best, times), *others = counter.most_common(2)
-        if times >= _MIN_CARD_USES and all(times > other for _, other in others):
+        needed = _MIN_CARD_USES + rejected_uses.get(best, 0)
+        if times >= needed and all(times > other for _, other in others):
             accounts.add(best)
     return accounts
 
@@ -262,14 +287,17 @@ _Options = dict[Movement, dict[Movement, int]]
 
 
 def _assign(options: _Options) -> dict[Movement, Movement]:
-    """Choose an inflow for each outflow: most pairs first, then fewest days.
+    """Choose an inflow for each outflow: most pairs first, then lowest cost.
 
     Outflows are added one by one. Each looks for the cheapest chain of changes that
     makes room for it, so the choice is the best one after every step (this is the
     Hungarian method on a graph with few edges).
     """
-    # Leaving one outflow out costs more than the days of all the others together.
-    left_out = (MAX_DAYS + 1) * len(options)
+    # Leaving one outflow out costs more than every other pair together.
+    worst = max(
+        (weight for row in options.values() for weight in row.values()), default=0
+    )
+    left_out = (worst + 1) * len(options)
     chosen: dict[Movement, Movement] = {}
     taken_by: dict[Movement, Movement] = {}
 

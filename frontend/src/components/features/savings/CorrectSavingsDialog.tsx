@@ -19,7 +19,8 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
 
   // The browser keeps the focus inside and closes it with Escape.
   useEffect(() => {
-    dialogRef.current?.showModal();
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
   }, []);
 
   return (
@@ -60,7 +61,10 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
           autoComplete="off"
           autoFocus
           value={typed}
-          onChange={(event) => setTyped(event.target.value)}
+          onChange={(event) => {
+            if (correct.isError) correct.reset();
+            setTyped(event.target.value);
+          }}
           onFocus={(event) => event.target.select()}
           aria-invalid={balance === null}
           aria-describedby="savings-balance-error"

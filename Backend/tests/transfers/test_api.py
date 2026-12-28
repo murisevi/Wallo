@@ -298,16 +298,20 @@ async def test_link_what_was_rejected(db: AsyncSession, api: Api, books: Books) 
 
 async def test_what_cannot_be_linked(db: AsyncSession, api: Api, books: Books) -> None:
     stranger = await add_account(db, await add_user(db), "Ajeno")
+    old = await add_account(db, books.user_id, "Viejo", status="disconnected")
     foreign = movement(stranger, "500.00")
+    disconnected = movement(old, "500.00")
     refund = movement(books.one, "500.00", other="Tienda Inventada")
     empty = movement(books.other, "0.00")
     out = movement(books.other, "-500.00", other="Tienda Inventada")
-    db.add_all([foreign, refund, empty, out])
+    db.add_all([foreign, disconnected, refund, empty, out])
     await db.commit()
     sent, received = books.sent.id, books.received.id
 
     await api.link(sent, foreign.id, 404)
     await api.link(foreign.id, None, 404)
+    await api.link(sent, disconnected.id, 404)
+    await api.link(disconnected.id, None, 404)
     await api.link(sent, uuid.uuid4(), 404)
     for one, other in (
         (sent, sent),
@@ -383,3 +387,8 @@ async def test_candidates_start_with_the_same_amount(
 
     assert [row["transaction_id"] for row in found] == [str(m.id) for m in wanted]
     await api.call("GET", f"{URL}/candidates/{uuid.uuid4()}", 404)
+
+    empty = movement(books.one, "0.00")
+    db.add(empty)
+    await db.commit()
+    assert await api.call("GET", f"{URL}/candidates/{empty.id}", 200) == []
