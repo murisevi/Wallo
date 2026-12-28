@@ -16,6 +16,8 @@ const AFFECTED = {
   ],
   /** Movements changed category. */
   categorization: ['transactions', 'dashboard', 'budgets', 'reports'],
+  /** Movements were linked as a transfer, or are no longer one. */
+  transfers: ['transactions', 'dashboard', 'budgets', 'reports'],
   budgets: ['budgets', 'budget-copy-source'],
   goals: ['goals', 'dashboard'],
   recurringCharges: ['recurring-charges', 'dashboard'],

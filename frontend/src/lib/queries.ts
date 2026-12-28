@@ -10,6 +10,7 @@ import {
   goalsApi,
   investmentsApi,
   recurringApi,
+  transfersApi,
 } from '@/lib/api';
 import { filterParams, type TransactionFilters } from '@/lib/transaction-filters';
 import type { BankInstitution, ConnectedAccount, Dashboard, TransactionList } from '@/types';
@@ -53,6 +54,13 @@ export const queries = {
       placeholderData: keepPreviousData,
     });
   },
+
+  /** Under "transactions", because the same changes make them out of date. */
+  transferCandidates: (transactionId: string) =>
+    queryOptions({
+      queryKey: ['transactions', 'candidates', transactionId],
+      queryFn: ({ signal }) => transfersApi.getCandidates(transactionId, { signal }),
+    }),
 
   categories: () =>
     queryOptions({

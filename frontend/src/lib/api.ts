@@ -21,7 +21,14 @@ import type {
   PerformanceResponse,
   PortfolioResponse,
 } from '@/types/investments';
-import type { RecurringCharge, RegisterResponse, TokenResponse, User } from '@/types';
+import type {
+  RecurringCharge,
+  RegisterResponse,
+  TokenResponse,
+  Transfer,
+  TransferHalf,
+  User,
+} from '@/types';
 import { clearToken, getToken } from '@/lib/auth';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api/v1';
@@ -275,6 +282,24 @@ export const categoryApi = {
     return api.post('/categories/suggestions/accept', {
       transaction_ids: transactionIds,
     });
+  },
+};
+
+// ─── Transfers endpoints ─────────────────────────────────────────────────────
+
+export const transfersApi = {
+  /** Link two movements or, if the other account is not in Wallo, mark only one. */
+  link(transactionId: string, otherId: string | null): Promise<Transfer> {
+    return api.post<Transfer>('/transfers', { transaction_id: transactionId, other_id: otherId });
+  },
+
+  /** Say that it is not a transfer. Wallo will not link its movements again. */
+  reject(transferId: string): Promise<void> {
+    return api.post<void>(`/transfers/${transferId}/reject`);
+  },
+
+  getCandidates(transactionId: string, options?: GetOptions): Promise<TransferHalf[]> {
+    return api.get<TransferHalf[]>(`/transfers/candidates/${transactionId}`, options);
   },
 };
 

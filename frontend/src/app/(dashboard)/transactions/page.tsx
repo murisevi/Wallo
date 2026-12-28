@@ -40,11 +40,14 @@ import {
   transactionsHref,
   type TransactionFilters,
 } from '@/lib/transaction-filters';
+import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
 import { useAuth } from '@/providers/auth-provider';
 import { AccountHeader } from '@/components/features/AccountHeader';
 import { AccountTabs } from '@/components/features/AccountTabs';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
+import { TransferBadge } from '@/components/features/transfers/TransferBadge';
+import { TransferDetails } from '@/components/features/transfers/TransferDetails';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
 import type { Category } from '@/types/categories';
@@ -336,6 +339,7 @@ interface TableRowProps {
   onEdit: (txn: Transaction) => void;
   isExpanded: boolean;
   onToggleExpanded: (txnId: string) => void;
+  onTransferChanged: (message: string) => void;
 }
 
 function DetailItem({ label, value }: { label: string; value: React.ReactNode }) {
@@ -351,14 +355,22 @@ function DetailItem({ label, value }: { label: string; value: React.ReactNode })
   );
 }
 
-function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) {
+function TableRow({
+  txn,
+  onEdit,
+  isExpanded,
+  onToggleExpanded,
+  onTransferChanged,
+}: TableRowProps) {
+  // A transfer does not use its category, but gets it back if it is undone.
+  const transfer = activeTransfer(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
   const label =
     txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción';
 
   const formattedDate = formatDate(txn.date);
 
-  const colours = getCategoryColours(txn.category_name, isCredit);
+  const colours = getCategoryColours(transfer ? null : txn.category_name, isCredit);
   const accountDisplay = accountLabel({ iban: txn.account_iban, currency: txn.currency });
   const inEuros = convertedLabel(txn.currency, txn.amount_eur, 'EUR');
   const confidenceLabel =
@@ -394,7 +406,7 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
             >
               {isCredit
                 ? <TrendingUp size={15} className={INCOME_COLOURS.iconColor} />
-                : renderCategoryIcon(txn.category_icon, colours.iconColor)}
+                : renderCategoryIcon(transfer ? null : txn.category_icon, colours.iconColor)}
             </div>
             <span
               title={label}
@@ -407,7 +419,9 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
 
         {/* Category badge */}
         <td className="py-4 px-4">
-          {txn.category ? (
+          {transfer ? (
+            <TransferBadge transfer={transfer} />
+          ) : txn.category ? (
             <span onClick={(event) => event.stopPropagation()}>
               <CategoryBadge
                 name={txn.category.name}
@@ -472,17 +486,19 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
         {/* Actions */}
         <td className="py-4 pl-4 pr-6 text-right">
           <div className="flex justify-end gap-2">
-            <button
-              onClick={(event) => {
-                event.stopPropagation();
-                onEdit(txn);
-              }}
-              title="Editar categoría"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f4f3] px-3 py-1.5 text-xs font-medium text-[#5d605f] opacity-0 group-hover:opacity-100 hover:bg-[#edeeed] hover:text-[#303333] transition-all"
-            >
-              <Pencil size={12} />
-              Editar
-            </button>
+            {!transfer && (
+              <button
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onEdit(txn);
+                }}
+                title="Editar categoría"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f4f3] px-3 py-1.5 text-xs font-medium text-[#5d605f] opacity-0 group-hover:opacity-100 hover:bg-[#edeeed] hover:text-[#303333] transition-all"
+              >
+                <Pencil size={12} />
+                Editar
+              </button>
+            )}
             <button
               onClick={(event) => {
                 event.stopPropagation();
@@ -509,6 +525,10 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
                 <p className="break-words text-base font-bold text-[#303333]">
                   {label}
                 </p>
+                {/* The table is wider than a phone: this part fits in what is seen. */}
+                <div className="mt-3 max-w-[min(32rem,calc(100vw-8.5rem))]">
+                  <TransferDetails transaction={txn} onDone={onTransferChanged} />
+                </div>
                 <dl className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
                   <DetailItem label="Descripción completa" value={txn.description} />
                   <DetailItem label="Acreedor" value={txn.creditor_name} />
@@ -521,7 +541,7 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
                     label="Tipo"
                     value={isCredit ? 'Ingreso (CRDT)' : 'Cargo (DBIT)'}
                   />
-                  <DetailItem label="Categoría" value={txn.category_name ?? 'Sin categoría'} />
+                  <DetailItem label="Categoría" value={transfer ? 'Traspaso' : (txn.category_name ?? 'Sin categoría')} />
                   <DetailItem label="Sugerencia" value={suggestionLabel} />
                   <DetailItem
                     label="Método sugerencia"
@@ -735,7 +755,9 @@ export default function TransactionsPage() {
 
   const visibleSuggestionIds =
     data?.transactions
-      .filter((txn) => !txn.category_id && txn.suggested_category_id)
+      .filter(
+        (txn) => !txn.category_id && txn.suggested_category_id && !activeTransfer(txn),
+      )
       .map((txn) => txn.id) ?? [];
 
   const acceptSuggestionsMutation = useAcceptSuggestions();
@@ -884,6 +906,7 @@ export default function TransactionsPage() {
               >
                 <option value="">Todas</option>
                 <option value="uncategorized">Sin categoría</option>
+                <option value={TRANSFERS_FILTER}>Traspasos</option>
                 {(categories ?? []).map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -1054,6 +1077,7 @@ export default function TransactionsPage() {
                         onEdit={setEditingTxn}
                         isExpanded={expandedTxnId === txn.id}
                         onToggleExpanded={handleToggleExpanded}
+                        onTransferChanged={(message) => setToast({ message, type: 'success' })}
                       />
                     ))
                   )}

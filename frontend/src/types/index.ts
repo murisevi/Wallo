@@ -59,6 +59,29 @@ export interface ConnectedAccount extends BankAccount {
   converted_balance: string | null;
 }
 
+/** One of the two movements of a transfer. */
+export interface TransferHalf {
+  transaction_id: string;
+  bank_name: string;
+  currency: string;
+  /** Decimal serialised as string — signed */
+  amount: string;
+  /** ISO 8601 date string */
+  date: string;
+  description: string | null;
+}
+
+/** Matches TransferResponse from backend transfers/schemas.py */
+export interface Transfer {
+  id: string;
+  /** Rejected: the user said that it is not a transfer. */
+  status: 'active' | 'rejected';
+  reason: string;
+  /** One of them may be missing: its account may not be in Wallo. */
+  outflow: TransferHalf | null;
+  inflow: TransferHalf | null;
+}
+
 export interface Transaction {
   id: string;
   account_id: string;
@@ -101,6 +124,7 @@ export interface Transaction {
   suggested_category_icon: string | null;
   suggested_categorization_method: 'ml_suggested' | 'keyword_suggested' | null;
   suggested_confidence_score: number | null;
+  transfer: Transfer | null;
 }
 
 export interface TransactionList {
