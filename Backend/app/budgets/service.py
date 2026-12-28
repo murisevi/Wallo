@@ -24,7 +24,11 @@ from app.budgets.schemas import (
     CopySourceResponse,
 )
 from app.categories.seed import NON_SPENDING_CATEGORIES
+from app.exchange_rates.service import converted, currencies_without_rate
 from app.transactions.models import Transaction
+
+# Budgets are in euros. Movements in other currencies use the rate of their day.
+_IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date)
 
 # ---------------------------------------------------------------------------
 # Category queries
@@ -78,7 +82,7 @@ async def _amount_spent_by_category(
         return {}
     start, end = _date_range_for_month(month, year)
 
-    amount = func.abs(Transaction.amount, type_=Transaction.amount.type)
+    amount = func.abs(_IN_EUROS, type_=Transaction.amount.type)
     stmt = (
         select(
             Transaction.category_id,
@@ -125,7 +129,7 @@ async def _total_spent_for_period(
     category_ids: Collection[uuid.UUID] | None = None,
 ) -> Decimal:
     """Sum non-investment debits in the inclusive period, optionally by category."""
-    amount = func.abs(Transaction.amount, type_=Transaction.amount.type)
+    amount = func.abs(_IN_EUROS, type_=Transaction.amount.type)
     stmt = (
         select(func.sum(amount))
         .select_from(Transaction)
@@ -274,6 +278,7 @@ async def get_monthly_summary(
         status=global_status,
         budgets=budget_responses,
         comparison_message=comparison,
+        unconverted_currencies=await currencies_without_rate(db, user_id),
     )
 
 

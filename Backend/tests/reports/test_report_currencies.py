@@ -1,0 +1,349 @@
+"""Movements in several currencies: they must match a row-by-row conversion."""
+
+import csv
+import random
+import uuid
+from collections import defaultdict
+from collections.abc import AsyncGenerator, Callable, Iterable
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.models import User
+from app.auth.service import create_access_token
+from app.banking.models import BankAccount, BankConnection
+from app.budgets.models import Budget
+from app.budgets.service import get_monthly_summary
+from app.categories.models import Category
+from app.dashboard.service import DashboardService
+from app.exchange_rates.models import ExchangeRate
+from app.reports import service
+from app.reports.schemas import PeriodEnum
+from app.transactions.models import Transaction
+from app.transactions.service import get_transactions
+from tests.conftest import TestSessionLocal, engine_test
+from tests.dashboard.test_dashboard_queries import record_queries
+
+TODAY = date.today()
+DAY = timedelta(days=1)
+# The franc has no exchange rate, so nothing of its account may count.
+BALANCES = {"EUR": "5432.10", "DKK": "1234.56", "USD": "-77.70", "XAF": "90000.00"}
+FIRST_RATES = {"DKK": "7.4600", "USD": "1.0800"}
+CASES = [
+    (PeriodEnum.week, TODAY),
+    (PeriodEnum.month, TODAY),
+    (PeriodEnum.quarter, TODAY),
+    (PeriodEnum.year, TODAY),
+    (PeriodEnum.year, date(TODAY.year - 1, 6, 1)),
+    (PeriodEnum.month, date(TODAY.year + 1, 1, 1)),
+]
+
+
+@dataclass
+class Row:
+    currency: str
+    day: date
+    amount: Decimal
+    category: str | None
+    in_euros: Decimal | None
+
+
+@dataclass
+class Books:
+    user_id: uuid.UUID
+    rows: list[Row]
+    to_euros: Callable[[Decimal, str, date], Decimal | None]
+
+
+@pytest.fixture
+async def db() -> AsyncGenerator[AsyncSession, None]:
+    async with TestSessionLocal() as session:
+        yield session
+
+
+async def add_accounts(db: AsyncSession, balances: dict[str, str]) -> list[BankAccount]:
+    """A new user with one account in each currency."""
+    user = User(email=f"{uuid.uuid4()}@example.com", name="T", hashed_password="x")  # noqa: S106
+    db.add(user)
+    await db.flush()
+    connection = BankConnection(
+        user_id=user.id, bank_name="B", bank_country="DK", status="active"
+    )
+    db.add(connection)
+    await db.flush()
+    accounts = [
+        BankAccount(
+            user_id=user.id,
+            connection_id=connection.id,
+            external_uid=uuid.uuid4().hex,
+            currency=currency,
+            iban="DK00",
+            balance_amount=Decimal(balance),
+        )
+        for currency, balance in balances.items()
+    ]
+    db.add_all(accounts)
+    await db.flush()
+    return accounts
+
+
+def movement(
+    account: BankAccount, day: date, amount: Decimal, category: Category | None = None
+) -> Transaction:
+    return Transaction(
+        user_id=account.user_id,
+        account_id=account.id,
+        amount=amount,
+        currency=account.currency,
+        date=day,
+        description="Compra" if amount < 0 else "Abono",
+        category_id=category.id if category else None,
+        credit_debit_indicator="CRDT" if amount > 0 else "DBIT",
+        status="BOOK",
+    )
+
+
+@pytest.fixture
+async def books(db: AsyncSession) -> Books:
+    rng = random.Random(7)  # noqa: S311 - repeatable test data
+    rates: dict[str, dict[date, Decimal]] = {code: {} for code in FIRST_RATES}
+    for code, first in FIRST_RATES.items():
+        rate = Decimal(first)
+        for offset in range(-800, 1):
+            day = TODAY + offset * DAY
+            rate += Decimal(rng.randint(-40, 41)).scaleb(-4)
+            if day.weekday() < 5:  # As the ECB: nothing on weekends
+                rates[code][day] = rate
+                db.add(ExchangeRate(currency=code, rate_date=day, rate=rate))
+
+    def to_euros(amount: Decimal, currency: str, day: date) -> Decimal | None:
+        if currency == "EUR":
+            return amount
+        if currency not in rates:
+            return None
+        while day not in rates[currency]:
+            day -= DAY
+        value = amount / rates[currency][day]
+        return value.quantize(Decimal("0.01"), ROUND_HALF_UP)
+
+    categories = [
+        Category(name=name, icon="x", type="expense")
+        for name in ("Ocio", "Nómina", "Inversión")
+    ]
+    db.add_all(categories)
+    accounts = await add_accounts(db, BALANCES)
+    rows = []
+    for account in accounts:
+        for _ in range(300):
+            category = rng.choice([None, *categories])
+            day = TODAY + rng.randint(-760, 30) * DAY
+            amount = Decimal(rng.randint(-20000, 15000)).scaleb(-2)
+            db.add(movement(account, day, amount, category))
+            euros = to_euros(amount, account.currency, day)
+            name = category.name if category else None
+            rows.append(Row(account.currency, day, amount, name, euros))
+    await db.commit()
+    return Books(accounts[0].user_id, rows, to_euros)
+
+
+def add_up(amounts: Iterable[Decimal | None]) -> Decimal:
+    return sum((amount for amount in amounts if amount is not None), Decimal(0))
+
+
+@pytest.mark.parametrize(("period", "ref"), CASES)
+async def test_reports_match_the_row_by_row_conversion(
+    db: AsyncSession, books: Books, period: PeriodEnum, ref: date
+) -> None:
+    start, end = service._get_date_range(period, ref)
+    counted = [
+        row
+        for row in books.rows
+        if start <= row.day <= end
+        and row.category != "Inversión"
+        and row.in_euros is not None
+    ]
+    spent: dict[str, Decimal] = defaultdict(Decimal)
+    earned: dict[str, Decimal] = defaultdict(Decimal)
+    for row in counted:
+        assert row.in_euros is not None
+        if row.amount < 0:
+            spent[row.category or "Sin categoría"] -= row.in_euros
+        elif row.amount > 0:
+            earned[row.category or "Ingresos"] += row.in_euros
+
+    result = await service.get_overview(db, books.user_id, period, ref)
+
+    assert {c.name: c.amount for c in result.spending.categories} == spent
+    assert result.spending.total_spending == add_up(spent.values())
+    assert {c.name: c.amount for c in result.income.categories} == earned
+    assert result.income.total_income == add_up(earned.values())
+    assert result.unconverted_currencies == ["XAF"]
+
+    def balance_on(day: date) -> Decimal:
+        """What each account had that day, at the rate of that day."""
+        day = min(day, TODAY)
+        return add_up(
+            books.to_euros(
+                Decimal(balance)
+                - add_up(
+                    row.amount
+                    for row in books.rows
+                    if row.currency == currency and day < row.day <= TODAY
+                ),
+                currency,
+                day,
+            )
+            for currency, balance in BALANCES.items()
+        )
+
+    assert result.balance.start_balance == balance_on(start - DAY)
+    buckets = service._ordered_buckets(start, end, period)
+    limits = [first for _, first in buckets[1:]] + [end + DAY]
+    points = zip(
+        buckets,
+        limits,
+        result.income_vs_expenses.data_points,
+        result.balance.data_points,
+        strict=True,
+    )
+    for (_, first), limit, flow, balance in points:
+        inside = [row for row in counted if first <= row.day < limit]
+        assert flow.income == add_up(r.in_euros for r in inside if r.amount > 0)
+        assert flow.expenses == -add_up(r.in_euros for r in inside if r.amount < 0)
+        assert balance.balance == balance_on(limit - DAY)
+
+
+async def test_the_reports_end_with_the_balance_of_the_dashboard(
+    db: AsyncSession, books: Books
+) -> None:
+    report = await service.get_overview(db, books.user_id, PeriodEnum.month, TODAY)
+    dashboard = await DashboardService(db).get_dashboard(books.user_id, "EUR")
+
+    assert report.balance.end_balance == dashboard.total_balance
+
+
+async def test_cashflow_and_csv_are_converted(db: AsyncSession, books: Books) -> None:
+    args = (db, books.user_id, PeriodEnum.year, TODAY)
+    start, end = service._get_date_range(PeriodEnum.year, TODAY)
+    rows = [row for row in books.rows if start <= row.day <= end]
+
+    cashflow = await service.get_cashflow(*args)
+    income = add_up(row.in_euros for row in rows if row.amount > 0)
+    expenses = -add_up(row.in_euros for row in rows if row.amount < 0)
+    assert sum(item.amount for item in cashflow.income) == income
+    assert sum(item.amount for item in cashflow.expenses) == expenses
+
+    header, *lines = csv.reader(await service.export_transactions_csv(*args))
+    assert header[4:] == ["Importe", "Moneda", "Importe (EUR)"]
+    assert sorted(tuple(line[4:]) for line in lines) == sorted(
+        (
+            str(row.amount),
+            row.currency,
+            "" if row.in_euros is None else str(row.in_euros),
+        )
+        for row in rows
+    )
+
+
+async def test_the_balance_follows_the_rate_without_movements(
+    db: AsyncSession,
+) -> None:
+    """With today's rate for the past, January would not show what there was."""
+    [account] = await add_accounts(db, {"USD": "100.00"})
+    for day, rate in ((date(2025, 1, 31), "1.0000"), (date(2025, 2, 28), "1.2500")):
+        db.add(ExchangeRate(currency="USD", rate_date=day, rate=Decimal(rate)))
+    await db.commit()
+
+    report = await service.get_balance_evolution(
+        db, account.user_id, PeriodEnum.quarter, date(2025, 2, 1)
+    )
+
+    assert [point.balance for point in report.data_points] == [
+        Decimal("100.00"),
+        Decimal("80.00"),
+        Decimal("80.00"),
+    ]
+
+
+async def test_the_rates_take_one_query(db: AsyncSession, books: Books) -> None:
+    with record_queries(engine_test) as log:
+        await service.get_overview(db, books.user_id, PeriodEnum.year, TODAY)
+
+    # The aggregation, the current balance and the rates of every month.
+    assert len(log.statements) == 3
+
+
+async def test_budgets_count_what_was_spent_in_other_currencies(
+    db: AsyncSession,
+) -> None:
+    euros, kroner, francs = await add_accounts(
+        db, {"EUR": "0.00", "DKK": "0.00", "XAF": "0.00"}
+    )
+    food = Category(name="Comida", icon="x", type="expense")
+    db.add(food)
+    await db.flush()
+    friday, sunday = date(2025, 3, 7), date(2025, 3, 9)
+    db.add_all(
+        [
+            Budget(
+                user_id=euros.user_id,
+                category_id=food.id,
+                amount_limit=Decimal("100.00"),
+                month=3,
+                year=2025,
+            ),
+            ExchangeRate(currency="DKK", rate_date=friday, rate=Decimal("7.5000")),
+            movement(euros, friday, Decimal("-20.00"), food),
+            movement(kroner, sunday, Decimal("-150.00"), food),
+            movement(francs, friday, Decimal("-5000.00"), food),
+        ]
+    )
+    await db.commit()
+
+    summary = await get_monthly_summary(db, euros.user_id, 3, 2025)
+
+    assert summary.total_spent == summary.budgets[0].amount_spent == Decimal("40.00")
+    assert summary.percentage == 40.0
+    assert summary.unconverted_currencies == ["XAF"]
+
+
+async def test_each_movement_comes_with_its_amount_in_euros(
+    client: AsyncClient, db: AsyncSession
+) -> None:
+    euros, kroner, francs = await add_accounts(
+        db, {"EUR": "0.00", "DKK": "0.00", "XAF": "0.00"}
+    )
+    day = date(2025, 3, 7)
+    db.add_all(
+        [
+            ExchangeRate(currency="DKK", rate_date=day, rate=Decimal("7.5000")),
+            movement(euros, day, Decimal("-20.00")),
+            movement(kroner, day, Decimal("-150.00")),
+            movement(francs, day, Decimal("-5000.00")),
+        ]
+    )
+    await db.commit()
+    expected = {"EUR": "-20.00", "DKK": "-20.00", "XAF": "None"}
+
+    listed = await get_transactions(db, euros.user_id)
+    dashboard = await DashboardService(db).get_dashboard(euros.user_id, "EUR")
+    for items in (listed.transactions, dashboard.recent_transactions):
+        assert {item.currency: str(item.amount_eur) for item in items} == expected
+
+    # Also in the answer to a change of category, which replaces the one on screen.
+    id_ = await db.scalar(select(Transaction.id).where(Transaction.currency == "DKK"))
+    token = create_access_token({"sub": str(euros.user_id)})
+    response = await client.patch(
+        f"/api/v1/transactions/{id_}",
+        json={"category_id": None},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["amount"], body["amount_eur"]) == ("-150.00", "-20.00")
+    assert body["account_iban"] == "DK00"

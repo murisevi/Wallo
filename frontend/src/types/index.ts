@@ -35,6 +35,8 @@ export interface AccountSummary {
   /** Decimal serialised as string by FastAPI */
   balance: string | null;
   currency: string;
+  /** Decimal as string, in the dashboard's currency. Null without an exchange rate. */
+  converted_balance: string | null;
 }
 
 /** Matches BankAccountResponse from backend banking/schemas.py */
@@ -57,6 +59,8 @@ export interface Transaction {
   /** Decimal serialised as string — signed: positive = CRDT, negative = DBIT */
   amount: string;
   currency: string;
+  /** The amount in euros at the rate of its day. Null without an exchange rate. */
+  amount_eur: string | null;
   /** ISO 8601 date string */
   date: string;
   value_date: string | null;
@@ -144,6 +148,8 @@ export interface Dashboard {
   investments: InvestmentSummary | null;
   /** Decimal serialised as string */
   net_worth: string;
+  /** Left out of the totals: there is no exchange rate for them. */
+  unconverted_currencies: string[];
 }
 
 export interface BankInstitution {

@@ -267,7 +267,13 @@ async def test_overview_endpoint_cost_and_isolation(
         body = await get(books.user_id, "overview")
     # Authentication, the aggregation and the current balance.
     assert len(log.statements) == 3
-    assert set(body) == {"spending", "income", "income_vs_expenses", "balance"}
+    assert set(body) == {
+        "spending",
+        "income",
+        "income_vs_expenses",
+        "balance",
+        "unconverted_currencies",
+    }
 
     async with TestSessionLocal() as db:
         stranger = User(email="s@example.com", name="S", hashed_password="x")  # noqa: S106

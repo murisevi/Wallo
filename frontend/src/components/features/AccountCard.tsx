@@ -1,7 +1,10 @@
 ﻿import type { AccountSummary } from '@/types';
+import { convertedLabel, formatCurrency } from '@/lib/format';
 
 interface AccountCardProps {
   account: AccountSummary;
+  /** Currency of the totals, shown below the balances held in another one. */
+  mainCurrency: string;
 }
 
 function maskIban(iban: string | null): string {
@@ -9,17 +12,16 @@ function maskIban(iban: string | null): string {
   return `**** ${iban.slice(-4)}`;
 }
 
-export function AccountCard({ account }: AccountCardProps) {
+export function AccountCard({ account, mainCurrency }: AccountCardProps) {
   const balance =
-    account.balance != null
-      ? new Intl.NumberFormat('es-ES', {
-          style: 'currency',
-          currency: account.currency,
-          minimumFractionDigits: 2,
-        }).format(parseFloat(account.balance))
-      : '—';
+    account.balance != null ? formatCurrency(account.balance, account.currency) : '—';
+  const converted = convertedLabel(
+    account.currency,
+    account.converted_balance,
+    mainCurrency,
+  );
 
-  const isPositive = account.balance != null && parseFloat(account.balance) >= 0;
+  const isNegative = account.balance != null && parseFloat(account.balance) < 0;
 
   return (
     <div className="flex flex-col rounded-2xl bg-white p-5 shadow-card-md transition-shadow hover:shadow-card-lg">
@@ -44,11 +46,14 @@ export function AccountCard({ account }: AccountCardProps) {
       {/* Balance */}
       <p
         className={`mt-4 text-2xl font-extrabold tabular-nums ${
-          isPositive ? 'text-[#303333]' : 'text-red-500'
+          isNegative ? 'text-red-500' : 'text-[#303333]'
         }`}
       >
         {balance}
       </p>
+      {converted && (
+        <p className="mt-0.5 text-sm font-medium tabular-nums text-[#5d605f]">{converted}</p>
+      )}
     </div>
   );
 }

@@ -34,7 +34,8 @@ import {
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { queries } from '@/lib/queries';
-import { formatDate as formatWith, numberFormat } from '@/lib/format';
+import { convertedLabel, formatDate as formatWith } from '@/lib/format';
+import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
@@ -127,15 +128,9 @@ function renderCategoryIcon(icon: string | null, className: string) {
   return <CreditCard size={15} className={className} />;
 }
 
-// ─── Euro formatter ──────────────────────────────────────────────────────────
-
-function formatEuro(amount: string, currency: string): string {
-  return numberFormat({
-    style: 'currency',
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Math.abs(parseFloat(amount)));
+/** With the currency, because a bank can hold several under the same IBAN. */
+function accountLabel(iban: string | null, currency: string): string | null {
+  return iban && `·· ${iban.slice(-4)} · ${currency}`;
 }
 
 function formatDate(value: string | null): string {
@@ -360,12 +355,9 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
 
   const formattedDate = formatDate(txn.date);
 
-  const formattedAmount = formatEuro(txn.amount, txn.currency);
-
   const colours = getCategoryColours(txn.category_name, isCredit);
-  const accountDisplay = txn.account_iban
-    ? `·· ${txn.account_iban.slice(-4)}`
-    : '—';
+  const accountDisplay = accountLabel(txn.account_iban, txn.currency) ?? '—';
+  const inEuros = convertedLabel(txn.currency, txn.amount_eur, 'EUR');
   const confidenceLabel =
     txn.confidence_score != null ? `${Math.round(txn.confidence_score * 100)}%` : '—';
   const suggestionLabel = txn.suggested_category_name
@@ -467,11 +459,11 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
 
         {/* Amount */}
         <td
-          className={`py-4 px-4 text-right text-sm font-bold tabular-nums ${
+          className={`whitespace-nowrap py-4 px-4 text-right text-sm font-bold tabular-nums ${
             isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
           }`}
         >
-          {isCredit ? '+ ' : '- '}{formattedAmount}
+          <MovementAmount transaction={txn} />
         </td>
 
         {/* Actions */}
@@ -540,6 +532,7 @@ function TableRow({ txn, onEdit, isExpanded, onToggleExpanded }: TableRowProps) 
                   <DetailItem label="Referencia banco" value={txn.entry_reference} />
                   <DetailItem label="Código banco" value={txn.bank_transaction_code} />
                   <DetailItem label="Moneda" value={txn.currency} />
+                  {inEuros && <DetailItem label="Importe en euros" value={inEuros} />}
                 </dl>
               </div>
             </div>
@@ -894,9 +887,9 @@ export default function TransactionsPage() {
               >
                 <option value="">Todas</option>
                 {(accounts ?? []).map((acc) => {
-                  const label = acc.iban
-                    ? `·· ${acc.iban.slice(-4)}`
-                    : (acc.name ?? acc.id);
+                  const label =
+                    accountLabel(acc.iban, acc.currency) ??
+                    `${acc.name ?? acc.id} · ${acc.currency}`;
                   return (
                     <option key={acc.id} value={acc.id}>
                       {label}

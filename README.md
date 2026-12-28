@@ -16,6 +16,7 @@ charges, view reports, and virtually allocate money to savings goals.
 | Database | PostgreSQL 16 |
 | Cache | Redis 7, optional but included in Docker |
 | Open Banking | Enable Banking |
+| Exchange rates | European Central Bank daily reference rates (no key needed) |
 | Investments | Interactive Brokers Flex Web Service (`ibflex`), Tiingo (optional benchmark) |
 | Local development/deployment | Docker Compose, nginx, pgAdmin (optional) |
 
@@ -155,6 +156,17 @@ IBKR_FLEX_ENVIRONMENT=sandbox
 In `sandbox` mode, Wallo generates a deterministic multi-year portfolio and
 matching benchmark locally without making external requests (any numeric token
 of 10–64 digits and numeric Query ID are accepted).
+
+## Accounts in Several Currencies
+
+Accounts and movements keep their original currency. Totals, budgets and reports
+are in euros, converted with the daily reference rates of the European Central
+Bank: each movement with the rate of its day, or the last one before it on
+weekends and holidays, and each balance with the latest rate.
+
+The backend downloads the rates when it starts and checks for new ones every six
+hours. If the ECB does not answer, it goes on with the stored ones. Money in a
+currency without a rate is left out of the totals, and the app says so.
 
 ## Two Ways to Run It in Docker
 

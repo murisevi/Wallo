@@ -20,6 +20,8 @@ class AccountSummary(BaseModel):
     bank_logo: str | None
     balance: Decimal | None
     currency: str
+    # In the currency of the dashboard. None without a balance or an exchange rate.
+    converted_balance: Decimal | None
 
 
 class DashboardResponse(BaseModel):
@@ -34,3 +36,5 @@ class DashboardResponse(BaseModel):
     active_goal: GoalResponse | None = None
     investments: InvestmentSummary | None = None
     net_worth: Decimal
+    # Without an exchange rate, so their amounts are missing from the totals.
+    unconverted_currencies: list[str]

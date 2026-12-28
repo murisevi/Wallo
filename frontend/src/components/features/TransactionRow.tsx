@@ -1,7 +1,8 @@
 import { CreditCard, TrendingUp } from 'lucide-react';
 import type { Transaction } from '@/types';
 import { CategoryBadge } from './CategoryBadge';
-import { formatDate, numberFormat } from '@/lib/format';
+import { MovementAmount } from './MovementAmount';
+import { formatDate } from '@/lib/format';
 
 interface TransactionRowProps {
   transaction: Transaction;
@@ -9,13 +10,6 @@ interface TransactionRowProps {
 
 export function TransactionRow({ transaction }: TransactionRowProps) {
   const isCredit = transaction.credit_debit_indicator === 'CRDT';
-  const absAmount = Math.abs(parseFloat(transaction.amount));
-
-  const formattedAmount = numberFormat({
-    style: 'currency',
-    currency: transaction.currency,
-    minimumFractionDigits: 2,
-  }).format(absAmount);
 
   const label =
     transaction.description ??
@@ -83,12 +77,11 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
 
       {/* Amount */}
       <span
-        className={`shrink-0 text-sm font-bold tabular-nums ${
+        className={`shrink-0 text-right text-sm font-bold tabular-nums ${
           isCredit ? 'text-[#216c36]' : 'text-red-500'
         }`}
       >
-        {isCredit ? '+ ' : '- '}
-        {formattedAmount}
+        <MovementAmount transaction={transaction} />
       </span>
     </div>
   );

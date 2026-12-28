@@ -28,6 +28,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.categories.seed import seed_default_categories
     from app.config import settings
     from app.database import AsyncSessionLocal
+    from app.exchange_rates.service import run_rate_updates
     from app.investments.benchmark import build_benchmark_provider
     from app.investments.service import build_flex_client
 
@@ -79,18 +80,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Redis unavailable — cache disabled: %s", type(exc).__name__)
         app.state.redis = None
 
-    daily_syncs: asyncio.Task[None] | None = None
+    background = [asyncio.create_task(run_rate_updates(AsyncSessionLocal))]
     if app.state.eb_client is not None and settings.banking_auto_sync:
-        daily_syncs = asyncio.create_task(
-            run_daily_syncs(AsyncSessionLocal, app.state.eb_client, app.state.redis)
+        background.append(
+            asyncio.create_task(
+                run_daily_syncs(AsyncSessionLocal, app.state.eb_client, app.state.redis)
+            )
         )
 
     yield
 
     # Shutdown
-    if daily_syncs is not None:
-        daily_syncs.cancel()
-        await asyncio.gather(daily_syncs, return_exceptions=True)
+    for task in background:
+        task.cancel()
+    await asyncio.gather(*background, return_exceptions=True)
     if getattr(app.state, "eb_client", None) is not None:
         await app.state.eb_client.close()
     await app.state.flex_client.close()

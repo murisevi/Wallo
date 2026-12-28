@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.banking.models import BankAccount, BankConnection
 from app.budgets.models import Category
 from app.categories.seed import NON_SPENDING_CATEGORIES
+from app.exchange_rates.service import converted, load_rates
 from app.reports.schemas import (
     BalanceEvolutionPoint,
     BalanceEvolutionResponse,
@@ -36,6 +37,9 @@ from app.reports.schemas import (
     TimeDataPoint,
 )
 from app.transactions.models import Transaction
+
+# Reports are in euros. Movements in other currencies use the rate of their day.
+_IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date)
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -209,21 +213,6 @@ def _ordered_buckets(
     return result
 
 
-async def _get_current_balance(db: AsyncSession, user_id: uuid.UUID) -> Decimal:
-    """Sum of all active bank account balances for the user."""
-    stmt = (
-        select(func.sum(BankAccount.balance_amount))
-        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-        .where(
-            BankAccount.user_id == user_id,
-            BankConnection.status != "disconnected",
-        )
-    )
-    result = await db.execute(stmt)
-    total = result.scalar()
-    return Decimal(str(total)) if total is not None else Decimal(0)
-
-
 def _in_period(
     stmt: Select[Any], user_id: uuid.UUID, start: date, end: date
 ) -> Select[Any]:
@@ -246,18 +235,20 @@ def _in_period(
 
 @dataclass(frozen=True, slots=True)
 class _BucketTotal:
-    """Totals of one category in one time bucket.
+    """Totals of one category of one account in one time bucket.
 
     ``bucket`` indexes ``_ordered_buckets``; one past the last holds what happened
-    after the period. Amounts are ``None`` when there is no such movement, and the
-    ``first_*`` dates tell which category appeared first, to order equal amounts.
+    after the period. Amounts are ``None`` when there is no such movement, or no
+    exchange rate for it, and the ``first_*`` dates tell which category appeared
+    first, to order equal amounts.
     """
 
     bucket: int
     category: str | None
-    income: Decimal | None
+    account_id: uuid.UUID
+    income: Decimal | None  # In euros, like the expenses
     expenses: Decimal | None
-    settled: Decimal | None  # Net amount up to today
+    settled: Decimal | None  # Net amount up to today, in the currency of the account
     first_income: date | None
     first_expense: date | None
 
@@ -271,7 +262,7 @@ async def _load_totals(
     *,
     until: date | None = None,
 ) -> list[_BucketTotal]:
-    """Aggregate the period by time bucket and category in a single query.
+    """Aggregate the period by time bucket, category and account in a single query.
 
     ``until`` extends the window beyond the period, which the balance needs.
     """
@@ -289,8 +280,9 @@ async def _load_totals(
         select(
             bucket,
             Category.name,
-            func.sum(case((is_income, amount))),
-            func.sum(case((is_expense, -amount))),
+            Transaction.account_id,
+            func.sum(case((is_income, _IN_EUROS))),
+            func.sum(case((is_expense, -_IN_EUROS))),
             func.sum(case((day <= date.today(), amount))),
             func.min(case((is_income, day))),
             func.min(case((is_expense, day))),
@@ -298,7 +290,7 @@ async def _load_totals(
         user_id,
         start,
         max(end, until or end),
-    ).group_by("bucket", Category.name)
+    ).group_by("bucket", Category.name, Transaction.account_id)
     return [_BucketTotal(*row) for row in (await db.execute(stmt)).all()]
 
 
@@ -390,26 +382,17 @@ def _build_income_vs_expenses(
 
 
 def _build_balance_evolution(
-    rows: Sequence[_BucketTotal],
     buckets: list[tuple[str, date]],
-    current_balance: Decimal,
+    start_balance: Decimal,
+    balances: Sequence[Decimal],
     start: date,
     end: date,
 ) -> BalanceEvolutionResponse:
-    """Rebuild the balance of each bucket backwards from the current one."""
+    """``balances`` has the one at the end of each bucket."""
     cent = Decimal("0.01")
-    settled: dict[int, Decimal] = defaultdict(Decimal)
-    for row in rows:
-        settled[row.bucket] += row.settled or Decimal(0)
-
-    # The current balance already reflects everything that happened up to today.
-    start_balance = current_balance - sum(settled.values(), Decimal(0))
-
     data_points: list[BalanceEvolutionPoint] = []
-    running_balance = prev_balance = start_balance
-    for index, (label, bucket_date) in enumerate(buckets):
-        running_balance += settled[index]
-
+    prev_balance = start_balance
+    for (label, bucket_date), running_balance in zip(buckets, balances, strict=True):
         if prev_balance != 0:
             change_pct = float(
                 (running_balance - prev_balance) / abs(prev_balance) * 100
@@ -443,6 +426,71 @@ def _build_balance_evolution(
     )
 
 
+async def _load_balance_evolution(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    rows: Sequence[_BucketTotal],
+    buckets: list[tuple[str, date]],
+    start: date,
+    end: date,
+) -> tuple[BalanceEvolutionResponse, list[str]]:
+    """Rebuild the balance of each bucket backwards from the current one.
+
+    Each account is rebuilt in its own currency, and what it had then is converted
+    with the rate of then. Otherwise, a change in the rate would look like money that
+    was already there. Also returns the currencies left out, for lack of a rate.
+    """
+    stmt = (
+        select(BankAccount.id, BankAccount.currency, BankAccount.balance_amount)
+        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
+        .where(
+            BankAccount.user_id == user_id,
+            BankConnection.status != "disconnected",
+        )
+    )
+    accounts = (await db.execute(stmt)).all()
+    currency_of = {id_: currency for id_, currency, _ in accounts}
+
+    settled: dict[tuple[uuid.UUID, int], Decimal] = defaultdict(Decimal)
+    # The current balance already reflects everything that happened up to today.
+    running = {id_: balance or Decimal(0) for id_, _, balance in accounts}
+    for row in rows:
+        # The user may have disconnected its bank between both queries.
+        if row.settled is not None and row.account_id in running:
+            settled[row.account_id, row.bucket] += row.settled
+            running[row.account_id] -= row.settled
+
+    today = date.today()
+    # Each bucket ends the day before the next one starts.
+    limits = [*(first for _, first in buckets[1:]), end + timedelta(days=1)]
+    opening, *closings = (
+        min(limit - timedelta(days=1), today) for limit in (start, *limits)
+    )
+    rates = await load_rates(db, currency_of.values(), (opening, *closings, today))
+
+    def in_euros(day: date) -> Decimal:
+        amounts = (
+            rates.convert(amount, currency_of[id_], day)
+            for id_, amount in running.items()
+        )
+        return sum((amount for amount in amounts if amount is not None), Decimal(0))
+
+    start_balance = in_euros(opening)
+    balances = []
+    for index, day in enumerate(closings):
+        for id_ in running:
+            running[id_] += settled[id_, index]
+        balances.append(in_euros(day))
+
+    unconverted = {
+        currency
+        for currency in currency_of.values()
+        if rates.convert(Decimal(0), currency, today) is None
+    }
+    evolution = _build_balance_evolution(buckets, start_balance, balances, start, end)
+    return evolution, sorted(unconverted)
+
+
 # ---------------------------------------------------------------------------
 # Public service functions
 # ---------------------------------------------------------------------------
@@ -458,12 +506,15 @@ async def get_overview(
     start, end = _get_date_range(period, ref_date)
     buckets = _ordered_buckets(start, end, period)
     rows = await _load_totals(db, user_id, period, start, end, until=date.today())
-    balance = await _get_current_balance(db, user_id)
+    balance, unconverted = await _load_balance_evolution(
+        db, user_id, rows, buckets, start, end
+    )
     return ReportsOverviewResponse(
         spending=_build_spending(rows, len(buckets)),
         income=_build_income(rows, len(buckets), start, end),
         income_vs_expenses=_build_income_vs_expenses(rows, buckets),
-        balance=_build_balance_evolution(rows, buckets, balance, start, end),
+        balance=balance,
+        unconverted_currencies=unconverted,
     )
 
 
@@ -512,9 +563,9 @@ async def get_balance_evolution(
     """Reconstruct the balance at each time bucket from the current balance."""
     start, end = _get_date_range(period, ref_date)
     rows = await _load_totals(db, user_id, period, start, end, until=date.today())
-    balance = await _get_current_balance(db, user_id)
     buckets = _ordered_buckets(start, end, period)
-    return _build_balance_evolution(rows, buckets, balance, start, end)
+    balance, _ = await _load_balance_evolution(db, user_id, rows, buckets, start, end)
+    return balance
 
 
 async def _load_cashflow(
@@ -531,7 +582,7 @@ async def _load_cashflow(
 
     async def grouped(
         label: ColumnElement[Any], amount: ColumnElement[Any], sign: ColumnElement[bool]
-    ) -> list[tuple[str | None, Decimal, date]]:
+    ) -> list[tuple[str | None, Decimal | None, date]]:
         stmt = _in_period(
             select(
                 label.label("label"), func.sum(amount), func.min(Transaction.date)
@@ -550,10 +601,8 @@ async def _load_cashflow(
         func.nullif(Transaction.description, ""),
         "Ingreso",
     )
-    income_rows = await grouped(payer, Transaction.amount, Transaction.amount > 0)
-    expense_rows = await grouped(
-        Category.name, -Transaction.amount, Transaction.amount < 0
-    )
+    income_rows = await grouped(payer, _IN_EUROS, Transaction.amount > 0)
+    expense_rows = await grouped(Category.name, -_IN_EUROS, Transaction.amount < 0)
     income = _sum_by_label(
         # Truncate long labels for readability
         (name[:37] + "…" if len(name) > 40 else name, total, first)
@@ -637,6 +686,7 @@ async def export_transactions_csv(
             BankAccount.iban,
             Transaction.amount,
             Transaction.currency,
+            _IN_EUROS,
         ).select_from(Transaction),
         user_id,
         start,
@@ -648,10 +698,19 @@ async def export_transactions_csv(
     writer = csv.writer(output)
 
     writer.writerow(
-        ["Fecha", "Concepto", "Categoría", "Cuenta (IBAN)", "Importe", "Moneda"]
+        [
+            "Fecha",
+            "Concepto",
+            "Categoría",
+            "Cuenta (IBAN)",
+            "Importe",
+            "Moneda",
+            "Importe (EUR)",
+        ]
     )
 
-    for day, description, creditor, debtor, category, iban, amount, currency in rows:
+    for row in rows:
+        day, description, creditor, debtor, category, iban, amount, currency, eur = row
         writer.writerow(
             [
                 day.isoformat(),
@@ -660,6 +719,7 @@ async def export_transactions_csv(
                 iban or "—",
                 str(amount),
                 currency,
+                "" if eur is None else str(eur),
             ]
         )
 

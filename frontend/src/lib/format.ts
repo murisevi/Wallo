@@ -17,6 +17,26 @@ export function numberFormat(options: Intl.NumberFormatOptions): Intl.NumberForm
   return format;
 }
 
+/** An amount of money with two decimals, e.g. "75,00 DKK". */
+export function formatCurrency(amount: string | number, currency: string): string {
+  return numberFormat({
+    style: 'currency',
+    currency,
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(amount));
+}
+
+/** What is worth in `currency` something held in another one, e.g. "≈ 10,05 €". */
+export function convertedLabel(
+  held: string,
+  converted: string | number | null,
+  currency: string,
+): string | null {
+  if (held === currency || converted === null) return null;
+  return `≈ ${formatCurrency(converted, currency)}`;
+}
+
 /** How long ago something happened, e.g. "Hace 2h". */
 export function relativeTime(iso: string | null): string {
   if (!iso) return 'Nunca';

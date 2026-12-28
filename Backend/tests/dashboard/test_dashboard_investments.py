@@ -22,6 +22,7 @@ from app.config import settings
 from app.core.crypto import encrypt_secret
 from app.dashboard.service import DashboardService
 from app.database import Base
+from app.exchange_rates.models import ExchangeRate
 from app.investments import sync
 from app.investments.demo import DemoFlexClient
 from app.investments.models import (
@@ -209,10 +210,19 @@ async def test_available_balance_ignores_investments(db: AsyncSession) -> None:
     assert result.investments.day_change_pct is None
 
 
-async def test_other_currency_is_shown_but_not_added(db: AsyncSession) -> None:
+@pytest.mark.parametrize(
+    ("rate", "net_worth", "unconverted"),
+    [("1.2500", "1400.00", []), (None, "1000.00", ["USD"])],
+)
+async def test_net_worth_converts_the_investments(
+    db: AsyncSession, rate: str | None, net_worth: str, unconverted: list[str]
+) -> None:
     user = await _add_user(db, currency="EUR")
     await _add_bank(db, user.id, "1000.00", currency="EUR")
     await _add_investments(db, user.id, [(TODAY, "500.00")], currency="USD")
+    if rate:
+        day = date(2026, 1, 2)
+        db.add(ExchangeRate(currency="USD", rate_date=day, rate=Decimal(rate)))
     await db.commit()
 
     result = await DashboardService(db).get_dashboard(user.id, "EUR")
@@ -220,7 +230,8 @@ async def test_other_currency_is_shown_but_not_added(db: AsyncSession) -> None:
     assert result.investments is not None
     assert result.investments.value == Decimal("500.00")
     assert result.investments.currency == "USD"
-    assert result.net_worth == Decimal("1000.00")
+    assert result.net_worth == Decimal(net_worth)
+    assert result.unconverted_currencies == unconverted
 
 
 async def test_without_connection_net_worth_is_the_bank_total(
