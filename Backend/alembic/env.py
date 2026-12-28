@@ -20,6 +20,7 @@ from app.banking.models import (  # noqa: F401
 from app.budgets.models import Budget  # noqa: F401
 from app.categories.models import Category, CategoryCorrection  # noqa: F401
 from app.categories.merchant_mapping import MerchantMapping  # noqa: F401
+from app.exchange_rates.models import ExchangeRate  # noqa: F401
 from app.goals.models import GoalContribution, SavingsGoal  # noqa: F401
 from app.investments.models import (  # noqa: F401
     BenchmarkPrice,
