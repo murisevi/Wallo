@@ -14,8 +14,14 @@ export function useRecurringCharges() {
   return useQuery(queries.recurringCharges());
 }
 
-export function useRecurringList(params: RecurringListParams = { include_ended: true }) {
-  return useQuery(queries.recurringList(params));
+export function useRecurringList(
+  params: RecurringListParams = { include_ended: true },
+  enabled = true,
+) {
+  return useQuery({
+    ...queries.recurringList(params),
+    enabled,
+  });
 }
 
 export function useRecurringDetail(id: string | null) {
@@ -112,6 +118,11 @@ export function useRecurringChargeActions() {
     onSuccess,
   });
 
+  const dismissColdStartHint = useMutation({
+    mutationFn: (txnId: string) => recurringApi.dismissColdStartHint(txnId),
+    onSuccess,
+  });
+
   return {
     create,
     update,
@@ -126,5 +137,6 @@ export function useRecurringChargeActions() {
     unlinkOccurrence,
     merge,
     remove,
+    dismissColdStartHint,
   };
 }

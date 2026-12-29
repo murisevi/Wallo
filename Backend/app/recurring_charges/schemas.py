@@ -253,3 +253,16 @@ class RecurringMergeRequest(BaseModel):
 
 class LinkTransactionRequest(BaseModel):
     transaction_id: uuid.UUID
+
+
+class ColdStartHintResponse(BaseModel):
+    txn_id: uuid.UUID
+    date: date
+    merchant_key: str
+    display_name: str
+    direction: DirectionLiteral
+    amount: Decimal
+    currency: str
+    reason: str
+    account_id: uuid.UUID
+    bank_name: str

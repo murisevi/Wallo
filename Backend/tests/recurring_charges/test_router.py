@@ -612,3 +612,158 @@ async def test_merge_link_unlink_resume_and_idor(
             json={"transaction_id": str(t3)},
         )
     ).status_code == 404
+
+
+async def test_cold_start_hints_dismiss_and_manual_link_persistence(
+    api: AsyncClient, sessions: Sessions, user: BankUser
+) -> None:
+    other = await shared._create_bank_user(sessions)
+    today = date.today()
+    async with sessions() as db:
+        conn = BankConnection(
+            user_id=user.id,
+            bank_name="Danske",
+            bank_country="DK",
+            session_id=str(uuid.uuid4()),
+            status="active",
+        )
+        db.add(conn)
+        await db.flush()
+        acc = BankAccount(
+            connection_id=conn.id,
+            user_id=user.id,
+            external_uid=str(uuid.uuid4()),
+            iban="DK5000400440116243",
+            name="Cuenta DK",
+            currency="EUR",
+            balance_amount=Decimal("2000.00"),
+        )
+        db.add(acc)
+        await db.flush()
+
+        t_stdo = Transaction(
+            account_id=acc.id,
+            user_id=user.id,
+            amount=Decimal("-650.00"),
+            currency="EUR",
+            date=today - timedelta(days=4),
+            credit_debit_indicator="DBIT",
+            description="Monthly Rent",
+            creditor_name="Landlord Trust",
+            bank_transaction_code="PMNT-ICDT-STDO",
+            status="BOOK",
+        )
+        t_plan = Transaction(
+            account_id=acc.id,
+            user_id=user.id,
+            amount=Decimal("-6.49"),
+            currency="EUR",
+            date=today - timedelta(days=2),
+            credit_debit_indicator="DBIT",
+            description="Gold Repricing 2 plan fee",
+            bank_transaction_code="CHARGE",
+            status="BOOK",
+        )
+        t_retail = Transaction(
+            account_id=acc.id,
+            user_id=user.id,
+            amount=Decimal("-45.00"),
+            currency="EUR",
+            date=today - timedelta(days=3),
+            credit_debit_indicator="DBIT",
+            description="Zara Store",
+            creditor_name="Zara Store",
+            merchant_category_code="5651",
+            bank_transaction_code="CARD_PAYMENT",
+            status="BOOK",
+        )
+        t_weird_desc = Transaction(
+            account_id=acc.id,
+            user_id=user.id,
+            amount=Decimal("-650.00"),
+            currency="EUR",
+            date=today - timedelta(days=34),
+            credit_debit_indicator="DBIT",
+            description="TOTALLY DIFFERENT DESCRIPTOR 991",
+            status="BOOK",
+        )
+        db.add_all([t_stdo, t_plan, t_retail, t_weird_desc])
+        await db.commit()
+        stdo_id, plan_id, weird_id = t_stdo.id, t_plan.id, t_weird_desc.id
+
+    # Cold-start returns STDO and plan fee, never retail
+    hints_resp = await api.get(
+        "/api/v1/recurring-charges/cold-start-hints", headers=user.headers
+    )
+    assert hints_resp.status_code == 200
+    hint_ids = {h["txn_id"] for h in hints_resp.json()}
+    assert str(stdo_id) in hint_ids
+    assert str(plan_id) in hint_ids
+    assert len(hint_ids) == 2
+
+    # Foreign user cannot dismiss User A's hint (IDOR 404)
+    assert (
+        await api.post(
+            f"/api/v1/recurring-charges/cold-start-hints/{plan_id}/dismiss",
+            headers=other.headers,
+        )
+    ).status_code == 404
+
+    # Dismissing plan fee removes it permanently from cold-start hints
+    assert (
+        await api.post(
+            f"/api/v1/recurring-charges/cold-start-hints/{plan_id}/dismiss",
+            headers=user.headers,
+        )
+    ).status_code == 204
+    hints_after = (
+        await api.get(
+            "/api/v1/recurring-charges/cold-start-hints", headers=user.headers
+        )
+    ).json()
+    assert [h["txn_id"] for h in hints_after] == [str(stdo_id)]
+
+    # Follow STDO as recurring via seed_transaction_id, then link weird_desc manually
+    created = (
+        await api.post(
+            "/api/v1/recurring-charges/",
+            headers=user.headers,
+            json={
+                "display_name": "Alquiler",
+                "amount": "650.00",
+                "currency": "EUR",
+                "direction": "DBIT",
+                "periodicity": "MONTHLY",
+                "next_predicted_date": (today + timedelta(days=26)).isoformat(),
+                "seed_transaction_id": str(stdo_id),
+            },
+        )
+    ).json()
+    assert (
+        await api.get(
+            "/api/v1/recurring-charges/cold-start-hints", headers=user.headers
+        )
+    ).json() == []
+
+    # Link transaction with totally different descriptor -> survives detect_and_upsert!
+    linked = await api.post(
+        f"/api/v1/recurring-charges/{created['id']}/occurrences",
+        headers=user.headers,
+        json={"transaction_id": str(weird_id)},
+    )
+    assert linked.status_code == 200
+    assert len(linked.json()["occurrences"]) == 2
+
+    async with sessions() as db:
+        await svc.detect_and_upsert(db, user.id, as_of=today)
+        await db.commit()
+
+    after_sync = (
+        await api.get(
+            f"/api/v1/recurring-charges/{created['id']}", headers=user.headers
+        )
+    ).json()
+    assert {o["transaction_id"] for o in after_sync["occurrences"]} == {
+        str(stdo_id),
+        str(weird_id),
+    }

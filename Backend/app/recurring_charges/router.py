@@ -11,6 +11,7 @@ from app.core.cache import commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
 from app.recurring_charges import service as svc
 from app.recurring_charges.schemas import (
+    ColdStartHintResponse,
     LinkTransactionRequest,
     RecurringChargeResponse,
     RecurringCreateRequest,
@@ -73,6 +74,31 @@ async def get_upcoming_recurring(
         current_user.currency,
         days=days,
     )
+
+
+@router.get("/cold-start-hints", response_model=list[ColdStartHintResponse])
+async def list_cold_start_hints(
+    current_user: CurrentUser,
+    db: DbSession,
+) -> list[ColdStartHintResponse]:
+    """Return up to 5 optional 1-occurrence hard-signal cold-start hints."""
+    return await svc.get_cold_start_hints(db, current_user.id, limit=5)
+
+
+@router.post(
+    "/cold-start-hints/{txn_id}/dismiss",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+)
+async def dismiss_cold_start_hint(
+    txn_id: uuid.UUID,
+    current_user: CurrentUser,
+    db: DbSession,
+    redis: RedisClient,
+) -> None:
+    """Ignore a 1-occurrence cold-start hint so it does not resurface."""
+    if await svc.dismiss_cold_start_hint(db, current_user.id, txn_id):
+        await commit_and_invalidate_dashboard(db, redis, current_user.id)
 
 
 @router.post("/merge", response_model=RecurringDetailResponse)

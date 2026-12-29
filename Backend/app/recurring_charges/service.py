@@ -22,10 +22,12 @@ from app.core.logging_utils import mask_iban, opaque_ref
 from app.exchange_rates.models import ExchangeRate
 from app.exchange_rates.service import Rates, load_rates
 from app.recurring_charges.detector import (
+    ColdStartHint,
     DetectedSeries,
     FxTable,
     apply_lifecycle_status,
     compute_next_date_from_rule,
+    detect_cold_start_hints,
     detect_option_c,
     last_day_of_month,
     lifecycle_thresholds,
@@ -38,6 +40,7 @@ from app.recurring_charges.normalization import (
     normalize_merchant_query,
 )
 from app.recurring_charges.schemas import (
+    ColdStartHintResponse,
     RecurringChargeResponse,
     RecurringCreateRequest,
     RecurringDetailResponse,
@@ -1890,5 +1893,203 @@ async def delete(db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID) -> 
         await db.delete(rc)
     else:
         rc.status = "rejected"
+    await db.flush()
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Step 6: Assisted 1-occurrence cold-start hints
+# ---------------------------------------------------------------------------
+
+
+def _build_cold_start_hints(
+    txns: list[Txn],
+    linked_txn_ids: set[str],
+    existing_keys: set[tuple[str, str]],
+    limit: int,
+) -> list[ColdStartHint]:
+    raw_hints = detect_cold_start_hints(txns, linked_txn_ids, limit=limit * 4)
+    filtered = [
+        h for h in raw_hints if (h.merchant_key, h.direction) not in existing_keys
+    ]
+    return filtered[:limit]
+
+
+async def get_cold_start_hints(
+    db: AsyncSession, user_id: uuid.UUID, *, limit: int = 5
+) -> list[ColdStartHintResponse]:
+    """Return up to ``limit`` 1-occurrence high-signal hints respecting dismissals."""
+    raw_rows = (
+        await db.execute(
+            select(
+                Transaction.id,
+                Transaction.account_id,
+                BankConnection.bank_name,
+                BankConnection.status,
+                Transaction.date,
+                Transaction.value_date,
+                Transaction.amount,
+                Transaction.currency,
+                Transaction.credit_debit_indicator,
+                Transaction.status,
+                Transaction.description,
+                Transaction.creditor_name,
+                Transaction.debtor_name,
+                Transaction.bank_transaction_code,
+                Transaction.merchant_category_code,
+                Transaction.category_id,
+                Category.name,
+            )
+            .join(BankAccount, Transaction.account_id == BankAccount.id)
+            .join(BankConnection, BankAccount.connection_id == BankConnection.id)
+            .outerjoin(Category, Transaction.category_id == Category.id)
+            .where(
+                Transaction.user_id == user_id,
+                Transaction.status == "BOOK",
+                Transaction.amount != 0,
+                ~is_transfer(),
+                BankConnection.status != "disconnected",
+            )
+        )
+    ).all()
+    if not raw_rows:
+        return []
+
+    txns: list[Txn] = [
+        Txn(
+            id=str(row[0]),
+            account_id=str(row[1]),
+            bank_name=row[2],
+            connection_status=row[3],
+            date=row[4],
+            value_date=row[5],
+            amount=row[6],
+            currency=row[7],
+            direction="CRDT" if row[8] == "CRDT" else "DBIT",
+            status=row[9],
+            description=row[10],
+            creditor_name=row[11],
+            debtor_name=row[12],
+            bank_transaction_code=row[13],
+            merchant_category_code=row[14],
+            category_id=str(row[15]) if row[15] is not None else None,
+            category_name=row[16],
+        )
+        for row in raw_rows
+    ]
+
+    linked_ids = {
+        str(tid)
+        for tid in (
+            await db.scalars(
+                select(RecurringOccurrence.transaction_id).where(
+                    RecurringOccurrence.user_id == user_id
+                )
+            )
+        ).all()
+    }
+    existing_keys = {
+        (mk, direction)
+        for mk, direction in (
+            await db.execute(
+                select(
+                    RecurringCharge.merchant_key,
+                    RecurringCharge.direction,
+                ).where(RecurringCharge.user_id == user_id)
+            )
+        ).all()
+    }
+
+    hints = await asyncio.to_thread(
+        _build_cold_start_hints, txns, linked_ids, existing_keys, limit
+    )
+    return [
+        ColdStartHintResponse(
+            txn_id=uuid.UUID(h.txn_id),
+            date=h.date,
+            merchant_key=h.merchant_key,
+            display_name=h.display_name,
+            direction=h.direction,
+            amount=h.amount,
+            currency=h.currency,
+            reason=h.reason,
+            account_id=uuid.UUID(h.account_id),
+            bank_name=h.bank_name,
+        )
+        for h in hints
+    ]
+
+
+async def dismiss_cold_start_hint(
+    db: AsyncSession, user_id: uuid.UUID, txn_id: uuid.UUID
+) -> bool:
+    """Persist dismissal of a 1-occurrence cold-start hint so it does not reappear."""
+    txn = await db.scalar(
+        select(Transaction).where(
+            Transaction.id == txn_id,
+            Transaction.user_id == user_id,
+        )
+    )
+    if txn is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transaction not found",
+        )
+
+    direction: Direction = "CRDT" if txn.credit_debit_indicator == "CRDT" else "DBIT"
+    dummy = Txn(
+        id=str(txn.id),
+        account_id=str(txn.account_id),
+        bank_name="",
+        connection_status="active",
+        date=txn.date,
+        value_date=txn.value_date,
+        amount=txn.amount,
+        currency=txn.currency,
+        direction=direction,
+        status=txn.status,
+        description=txn.description,
+        creditor_name=txn.creditor_name,
+        debtor_name=txn.debtor_name,
+        bank_transaction_code=txn.bank_transaction_code,
+    )
+    mk, disp = extract_counterparty(dummy, use_brand_aliases=True)
+    mk = (mk or (txn.description or "UNKNOWN").upper().strip())[:120]
+    disp = (disp or txn.description or mk)[:200]
+
+    existing = await db.scalar(
+        select(RecurringCharge.id).where(
+            RecurringCharge.user_id == user_id,
+            RecurringCharge.merchant_key == mk,
+            RecurringCharge.direction == direction,
+            RecurringCharge.status == "rejected",
+        )
+    )
+    if existing is not None:
+        return True
+
+    amt = abs(txn.amount).quantize(_CENT, ROUND_HALF_UP)
+    db.add(
+        RecurringCharge(
+            user_id=user_id,
+            series_key=f"HINT|{txn.id}",
+            merchant_key=mk,
+            display_name=disp,
+            direction=direction,
+            source="auto",
+            amount=amt,
+            amount_min=amt,
+            amount_max=amt,
+            currency=txn.currency,
+            periodicity="MONTHLY",
+            status="rejected",
+            user_confirmed=False,
+            confidence=0.4,
+            occurrence_count=1,
+            first_seen_date=txn.date,
+            last_seen_date=txn.date,
+            next_predicted_date=txn.date,
+        )
+    )
     await db.flush()
     return True

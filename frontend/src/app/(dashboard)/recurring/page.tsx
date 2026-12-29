@@ -4,24 +4,33 @@ import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Calendar,
+  ChevronDown,
+  ChevronUp,
   List,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
 import {
   useRecurringChargeActions,
+  useRecurringColdStartHints,
   useRecurringList,
 } from '@/hooks/useRecurringCharges';
 import { RecurringCalendar } from '@/components/features/recurring/RecurringCalendar';
-import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
+import {
+  RecurringCreateModal,
+  type RecurringCreateInitialValues,
+} from '@/components/features/recurring/RecurringCreateModal';
 import { RecurringDetailDrawer } from '@/components/features/recurring/RecurringDetailDrawer';
 import { RecurringList } from '@/components/features/recurring/RecurringList';
 import { RecurringReviewQueue } from '@/components/features/recurring/RecurringReviewQueue';
 import { RecurringSummaryCards } from '@/components/features/recurring/RecurringSummaryCards';
+import { formatCurrency, formatDate, parseLocalDate } from '@/lib/format';
+import { signalLabel, suggestNextDate } from '@/lib/recurring';
 import RecurringLoading from './loading';
 
 type TabKey = 'active' | 'suggested' | 'archive';
@@ -55,11 +64,16 @@ function RecurringContent() {
 
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [showCreate, setShowCreate] = useState(false);
+  const [createInitial, setCreateInitial] = useState<
+    RecurringCreateInitialValues | undefined
+  >(undefined);
+  const [hintsOpen, setHintsOpen] = useState(false);
   const [toast, setToast] = useState<UndoToastState | null>(null);
 
   const { data, isLoading, isError, refetch } = useRecurringList({
     include_ended: true,
   });
+  const { data: coldStartHints } = useRecurringColdStartHints(tab === 'suggested');
   const { data: dashboard } = useDashboard();
   const actions = useRecurringChargeActions();
 
@@ -130,7 +144,10 @@ function RecurringContent() {
 
         <button
           type="button"
-          onClick={() => setShowCreate(true)}
+          onClick={() => {
+            setCreateInitial(undefined);
+            setShowCreate(true);
+          }}
           className="inline-flex items-center justify-center gap-2 self-start rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-90"
         >
           <Plus size={16} />
@@ -241,23 +258,139 @@ function RecurringContent() {
         ))}
 
       {tab === 'suggested' && (
-        <RecurringReviewQueue
-          items={suggestedItems}
-          mainCurrency={mainCurrency}
-          isBusy={actions.confirm.isPending || actions.reject.isPending}
-          onConfirm={(charge) =>
-            actions.confirm.mutate(charge.id, {
-              onSuccess: () => notify(`«${charge.display_name}» confirmado`),
-            })
-          }
-          onReject={(charge) =>
-            actions.reject.mutate(charge.id, {
-              onSuccess: () =>
-                notify(`«${charge.display_name}» descartado`, charge.id),
-            })
-          }
-          onInspect={(charge) => setSelectedId(charge.id)}
-        />
+        <div className="space-y-6">
+          <RecurringReviewQueue
+            items={suggestedItems}
+            mainCurrency={mainCurrency}
+            isBusy={actions.confirm.isPending || actions.reject.isPending}
+            onConfirm={(charge) =>
+              actions.confirm.mutate(charge.id, {
+                onSuccess: () => notify(`«${charge.display_name}» confirmado`),
+              })
+            }
+            onReject={(charge) =>
+              actions.reject.mutate(charge.id, {
+                onSuccess: () =>
+                  notify(`«${charge.display_name}» descartado`, charge.id),
+              })
+            }
+            onInspect={(charge) => setSelectedId(charge.id)}
+          />
+
+          {/* Optional collapsible section for 1-occurrence hard banking signals */}
+          {coldStartHints && coldStartHints.length > 0 && (
+            <section className="rounded-2xl bg-white shadow-card-md overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setHintsOpen((open) => !open)}
+                aria-expanded={hintsOpen}
+                className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-[#faf9f8]"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#e8f0f8] text-[#0060ad]">
+                    <Sparkles size={15} />
+                  </div>
+                  <div>
+                    <p className="text-sm font-bold text-[#303333]">
+                      Detectados por tipo de operación (1 solo movimiento)
+                    </p>
+                    <p className="text-xs text-[#5d605f]">
+                      {coldStartHints.length}{' '}
+                      {coldStartHints.length === 1
+                        ? 'sugerencia con señal bancaria directa'
+                        : 'sugerencias con señal bancaria directa'}
+                    </p>
+                  </div>
+                </div>
+                {hintsOpen ? (
+                  <ChevronUp size={16} className="text-[#5d605f]" />
+                ) : (
+                  <ChevronDown size={16} className="text-[#5d605f]" />
+                )}
+              </button>
+
+              {hintsOpen && (
+                <div className="divide-y divide-[#f3f4f3] border-t border-[#f3f4f3]">
+                  {coldStartHints.map((hint) => {
+                    const isCredit = hint.direction === 'CRDT';
+                    return (
+                      <div
+                        key={hint.txn_id}
+                        className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-[#303333]">
+                              {hint.display_name}
+                            </span>
+                            <span className="rounded-md bg-[#e8f0f8] px-2 py-0.5 text-[10px] font-semibold text-[#0060ad]">
+                              {signalLabel(hint.reason)}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-[#5d605f]">
+                            {formatDate(parseLocalDate(hint.date), {
+                              day: 'numeric',
+                              month: 'short',
+                              year: 'numeric',
+                            })}
+                            {' · '}
+                            {hint.bank_name}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                          <span
+                            className={`mr-2 text-sm font-extrabold tabular-nums ${
+                              isCredit ? 'text-[#1a6b3c]' : 'text-[#303333]'
+                            }`}
+                          >
+                            {isCredit ? '+' : ''}
+                            {formatCurrency(hint.amount, hint.currency)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCreateInitial({
+                                display_name: hint.display_name,
+                                amount: hint.amount,
+                                currency: hint.currency,
+                                direction: hint.direction,
+                                periodicity: 'MONTHLY',
+                                next_predicted_date: suggestNextDate(
+                                  hint.date,
+                                  'MONTHLY',
+                                ),
+                                account_id: hint.account_id,
+                                seed_transaction_id: hint.txn_id,
+                              });
+                              setShowCreate(true);
+                            }}
+                            className="rounded-xl bg-[#1a6b3c] px-3.5 py-1.5 text-xs font-bold text-white hover:opacity-90"
+                          >
+                            Seguir como recurrente
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actions.dismissColdStartHint.isPending}
+                            onClick={() =>
+                              actions.dismissColdStartHint.mutate(hint.txn_id, {
+                                onSuccess: () =>
+                                  notify(`Sugerencia «${hint.display_name}» ignorada`),
+                              })
+                            }
+                            className="rounded-xl bg-[#f3f4f3] px-3 py-1.5 text-xs font-semibold text-[#5d605f] hover:bg-[#edeeed]"
+                          >
+                            Ignorar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
       )}
 
       {tab === 'archive' && (
@@ -290,7 +423,11 @@ function RecurringContent() {
       {showCreate && (
         <RecurringCreateModal
           defaultCurrency={mainCurrency}
-          onClose={() => setShowCreate(false)}
+          initialValues={createInitial}
+          onClose={() => {
+            setShowCreate(false);
+            setCreateInitial(undefined);
+          }}
           onCreated={(msg) => notify(msg)}
         />
       )}

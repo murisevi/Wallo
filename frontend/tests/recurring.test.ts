@@ -4,6 +4,7 @@ import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
 import {
+  buildSeedCreateValues,
   overdueDays,
   periodicityLabel,
   projectMonthEvents,
@@ -11,6 +12,7 @@ import {
   recentPriceChangePct,
   signalLabel,
   statusLabel,
+  suggestNextDate,
 } from '@/lib/recurring';
 import type { RecurringCharge } from '@/types/recurring';
 
@@ -141,4 +143,27 @@ it('invalidating recurringCharges marks recurring, dashboard, and transactions s
     assert.equal(client.getQueryState(key)?.isInvalidated, true);
   }
   client.clear();
+});
+
+it('builds pre-filled recurring creation values from a seed transaction', () => {
+  assert.equal(suggestNextDate('2026-01-31', 'MONTHLY'), '2026-02-28');
+  assert.equal(suggestNextDate('2026-05-10', 'ANNUAL'), '2027-05-10');
+
+  const seed = buildSeedCreateValues({
+    id: 'txn-99',
+    account_id: 'acc-1',
+    date: '2026-05-15',
+    amount: '-180.00',
+    currency: 'EUR',
+    credit_debit_indicator: 'DBIT',
+    creditor_name: 'Seguros Hogar SA',
+    debtor_name: null,
+    description: 'RECIBO SEGUROS HOGAR',
+    category_id: 'cat-1',
+  });
+  assert.equal(seed.display_name, 'Seguros Hogar SA');
+  assert.equal(seed.amount, '180.00');
+  assert.equal(seed.direction, 'DBIT');
+  assert.equal(seed.next_predicted_date, '2026-06-15');
+  assert.equal(seed.seed_transaction_id, 'txn-99');
 });

@@ -117,6 +117,45 @@ export function toIsoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Suggest next expected ISO date after ``dateIso`` for a given periodicity. */
+export function suggestNextDate(
+  dateIso: string,
+  periodicity: RecurringPeriodicity = 'MONTHLY',
+): string {
+  return toIsoDate(advanceDate(parseLocalDate(dateIso), periodicity));
+}
+
+/** Pre-filled defaults for creating a manual recurring series from a transaction. */
+export function buildSeedCreateValues(txn: {
+  id: string;
+  account_id: string;
+  date: string;
+  amount: string;
+  currency: string;
+  credit_debit_indicator: 'CRDT' | 'DBIT';
+  creditor_name: string | null;
+  debtor_name: string | null;
+  description: string | null;
+  category_id: string | null;
+}) {
+  const rawName =
+    (txn.credit_debit_indicator === 'CRDT' ? txn.debtor_name : txn.creditor_name) ||
+    txn.description ||
+    'Recurrente';
+  const absAmount = Math.abs(parseFloat(txn.amount));
+  return {
+    display_name: rawName.trim().slice(0, 80),
+    amount: Number.isFinite(absAmount) ? absAmount.toFixed(2) : '0.00',
+    currency: txn.currency,
+    direction: txn.credit_debit_indicator,
+    periodicity: 'MONTHLY' as RecurringPeriodicity,
+    next_predicted_date: suggestNextDate(txn.date, 'MONTHLY'),
+    category_id: txn.category_id,
+    account_id: txn.account_id,
+    seed_transaction_id: txn.id,
+  };
+}
+
 export type CalendarEventState = 'paid' | 'paid_changed' | 'upcoming' | 'overdue';
 
 export interface CalendarDayEvent {

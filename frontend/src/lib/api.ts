@@ -501,6 +501,10 @@ export const recurringApi = {
   coldStartHints(options?: GetOptions): Promise<ColdStartHint[]> {
     return api.get<ColdStartHint[]>('/recurring-charges/cold-start-hints', options);
   },
+
+  dismissColdStartHint(txnId: string): Promise<void> {
+    return api.post<void>(`/recurring-charges/cold-start-hints/${txnId}/dismiss`);
+  },
 };
 
 // ─── Goals endpoints ─────────────────────────────────────────────────────────
