@@ -3,9 +3,11 @@
  */
 import { parseLocalDate } from '@/lib/format';
 import type {
+  RecurringAnchorType,
   RecurringCharge,
   RecurringPeriodicity,
   RecurringStatus,
+  RecurringUpdatePayload,
 } from '@/types/recurring';
 
 export const PERIODICITY_LABELS: Record<RecurringPeriodicity, string> = {
@@ -154,6 +156,70 @@ export function buildSeedCreateValues(txn: {
     account_id: txn.account_id,
     seed_transaction_id: txn.id,
   };
+}
+
+/** What the panel lets the user edit, as its inputs hold it. */
+export interface RecurringEditForm {
+  display_name: string;
+  amount: string;
+  periodicity: RecurringPeriodicity;
+  next_predicted_date: string;
+  anchor_type: RecurringAnchorType;
+  category_id: string;
+  contract_end_date: string;
+  notes: string;
+}
+
+export function recurringEditForm(charge: RecurringCharge): RecurringEditForm {
+  return {
+    display_name: charge.display_name,
+    amount: charge.amount,
+    periodicity: charge.periodicity,
+    next_predicted_date: charge.next_predicted_date,
+    anchor_type: charge.anchor_type,
+    category_id: charge.category_id ?? '',
+    contract_end_date: charge.contract_end_date ?? '',
+    notes: charge.notes ?? '',
+  };
+}
+
+/**
+ * Only what the user changed: the server stops updating from the bank every field it
+ * receives. The day of the charge is not sent because the server takes it from the date.
+ */
+export function buildRecurringUpdate(
+  before: RecurringEditForm,
+  form: RecurringEditForm,
+): RecurringUpdatePayload {
+  const payload: RecurringUpdatePayload = {};
+  const name = form.display_name.trim();
+  const notes = form.notes.trim();
+  if (name !== before.display_name) payload.display_name = name;
+  if (Number(form.amount) !== Number(before.amount)) payload.amount = form.amount;
+  if (form.periodicity !== before.periodicity) payload.periodicity = form.periodicity;
+  if (form.next_predicted_date !== before.next_predicted_date) {
+    payload.next_predicted_date = form.next_predicted_date;
+  }
+  if (form.anchor_type !== before.anchor_type) payload.anchor_type = form.anchor_type;
+  if (form.category_id !== before.category_id) payload.category_id = form.category_id || null;
+  if (form.contract_end_date !== before.contract_end_date) {
+    payload.contract_end_date = form.contract_end_date || null;
+  }
+  if (notes !== before.notes.trim()) payload.notes = notes || null;
+  return payload;
+}
+
+/** Series in use that can receive the payments of this one. */
+export function mergeCandidates(
+  charge: Pick<RecurringCharge, 'id' | 'direction'>,
+  series: RecurringCharge[],
+): RecurringCharge[] {
+  return series.filter(
+    (s) =>
+      s.id !== charge.id &&
+      s.direction === charge.direction &&
+      (s.status === 'active' || s.status === 'overdue' || s.status === 'suggested'),
+  );
 }
 
 export type CalendarEventState = 'paid' | 'paid_changed' | 'upcoming' | 'overdue';

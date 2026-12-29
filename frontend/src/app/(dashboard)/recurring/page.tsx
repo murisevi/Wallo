@@ -36,8 +36,9 @@ import RecurringLoading from './loading';
 type TabKey = 'active' | 'suggested' | 'archive';
 type ViewMode = 'list' | 'calendar';
 
-interface UndoToastState {
+interface ToastState {
   message: string;
+  isError?: boolean;
   undoChargeId?: string;
 }
 
@@ -68,7 +69,7 @@ function RecurringContent() {
     RecurringCreateInitialValues | undefined
   >(undefined);
   const [hintsOpen, setHintsOpen] = useState(false);
-  const [toast, setToast] = useState<UndoToastState | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const { data, isLoading, isError, refetch } = useRecurringList({
     include_ended: true,
@@ -87,12 +88,16 @@ function RecurringContent() {
     setToast({ message, undoChargeId });
   }
 
+  const onError = (err: Error) =>
+    setToast({ message: err.message || 'No se pudo guardar el cambio.', isError: true });
+
   function handleUndo() {
     if (!toast?.undoChargeId) return;
     const id = toast.undoChargeId;
     setToast(null);
     actions.resume.mutate(id, {
       onSuccess: () => notify('Acción deshecha'),
+      onError,
     });
   }
 
@@ -266,12 +271,14 @@ function RecurringContent() {
             onConfirm={(charge) =>
               actions.confirm.mutate(charge.id, {
                 onSuccess: () => notify(`«${charge.display_name}» confirmado`),
+                onError,
               })
             }
             onReject={(charge) =>
               actions.reject.mutate(charge.id, {
                 onSuccess: () =>
                   notify(`«${charge.display_name}» descartado`, charge.id),
+                onError,
               })
             }
             onInspect={(charge) => setSelectedId(charge.id)}
@@ -376,9 +383,10 @@ function RecurringContent() {
                               actions.dismissColdStartHint.mutate(hint.txn_id, {
                                 onSuccess: () =>
                                   notify(`Sugerencia «${hint.display_name}» ignorada`),
+                                onError,
                               })
                             }
-                            className="rounded-xl bg-[#f3f4f3] px-3 py-1.5 text-xs font-semibold text-[#5d605f] hover:bg-[#edeeed]"
+                            className="rounded-xl bg-[#f3f4f3] px-3 py-1.5 text-xs font-semibold text-[#5d605f] hover:bg-[#edeeed] disabled:opacity-50"
                           >
                             Ignorar
                           </button>
@@ -403,6 +411,7 @@ function RecurringContent() {
           onResume={(charge) =>
             actions.resume.mutate(charge.id, {
               onSuccess: () => notify(`«${charge.display_name}» reactivado`),
+              onError,
             })
           }
         />
@@ -411,6 +420,7 @@ function RecurringContent() {
       {/* Detail Drawer */}
       {selectedId && (
         <RecurringDetailDrawer
+          key={selectedId}
           chargeId={selectedId}
           mainCurrency={mainCurrency}
           allSeries={data.items}
@@ -435,8 +445,10 @@ function RecurringContent() {
       {/* Toast with 6-second Undo */}
       {toast && (
         <div
-          role="status"
-          className="fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-2xl bg-[#1a3a1a] px-5 py-3.5 text-sm font-medium text-white shadow-lg"
+          role={toast.isError ? 'alert' : 'status'}
+          className={`fixed bottom-6 left-6 right-6 z-50 flex items-center gap-3 rounded-2xl px-5 py-3.5 text-sm font-medium text-white shadow-lg sm:left-auto ${
+            toast.isError ? 'bg-red-700' : 'bg-[#1a3a1a]'
+          }`}
         >
           <span>{toast.message}</span>
           {toast.undoChargeId && (

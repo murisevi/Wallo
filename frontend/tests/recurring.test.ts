@@ -4,12 +4,15 @@ import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
 import {
+  buildRecurringUpdate,
   buildSeedCreateValues,
+  mergeCandidates,
   overdueDays,
   periodicityLabel,
   projectMonthEvents,
   projectedMonthEndBalance,
   recentPriceChangePct,
+  recurringEditForm,
   signalLabel,
   statusLabel,
   suggestNextDate,
@@ -142,6 +145,61 @@ it('invalidating recurringCharges marks recurring, dashboard, and transactions s
   for (const key of keys) {
     assert.equal(client.getQueryState(key)?.isInvalidated, true);
   }
+  client.clear();
+});
+
+it('sends only the fields that the user changed', () => {
+  const before = recurringEditForm(sampleCharge({ amount: '15.9900', category_id: 'cat-1' }));
+  assert.deepEqual(buildRecurringUpdate(before, before), {});
+  assert.deepEqual(buildRecurringUpdate(before, { ...before, amount: '15.99' }), {});
+  assert.deepEqual(
+    buildRecurringUpdate(before, { ...before, display_name: ' Vídeo ', notes: '  ' }),
+    { display_name: 'Vídeo' },
+  );
+  // The server moves the day of the charge with the date
+  assert.deepEqual(
+    buildRecurringUpdate(before, { ...before, next_predicted_date: '2026-06-20' }),
+    { next_predicted_date: '2026-06-20' },
+  );
+  assert.deepEqual(buildRecurringUpdate(before, { ...before, category_id: '' }), {
+    category_id: null,
+  });
+});
+
+it('sends every field of the form when all of them change', () => {
+  const before = recurringEditForm(sampleCharge());
+  const form = {
+    display_name: 'Otro',
+    amount: '20',
+    periodicity: 'ANNUAL' as const,
+    next_predicted_date: '2027-01-31',
+    anchor_type: 'END_OF_MONTH' as const,
+    category_id: 'cat-2',
+    contract_end_date: '2028-01-01',
+    notes: 'Nota',
+  };
+  assert.deepEqual(buildRecurringUpdate(before, form), form);
+});
+
+it('offers to merge only series in use of the same direction', () => {
+  const series = [
+    sampleCharge(),
+    sampleCharge({ id: 'same', status: 'overdue' }),
+    sampleCharge({ id: 'income', direction: 'CRDT' }),
+    sampleCharge({ id: 'ended', status: 'ended' }),
+  ];
+  assert.deepEqual(
+    mergeCandidates(series[0], series).map((s) => s.id),
+    ['same'],
+  );
+});
+
+it('changing the main currency refreshes the recurring series', async () => {
+  const client = createQueryClient();
+  const key = queries.recurringList({ include_ended: true }).queryKey;
+  client.setQueryData(key as readonly unknown[], {});
+  await invalidateAfter(client, 'profile');
+  assert.equal(client.getQueryState(key)?.isInvalidated, true);
   client.clear();
 });
 

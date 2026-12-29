@@ -20,12 +20,19 @@ import {
   useRecurringDetail,
 } from '@/hooks/useRecurringCharges';
 import { convertedLabel, formatCurrency, formatDate, parseLocalDate } from '@/lib/format';
-import { periodicityLabel, signalLabel, statusLabel } from '@/lib/recurring';
+import {
+  buildRecurringUpdate,
+  mergeCandidates,
+  periodicityLabel,
+  recurringEditForm,
+  signalLabel,
+  statusLabel,
+  type RecurringEditForm,
+} from '@/lib/recurring';
 import type {
   RecurringAnchorType,
   RecurringCharge,
   RecurringPeriodicity,
-  RecurringUpdatePayload,
 } from '@/types/recurring';
 
 interface RecurringDetailDrawerProps {
@@ -68,17 +75,9 @@ export function RecurringDetailDrawer({
   const actions = useRecurringChargeActions();
 
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState<{
-    display_name: string;
-    amount: string;
-    periodicity: RecurringPeriodicity;
-    next_predicted_date: string;
-    anchor_type: RecurringAnchorType;
-    anchor_value: string;
-    category_id: string;
-    contract_end_date: string;
-    notes: string;
-  } | null>(null);
+  const [form, setForm] = useState<RecurringEditForm | null>(null);
+  // What the form was opened with, in case the series changes meanwhile
+  const [initialForm, setInitialForm] = useState<RecurringEditForm | null>(null);
 
   const [showInstallment, setShowInstallment] = useState(false);
   const [installmentTotal, setInstallmentTotal] = useState('');
@@ -87,51 +86,43 @@ export function RecurringDetailDrawer({
   const [showMerge, setShowMerge] = useState(false);
   const [mergeTargetId, setMergeTargetId] = useState('');
 
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const isBusy = Object.values(actions).some((action) => action.isPending);
+
+  /** Callbacks of an action: say that it is done, or why it could not be. */
+  function outcome(failure: string, onSuccess: () => void) {
+    setErrorMsg(null);
+    return {
+      onSuccess,
+      onError: (err: Error) => setErrorMsg(err.message || failure),
+    };
+  }
 
   function startEditing() {
     if (!detail) return;
-    setForm({
-      display_name: detail.display_name,
-      amount: detail.amount,
-      periodicity: detail.periodicity,
-      next_predicted_date: detail.next_predicted_date,
-      anchor_type: detail.anchor_type,
-      anchor_value: String(detail.anchor_value),
-      category_id: detail.category_id ?? '',
-      contract_end_date: detail.contract_end_date ?? '',
-      notes: detail.notes ?? '',
-    });
+    const current = recurringEditForm(detail);
+    setForm(current);
+    setInitialForm(current);
     setEditing(true);
     setErrorMsg(null);
   }
 
   function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!detail || !form) return;
-    setErrorMsg(null);
-    const payload: RecurringUpdatePayload = {
-      display_name: form.display_name.trim(),
-      amount: form.amount,
-      periodicity: form.periodicity,
-      next_predicted_date: form.next_predicted_date,
-      anchor_type: form.anchor_type,
-      anchor_value: Number(form.anchor_value) || 1,
-      category_id: form.category_id || null,
-      contract_end_date: form.contract_end_date || null,
-      notes: form.notes.trim() || null,
-    };
+    if (!detail || !form || !initialForm) return;
+    const data = buildRecurringUpdate(initialForm, form);
+    if (Object.keys(data).length === 0) {
+      setEditing(false);
+      return;
+    }
     actions.update.mutate(
-      { id: detail.id, data: payload },
-      {
-        onSuccess: () => {
-          setEditing(false);
-          onActionMessage('Serie actualizada');
-        },
-        onError: (err) => {
-          setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar.');
-        },
-      },
+      { id: detail.id, data },
+      outcome('No se pudo guardar.', () => {
+        setEditing(false);
+        onActionMessage('Serie actualizada');
+      }),
     );
   }
 
@@ -146,15 +137,10 @@ export function RecurringDetailDrawer({
         total,
         startDate: installmentStart || null,
       },
-      {
-        onSuccess: () => {
-          setShowInstallment(false);
-          onActionMessage('Plan a plazos guardado');
-        },
-        onError: (err) => {
-          setErrorMsg(err instanceof Error ? err.message : 'Error al guardar plazo.');
-        },
-      },
+      outcome('No se pudo guardar el plan a plazos.', () => {
+        setShowInstallment(false);
+        onActionMessage('Plan a plazos guardado');
+      }),
     );
   }
 
@@ -162,23 +148,25 @@ export function RecurringDetailDrawer({
     if (!detail || !mergeTargetId) return;
     actions.merge.mutate(
       { source_id: detail.id, target_id: mergeTargetId },
-      {
-        onSuccess: () => {
-          onActionMessage('Series fusionadas correctamente');
-          onClose();
-        },
-        onError: (err) => {
-          setErrorMsg(err instanceof Error ? err.message : 'No se pudieron fusionar.');
-        },
-      },
+      outcome('No se pudieron fusionar.', () => {
+        onActionMessage('Series fusionadas correctamente');
+        onClose();
+      }),
     );
   }
 
-  const mergeCandidates = allSeries.filter(
-    (s) =>
-      s.id !== chargeId &&
-      (s.status === 'active' || s.status === 'overdue' || s.status === 'suggested'),
-  );
+  function handleRemove() {
+    if (!detail) return;
+    actions.remove.mutate(
+      detail.id,
+      outcome('No se pudo eliminar.', () => {
+        onActionMessage('Serie manual eliminada');
+        onClose();
+      }),
+    );
+  }
+
+  const candidates = detail ? mergeCandidates(detail, allSeries) : [];
 
   return (
     <div
@@ -223,6 +211,16 @@ export function RecurringDetailDrawer({
           </div>
         </div>
 
+        {/* Out of the scroll: the button that failed may be far below */}
+        {errorMsg && (
+          <p
+            role="alert"
+            className="border-b border-red-100 bg-red-50 px-6 py-3 text-xs font-medium text-red-600"
+          >
+            {errorMsg}
+          </p>
+        )}
+
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
           {isLoading && (
@@ -235,12 +233,6 @@ export function RecurringDetailDrawer({
           {isError && (
             <p className="text-sm text-red-600">
               No se pudo cargar el detalle de esta serie.
-            </p>
-          )}
-
-          {errorMsg && (
-            <p role="alert" className="rounded-xl bg-red-50 px-4 py-2.5 text-xs font-medium text-red-600">
-              {errorMsg}
             </p>
           )}
 
@@ -490,7 +482,7 @@ export function RecurringDetailDrawer({
                     </button>
                     <button
                       type="submit"
-                      disabled={actions.update.isPending}
+                      disabled={isBusy}
                       className="inline-flex items-center gap-1 rounded-xl bg-[#0060ad] px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
                     >
                       <Check size={13} />
@@ -509,12 +501,16 @@ export function RecurringDetailDrawer({
                   {detail.status === 'suggested' && (
                     <button
                       type="button"
+                      disabled={isBusy}
                       onClick={() =>
-                        actions.confirm.mutate(detail.id, {
-                          onSuccess: () => onActionMessage('Serie confirmada'),
-                        })
+                        actions.confirm.mutate(
+                          detail.id,
+                          outcome('No se pudo confirmar.', () =>
+                            onActionMessage('Serie confirmada'),
+                          ),
+                        )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a6b3c] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a6b3c] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
                     >
                       <Check size={13} />
                       Confirmar
@@ -525,26 +521,32 @@ export function RecurringDetailDrawer({
                     <>
                       <button
                         type="button"
+                        disabled={isBusy}
                         onClick={() =>
-                          actions.pause.mutate(detail.id, {
-                            onSuccess: () =>
+                          actions.pause.mutate(
+                            detail.id,
+                            outcome('No se pudo pausar.', () =>
                               onActionMessage('Serie pausada', detail.id),
-                          })
+                            ),
+                          )
                         }
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333] hover:bg-[#edeeed]"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333] hover:bg-[#edeeed] disabled:opacity-50"
                       >
                         <Pause size={13} />
                         Pausar
                       </button>
                       <button
                         type="button"
+                        disabled={isBusy}
                         onClick={() =>
-                          actions.end.mutate(detail.id, {
-                            onSuccess: () =>
+                          actions.end.mutate(
+                            detail.id,
+                            outcome('No se pudo dar de baja.', () =>
                               onActionMessage('Marcada como baja', detail.id),
-                          })
+                            ),
+                          )
                         }
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
                       >
                         <PowerOff size={13} />
                         Me he dado de baja
@@ -557,12 +559,16 @@ export function RecurringDetailDrawer({
                     detail.status === 'rejected') && (
                     <button
                       type="button"
+                      disabled={isBusy}
                       onClick={() =>
-                        actions.resume.mutate(detail.id, {
-                          onSuccess: () => onActionMessage('Serie reactivada'),
-                        })
+                        actions.resume.mutate(
+                          detail.id,
+                          outcome('No se pudo reactivar.', () =>
+                            onActionMessage('Serie reactivada'),
+                          ),
+                        )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a6b3c] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a6b3c] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
                     >
                       <Play size={13} />
                       Reactivar
@@ -586,7 +592,7 @@ export function RecurringDetailDrawer({
                     Es un plazo
                   </button>
 
-                  {mergeCandidates.length > 0 && (
+                  {candidates.length > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowMerge((v) => !v)}
@@ -600,22 +606,19 @@ export function RecurringDetailDrawer({
                   {detail.status !== 'rejected' && (
                     <button
                       type="button"
+                      disabled={isBusy}
                       onClick={() =>
                         detail.source === 'manual'
-                          ? actions.remove.mutate(detail.id, {
-                              onSuccess: () => {
-                                onActionMessage('Serie manual eliminada');
-                                onClose();
-                              },
-                            })
-                          : actions.reject.mutate(detail.id, {
-                              onSuccess: () => {
+                          ? setConfirmingRemoval(true)
+                          : actions.reject.mutate(
+                              detail.id,
+                              outcome('No se pudo descartar.', () => {
                                 onActionMessage('Marcada como no recurrente', detail.id);
                                 onClose();
-                              },
-                            })
+                              }),
+                            )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-100"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-50 px-3.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"
                     >
                       {detail.source === 'manual' ? (
                         <>
@@ -631,6 +634,35 @@ export function RecurringDetailDrawer({
                     </button>
                   )}
                 </div>
+
+                {/* There is no way back from a removal */}
+                {confirmingRemoval && (
+                  <div className="space-y-2.5 rounded-xl border border-red-100 bg-red-50 p-3.5">
+                    <p className="text-xs font-bold text-red-700">
+                      ¿Eliminar «{detail.display_name}»?
+                    </p>
+                    <p className="text-[11px] text-[#5d605f]">
+                      No se puede deshacer. Tus movimientos no se borran.
+                    </p>
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingRemoval(false)}
+                        className="rounded-lg px-3 py-1.5 text-xs text-[#5d605f]"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={handleRemove}
+                        className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
+                      >
+                        Eliminar serie
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Installment inline form */}
                 {showInstallment && (
@@ -697,8 +729,8 @@ export function RecurringDetailDrawer({
                       </button>
                       <button
                         type="submit"
-                        disabled={actions.setInstallment.isPending}
-                        className="rounded-lg bg-[#0060ad] px-3 py-1.5 text-xs font-bold text-white"
+                        disabled={isBusy}
+                        className="rounded-lg bg-[#0060ad] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                       >
                         Guardar plazo
                       </button>
@@ -721,7 +753,7 @@ export function RecurringDetailDrawer({
                       className="w-full rounded-lg border border-[#d0d1d0] bg-white px-2.5 py-2 text-xs"
                     >
                       <option value="">Selecciona la serie destino…</option>
-                      {mergeCandidates.map((s) => (
+                      {candidates.map((s) => (
                         <option key={s.id} value={s.id}>
                           {s.display_name} ({formatCurrency(s.amount, s.currency)} ·{' '}
                           {periodicityLabel(s.periodicity)})
@@ -738,7 +770,7 @@ export function RecurringDetailDrawer({
                       </button>
                       <button
                         type="button"
-                        disabled={!mergeTargetId || actions.merge.isPending}
+                        disabled={!mergeTargetId || isBusy}
                         onClick={handleMerge}
                         className="rounded-lg bg-[#0060ad] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50"
                       >
@@ -804,19 +836,19 @@ export function RecurringDetailDrawer({
                             <button
                               type="button"
                               title="Desvincular movimiento"
+                              disabled={isBusy}
                               onClick={() =>
                                 actions.unlinkOccurrence.mutate(
                                   {
                                     chargeId: detail.id,
                                     transactionId: occ.transaction_id,
                                   },
-                                  {
-                                    onSuccess: () =>
-                                      onActionMessage('Movimiento desvinculado'),
-                                  },
+                                  outcome('No se pudo desvincular.', () =>
+                                    onActionMessage('Movimiento desvinculado'),
+                                  ),
                                 )
                               }
-                              className="rounded-lg p-1.5 text-[#9ca3af] hover:bg-red-50 hover:text-red-600"
+                              className="rounded-lg p-1.5 text-[#9ca3af] hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
                             >
                               <Unlink size={13} />
                             </button>
