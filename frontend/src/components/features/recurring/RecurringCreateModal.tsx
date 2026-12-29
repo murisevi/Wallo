@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useCategories } from '@/hooks/useCategories';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
@@ -48,6 +48,17 @@ export function RecurringCreateModal({
   onClose,
   onCreated,
 }: RecurringCreateModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const fieldId = useId();
+
+  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  const close = () => dialogRef.current?.close();
+
   const { data: categories } = useCategories();
   const { create } = useRecurringChargeActions();
 
@@ -102,7 +113,7 @@ export function RecurringCreateModal({
             ? 'Movimiento marcado como recurrente'
             : 'Serie recurrente añadida',
         );
-        onClose();
+        close();
       },
       onError: (err) => {
         setErrorMsg(err instanceof Error ? err.message : 'No se pudo crear la serie.');
@@ -111,13 +122,18 @@ export function RecurringCreateModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={(event) => {
+        // From a movement, it is inside a row that also reacts to clicks.
+        event.stopPropagation();
+        if (event.target === dialogRef.current) close();
       }}
+      className="m-auto max-h-[92vh] w-[calc(100vw-2rem)] max-w-md overflow-y-auto whitespace-normal rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
-      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
+      <div className="p-6">
         <div className="mb-5 flex items-start justify-between">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-widest text-[#9ca3af]">
@@ -125,13 +141,13 @@ export function RecurringCreateModal({
                 ? 'Desde movimiento'
                 : 'Alta manual'}
             </p>
-            <h2 className="mt-0.5 text-lg font-extrabold text-[#303333]">
+            <h2 id={titleId} className="mt-0.5 text-lg font-extrabold text-[#303333]">
               Nuevo pago o cobro recurrente
             </h2>
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             aria-label="Cerrar modal"
             className="rounded-lg p-1 text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333]"
           >
@@ -151,6 +167,7 @@ export function RecurringCreateModal({
               <button
                 key={val}
                 type="button"
+                aria-pressed={direction === val}
                 onClick={() => setDirection(val)}
                 className={`rounded-lg py-2 text-xs font-bold transition-all ${
                   direction === val
@@ -164,10 +181,14 @@ export function RecurringCreateModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+            <label
+              htmlFor={`${fieldId}-name`}
+              className="mb-1 block text-xs font-semibold text-[#5d605f]"
+            >
               Nombre
             </label>
             <input
+              id={`${fieldId}-name`}
               type="text"
               required
               placeholder="Ej. Seguro de coche, Gimnasio, Nómina…"
@@ -179,10 +200,14 @@ export function RecurringCreateModal({
 
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+              <label
+                htmlFor={`${fieldId}-amount`}
+                className="mb-1 block text-xs font-semibold text-[#5d605f]"
+              >
                 Importe
               </label>
               <input
+                id={`${fieldId}-amount`}
                 type="number"
                 step="0.01"
                 min="0.01"
@@ -194,10 +219,14 @@ export function RecurringCreateModal({
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+              <label
+                htmlFor={`${fieldId}-currency`}
+                className="mb-1 block text-xs font-semibold text-[#5d605f]"
+              >
                 Divisa
               </label>
               <input
+                id={`${fieldId}-currency`}
                 type="text"
                 maxLength={3}
                 required
@@ -210,10 +239,14 @@ export function RecurringCreateModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+              <label
+                htmlFor={`${fieldId}-periodicity`}
+                className="mb-1 block text-xs font-semibold text-[#5d605f]"
+              >
                 Periodicidad
               </label>
               <select
+                id={`${fieldId}-periodicity`}
                 value={periodicity}
                 onChange={(e) => setPeriodicity(e.target.value as RecurringPeriodicity)}
                 className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2.5 text-sm text-[#303333] outline-none"
@@ -226,10 +259,14 @@ export function RecurringCreateModal({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+              <label
+                htmlFor={`${fieldId}-next-date`}
+                className="mb-1 block text-xs font-semibold text-[#5d605f]"
+              >
                 Próxima fecha
               </label>
               <input
+                id={`${fieldId}-next-date`}
                 type="date"
                 required
                 value={nextDate}
@@ -241,10 +278,14 @@ export function RecurringCreateModal({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+              <label
+                htmlFor={`${fieldId}-category`}
+                className="mb-1 block text-xs font-semibold text-[#5d605f]"
+              >
                 Categoría (opcional)
               </label>
               <select
+                id={`${fieldId}-category`}
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
                 className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2.5 text-sm text-[#303333] outline-none"
@@ -258,10 +299,14 @@ export function RecurringCreateModal({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+              <label
+                htmlFor={`${fieldId}-end-date`}
+                className="mb-1 block text-xs font-semibold text-[#5d605f]"
+              >
                 Renovación / fin
               </label>
               <input
+                id={`${fieldId}-end-date`}
                 type="date"
                 value={contractEndDate}
                 onChange={(e) => setContractEndDate(e.target.value)}
@@ -282,10 +327,14 @@ export function RecurringCreateModal({
 
           {isInstallment && (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+              <label
+                htmlFor={`${fieldId}-total`}
+                className="mb-1 block text-xs font-semibold text-[#5d605f]"
+              >
                 Número total de plazos
               </label>
               <input
+                id={`${fieldId}-total`}
                 type="number"
                 min={1}
                 max={600}
@@ -298,10 +347,14 @@ export function RecurringCreateModal({
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#5d605f]">
+            <label
+              htmlFor={`${fieldId}-notes`}
+              className="mb-1 block text-xs font-semibold text-[#5d605f]"
+            >
               Notas (opcional)
             </label>
             <textarea
+              id={`${fieldId}-notes`}
               rows={2}
               placeholder="Detalles de póliza, cuenta o condiciones…"
               value={notes}
@@ -319,7 +372,7 @@ export function RecurringCreateModal({
           <div className="flex gap-2 pt-2">
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] hover:bg-[#edeeed]"
             >
               Cancelar
@@ -334,6 +387,6 @@ export function RecurringCreateModal({
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }

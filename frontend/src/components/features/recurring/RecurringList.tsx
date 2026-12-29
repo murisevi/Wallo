@@ -87,6 +87,7 @@ export function RecurringList({
           />
           <input
             type="text"
+            aria-label="Buscar por nombre o categoría"
             placeholder="Buscar por nombre o categoría…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
