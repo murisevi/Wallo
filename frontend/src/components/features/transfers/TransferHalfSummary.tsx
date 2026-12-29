@@ -1,5 +1,6 @@
 import type { TransferHalf } from '@/types';
-import { formatCurrency, formatDate } from '@/lib/format';
+import { Amount } from '@/components/features/amounts';
+import { formatDate } from '@/lib/format';
 
 /** One line with what tells a movement apart: its bank, day, text and amount. */
 export function TransferHalfSummary({ half }: { half: TransferHalf }) {
@@ -25,7 +26,7 @@ export function TransferHalfSummary({ half }: { half: TransferHalf }) {
         }`}
       >
         {amount > 0 ? '+ ' : '- '}
-        {formatCurrency(Math.abs(amount), half.currency)}
+        <Amount value={Math.abs(amount)} currency={half.currency} />
       </span>
     </span>
   );

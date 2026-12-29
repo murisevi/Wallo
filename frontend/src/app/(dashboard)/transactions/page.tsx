@@ -34,7 +34,7 @@ import {
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { queries } from '@/lib/queries';
-import { accountLabel, convertedLabel, formatDate as formatWith } from '@/lib/format';
+import { accountLabel, formatDate as formatWith } from '@/lib/format';
 import {
   readTransactionFilters,
   transactionsHref,
@@ -44,6 +44,7 @@ import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
 import { useAuth } from '@/providers/auth-provider';
 import { AccountHeader } from '@/components/features/AccountHeader';
 import { AccountTabs } from '@/components/features/AccountTabs';
+import { ConvertedAmount } from '@/components/features/amounts';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { TransferBadge } from '@/components/features/transfers/TransferBadge';
@@ -372,7 +373,7 @@ function TableRow({
 
   const colours = getCategoryColours(transfer ? null : txn.category_name, isCredit);
   const accountDisplay = accountLabel({ iban: txn.account_iban, currency: txn.currency });
-  const inEuros = convertedLabel(txn.currency, txn.amount_eur, 'EUR');
+  const hasEuroAmount = txn.currency !== 'EUR' && txn.amount_eur !== null;
   const confidenceLabel =
     txn.confidence_score != null ? `${Math.round(txn.confidence_score * 100)}%` : '—';
   const suggestionLabel = txn.suggested_category_name
@@ -555,7 +556,18 @@ function TableRow({
                   <DetailItem label="Referencia banco" value={txn.entry_reference} />
                   <DetailItem label="Código banco" value={txn.bank_transaction_code} />
                   <DetailItem label="Moneda" value={txn.currency} />
-                  {inEuros && <DetailItem label="Importe en euros" value={inEuros} />}
+                  {hasEuroAmount && (
+                    <DetailItem
+                      label="Importe en euros"
+                      value={
+                        <ConvertedAmount
+                          held={txn.currency}
+                          converted={txn.amount_eur}
+                          currency="EUR"
+                        />
+                      }
+                    />
+                  )}
                 </dl>
               </div>
             </div>
