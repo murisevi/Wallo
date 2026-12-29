@@ -4,9 +4,9 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { goalsApi } from '@/lib/api';
+import { Amount } from '@/components/features/amounts';
 import type { GoalContribution } from '@/types/goals';
 
-const fmtCurrency = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 const fmtDate = new Intl.DateTimeFormat('es-ES', {
   day: 'numeric',
   month: 'short',
@@ -28,7 +28,7 @@ function ContributionRow({ c }: { c: GoalContribution }) {
       {!c.note && <span className="flex-1" />}
       <span className={`shrink-0 font-semibold ${isPositive ? 'text-green-600' : 'text-red-500'}`}>
         {isPositive ? '+' : ''}
-        {fmtCurrency.format(amount)}
+        <Amount value={amount} currency="EUR" />
       </span>
     </li>
   );
