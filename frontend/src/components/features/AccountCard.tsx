@@ -1,7 +1,8 @@
 ﻿import { ChevronRight } from 'lucide-react';
 import type { AccountSummary } from '@/types';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
-import { convertedLabel, formatCurrency, maskIban } from '@/lib/format';
+import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { maskIban } from '@/lib/format';
 import { transactionsHref } from '@/lib/transaction-filters';
 
 interface AccountCardProps {
@@ -12,14 +13,6 @@ interface AccountCardProps {
 
 /** The balance of an account, and the way to its movements. */
 export function AccountCard({ account, mainCurrency }: AccountCardProps) {
-  const balance =
-    account.balance != null ? formatCurrency(account.balance, account.currency) : '—';
-  const converted = convertedLabel(
-    account.currency,
-    account.converted_balance,
-    mainCurrency,
-  );
-
   const isNegative = account.balance != null && parseFloat(account.balance) < 0;
 
   return (
@@ -51,11 +44,15 @@ export function AccountCard({ account, mainCurrency }: AccountCardProps) {
           isNegative ? 'text-red-500' : 'text-[#303333]'
         }`}
       >
-        {balance}
+        <Amount value={account.balance} currency={account.currency} />
       </p>
-      {converted && (
-        <p className="mt-0.5 text-sm font-medium tabular-nums text-[#5d605f]">{converted}</p>
-      )}
+      <ConvertedAmount
+        held={account.currency}
+        converted={account.converted_balance}
+        currency={mainCurrency}
+        as="p"
+        className="mt-0.5 text-sm font-medium tabular-nums text-[#5d605f]"
+      />
 
       <p className="mt-auto flex items-center gap-0.5 pt-4 text-xs font-semibold text-[#0060ad]">
         Ver movimientos

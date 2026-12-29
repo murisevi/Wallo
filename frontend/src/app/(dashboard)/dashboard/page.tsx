@@ -16,15 +16,11 @@ import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { GoalProgressBar } from '@/components/features/goals/GoalProgressBar';
 import {
   formatDayMonth,
-  formatMoney,
   formatPercent,
 } from '@/components/features/investments/format';
-import { formatDate, numberFormat } from '@/lib/format';
+import { Amount, Money } from '@/components/features/amounts';
+import { formatDate } from '@/lib/format';
 import type { RecurringCharge } from '@/types';
-
-function currencyFormat(currency: string): Intl.NumberFormat {
-  return numberFormat({ style: 'currency', currency });
-}
 
 // ---------------------------------------------------------------------------
 // Skeletons
@@ -87,23 +83,6 @@ export default function DashboardPage() {
   const investments = data?.investments ?? null;
   const severalCurrencies =
     data?.accounts.some((account) => account.currency !== userCurrency) ?? false;
-
-  const availableBalance =
-    data?.available_balance != null
-      ? currencyFormat(userCurrency).format(parseFloat(data.available_balance))
-      : '—';
-  const connectedBalance =
-    data?.total_balance != null
-      ? currencyFormat(userCurrency).format(parseFloat(data.total_balance))
-      : '—';
-  const reservedForGoals =
-    data?.reserved_for_goals != null
-      ? currencyFormat(userCurrency).format(parseFloat(data.reserved_for_goals))
-      : '—';
-  const netWorth =
-    data?.net_worth != null
-      ? formatMoney(data.net_worth, userCurrency)
-      : '—';
 
   // ── Loading ──────────────────────────────────────────────────────────────
   if (isLoading || !user) {
@@ -173,7 +152,7 @@ export default function DashboardPage() {
           Dinero libre disponible
         </p>
         <p className="relative mt-4 text-[clamp(2.25rem,11vw,3.75rem)] font-extrabold tabular-nums tracking-tight text-[#1a3a2a] lg:text-7xl">
-          {availableBalance}
+          <Amount value={data?.available_balance} currency={userCurrency} size="large" />
         </p>
         <div className="relative mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/60 px-4 py-1.5 backdrop-blur-sm">
           <TrendingDown size={13} className="text-[#216c36]" />
@@ -187,12 +166,18 @@ export default function DashboardPage() {
         </div>
         {hasAccounts && (
           <p className="relative mt-3 text-xs font-medium text-[#5d605f]">
-            {connectedBalance} conectados · {reservedForGoals} reservados en objetivos
+            <Amount value={data?.total_balance} currency={userCurrency} /> conectados ·{' '}
+            <Amount value={data?.reserved_for_goals} currency={userCurrency} /> reservados en objetivos
           </p>
         )}
         {investments && (
           <p className="relative mt-2 text-sm font-semibold text-[#1a3a2a] tabular-nums">
-            Patrimonio neto: {netWorth}
+            Patrimonio neto:{' '}
+            {data?.net_worth != null ? (
+              <Money value={data.net_worth} currency={userCurrency} />
+            ) : (
+              '—'
+            )}
           </p>
         )}
       </div>
@@ -218,7 +203,7 @@ export default function DashboardPage() {
 
             <div className="text-right tabular-nums">
               <p className="text-xl font-extrabold text-[#303333]">
-                {formatMoney(investments.value, investments.currency)}
+                <Money value={investments.value} currency={investments.currency} />
               </p>
               {investments.day_change !== null && (
                 <p
@@ -230,9 +215,7 @@ export default function DashboardPage() {
                         : 'text-[#5d605f]'
                   }`}
                 >
-                  {formatMoney(investments.day_change, investments.currency, {
-                    signed: true,
-                  })}
+                  <Money value={investments.day_change} currency={investments.currency} signed />
                   {investments.day_change_pct !== null &&
                     ` (${formatPercent(investments.day_change_pct, { signed: true, decimals: 2 })})`}
                 </p>
@@ -375,7 +358,7 @@ export default function DashboardPage() {
                           )}
                       </div>
                       <span className="shrink-0 text-sm font-bold tabular-nums text-[#303333]">
-                        {currencyFormat(charge.currency).format(parseFloat(charge.amount))}
+                        <Amount value={charge.amount} currency={charge.currency} />
                       </span>
                     </div>
 
@@ -478,9 +461,8 @@ export default function DashboardPage() {
               <GoalProgressBar percentage={data.active_goal.percentage} height="h-2" />
             </div>
             <div className="mt-1.5 text-xs text-[#9ca3af]">
-              {currencyFormat('EUR').format(parseFloat(data.active_goal.current_amount))}{' '}
-              /{' '}
-              {currencyFormat('EUR').format(parseFloat(data.active_goal.target_amount))}
+              <Amount value={data.active_goal.current_amount} currency="EUR" /> /{' '}
+              <Amount value={data.active_goal.target_amount} currency="EUR" />
             </div>
           </Link>
         </section>

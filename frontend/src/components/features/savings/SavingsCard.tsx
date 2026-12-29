@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import type { SavingsSummary } from '@/types';
-import { convertedLabel, formatCurrency, formatDate } from '@/lib/format';
+import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { formatDate } from '@/lib/format';
 import { SAVINGS_NAMES } from '@/lib/savings';
 import { CorrectSavingsDialog } from './CorrectSavingsDialog';
 
@@ -15,7 +16,6 @@ interface SavingsCardProps {
 /** What there is in a savings product of Revolut, next to the accounts. */
 export function SavingsCard({ savings, mainCurrency }: SavingsCardProps) {
   const [correcting, setCorrecting] = useState(false);
-  const converted = convertedLabel(savings.currency, savings.converted_balance, mainCurrency);
   const correctedOn =
     savings.corrected_on &&
     formatDate(new Date(savings.corrected_on + 'T00:00:00'), { day: 'numeric', month: 'short' });
@@ -44,11 +44,15 @@ export function SavingsCard({ savings, mainCurrency }: SavingsCardProps) {
       )}
 
       <p className="mt-4 text-2xl font-extrabold tabular-nums text-[#303333]">
-        {formatCurrency(savings.balance, savings.currency)}
+        <Amount value={savings.balance} currency={savings.currency} />
       </p>
-      {converted && (
-        <p className="mt-0.5 text-sm font-medium tabular-nums text-[#5d605f]">{converted}</p>
-      )}
+      <ConvertedAmount
+        held={savings.currency}
+        converted={savings.converted_balance}
+        currency={mainCurrency}
+        as="p"
+        className="mt-0.5 text-sm font-medium tabular-nums text-[#5d605f]"
+      />
 
       <div className="mt-auto pt-4">
         <button
