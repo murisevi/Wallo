@@ -763,6 +763,76 @@ async def test_a_reactivated_plan_that_was_paid_is_no_longer_a_plan(
     assert (series.status, series.is_installment) == ("active", False)
 
 
+async def test_other_purchases_do_not_pay_a_plan_of_the_same_shop(
+    world: World,
+) -> None:
+    [first] = await world.pay("ELECTRO FICTICIA", "-100.00", [date(2026, 1, 5)])
+    Clock.now = date(2026, 1, 8)
+    await svc.create_manual(
+        world.db,
+        world.user_id,
+        create(
+            "Lavadora",
+            "100.00",
+            date(2026, 2, 5),
+            seed_transaction_id=first,
+            is_installment=True,
+            installment_total=4,
+        ),
+    )
+    await world.pay("ELECTRO FICTICIA", "-119.00", [date(2026, 1, 20)])
+    await world.pay("ELECTRO FICTICIA", "-85.00", [date(2026, 2, 4)])
+    await world.sync(date(2026, 2, 4))
+    [second] = await world.pay("ELECTRO FICTICIA", "-100.00", [date(2026, 2, 6)])
+    await world.pay("ELECTRO FICTICIA", "-85.00", [date(2026, 2, 14)])
+    await world.sync(date(2026, 2, 16), times=2)
+
+    [plan] = await world.series(source="manual")
+    assert (plan.installment_paid, plan.status) == (2, "active")
+    assert await world.movements(plan) == {first, second}
+
+
+@pytest.mark.parametrize(
+    ("written", "bank", "paid"),
+    [("Luz", "LUZERNA CAFE", 0), ("Luz", "COMERCIAL LUZ", 1), ("Luz", "LUZ", 1)],
+)
+async def test_a_name_inside_another_word_is_another_merchant(
+    world: World, written: str, bank: str, paid: int
+) -> None:
+    Clock.now = date(2026, 1, 2)
+    await svc.create_manual(
+        world.db, world.user_id, create(written, "20.00", date(2026, 1, 10))
+    )
+    await world.pay(bank, "-20.00", [date(2026, 1, 10)])
+    await world.sync(date(2026, 1, 11))
+    assert (await world.only()).occurrence_count == paid
+
+
+async def test_purchases_of_other_shops_do_not_pay_a_plan(world: World) -> None:
+    """Nor do several payments of the same month, or with another amount."""
+    Clock.now = date(2026, 1, 2)
+    await svc.create_manual(
+        world.db,
+        world.user_id,
+        create(
+            "Tienda de sofás",
+            "50.00",
+            date(2026, 1, 10),
+            is_installment=True,
+            installment_total=4,
+        ),
+    )
+    await world.pay("TIENDA DE SOFAS", "-50.00", [date(2026, 1, 10)])
+    await world.pay("TIENDA DE SOFAS", "-50.00", [date(2026, 1, 12)])
+    await world.pay("TIENDA DE SOFAS", "-19.00", [date(2026, 2, 9)])
+    await world.pay("TIENDA DE DISCOS", "-50.00", monthly(2026, 2, 2, 10))
+    await world.pay("LIBRERIA INVENTADA", "-50.00", monthly(2026, 2, 2, 11))
+    await world.sync(date(2026, 3, 12), times=2)
+
+    [plan] = await world.series(source="manual")
+    assert (plan.installment_paid, plan.status) == (1, "overdue")
+
+
 @pytest.mark.parametrize("confirmed", [True, False])
 async def test_a_charge_after_cancelling_waits_for_the_user(
     world: World, confirmed: bool

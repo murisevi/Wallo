@@ -149,11 +149,11 @@ def _merchant_pattern(rc: RecurringCharge) -> str:
 
 
 def _pattern_matches(pattern: str, merchant_key: str) -> bool:
+    """One of the names has all the words of the other, in the same order."""
     if not pattern or not merchant_key:
         return False
-    return merchant_key == pattern or (
-        len(pattern) >= 3 and (pattern in merchant_key or merchant_key in pattern)
-    )
+    ours, theirs = f" {pattern} ", f" {merchant_key} "
+    return ours in theirs or theirs in ours
 
 
 def _close(a: Decimal, b: Decimal, share: str = "0.15", least: Decimal = _ONE) -> bool:
@@ -429,6 +429,9 @@ def claim_loose_payments(
             continue
         else:
             same_amount = _close(amount, rc.amount, "0.05", _HALF)
+            # A bill or a subscription changes its price. The payments of a plan do not.
+            if rc.is_installment and not same_amount:
+                continue
         cycle, days_off = _cycles_from_next(rc, movement.date)
         # The day may move if the amount does not, but not both at once.
         if cycle in paid or (days_off > max(2, period // 3) and not same_amount):
