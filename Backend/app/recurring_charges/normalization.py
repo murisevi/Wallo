@@ -358,6 +358,103 @@ def is_gateway_key(merchant_key: str) -> bool:
     )
 
 
+_REFUND_WORDS = ("REFUND", "DEVOLUC", "ANULAC", "REVERSAL", "TERMINATION")
+_REFUND_CODES = ("REFUND", "UPDD", "PRDD", "IDDT-PMDD")
+_REBATE_WORDS = ("BONIFICACION", "CASHBACK", "CAMPANA", "REBATE")
+# What a refund says without saying whose it is.
+_NAMELESS_WORDS = frozenset(
+    {
+        "ABONO",
+        "ADEUDO",
+        "BANCO",
+        "BANK",
+        "CARD",
+        "CHARGE",
+        "COMPRA",
+        "CUENTA",
+        "DEBIT",
+        "DEBITO",
+        "DEL",
+        "DIRECT",
+        "DIRECTO",
+        "DOMICILIADO",
+        "FOR",
+        "FROM",
+        "IMPORTE",
+        "INTERNET",
+        "MOVIL",
+        "ORDER",
+        "PAGO",
+        "PAYMENT",
+        "POR",
+        "PURCHASE",
+        "RECIBO",
+        "REEMBOLSO",
+        "REFUNDED",
+        "RETROCESION",
+        "RETURN",
+        "RETURNED",
+        "SEPA",
+        "TARJ",
+        "TARJETA",
+        "THE",
+        "TRANSACTION",
+        "TRANSFER",
+        "TRANSFERENCIA",
+    }
+)
+
+
+def _refund_words(credit: Txn) -> set[str]:
+    """Words of a refund that may name who gives the money back."""
+    text = f"{credit.debtor_name or ''} {credit.description or ''}"
+    return {
+        word
+        for word in clean_description_v2(text).split()
+        if len(word) > 2
+        and not word.isdigit()
+        and word not in _NAMELESS_WORDS
+        and not word.startswith(_REFUND_WORDS)
+    }
+
+
+def _refunded_charge(
+    credit: Txn, debits: list[Txn], *, use_brand_aliases: bool, max_days: int
+) -> Txn | None:
+    """The charge of the same amount that ``credit`` gives back, if there is one."""
+    text = normalize_european_text(credit.description or "")
+    if any(word in text for word in _REBATE_WORDS):
+        return None
+    code = (credit.bank_transaction_code or "").upper()
+    explicit = any(c in code for c in _REFUND_CODES) or any(
+        word in text for word in _REFUND_WORDS
+    )
+    window = 31 if explicit else max_days
+    candidates = [
+        (d, extract_counterparty(d, use_brand_aliases=use_brand_aliases)[0])
+        for d in debits
+        if 0 <= (credit.date - d.date).days <= window
+    ]
+    if not candidates:
+        return None
+
+    payer, _ = extract_counterparty(credit, use_brand_aliases=use_brand_aliases)
+    words = _refund_words(credit) if explicit else set()
+
+    def same_party(key: str) -> bool:
+        if not key:
+            return False
+        named = bool(payer) and key.split()[0] == payer.split()[0]
+        return named or set(key.split()) <= words
+
+    refunded = [d for d, key in candidates if same_party(key)]
+    if not refunded and explicit and not words:
+        # It does not say whose it is: only if it cannot be of anybody else.
+        if len({key for _, key in candidates}) == 1:
+            refunded = [d for d, _ in candidates]
+    return max(refunded, key=lambda d: d.date, default=None)
+
+
 def net_refunds_and_reversals(
     txns: list[Txn],
     use_brand_aliases: bool = True,
@@ -365,7 +462,9 @@ def net_refunds_and_reversals(
 ) -> tuple[list[Txn], set[str]]:
     """Identify and exclude paired charge + full refund/reversal pairs.
 
-    Protects recurring rebates/cashbacks (BONIFICACION, CASHBACK, CAMPANA, REBATE).
+    A refund gives back the last charge of whoever it names, and never the one of
+    another merchant that happens to cost the same. Protects recurring
+    rebates/cashbacks (BONIFICACION, CASHBACK, CAMPANA, REBATE).
     Returns (remaining_txns, excluded_txn_ids).
     """
     by_bucket: dict[tuple[str, str, Decimal], list[Txn]] = defaultdict(list)
@@ -376,58 +475,18 @@ def net_refunds_and_reversals(
         by_bucket[(t.account_id, t.currency, amt)].append(t)
 
     excluded: set[str] = set()
-    for (_acc, _cur, _amt), bucket in by_bucket.items():
-        debits = sorted(
-            [t for t in bucket if t.direction == "DBIT"], key=lambda x: x.date
-        )
-        credits = sorted(
-            [t for t in bucket if t.direction == "CRDT"], key=lambda x: x.date
-        )
-        if not debits or not credits:
-            continue
-        used_credits: set[str] = set()
-        for d in debits:
-            dk, _ = extract_counterparty(d, use_brand_aliases=use_brand_aliases)
-            for c in credits:
-                if c.id in used_credits:
-                    continue
-                delta = (c.date - d.date).days
-                c_btc = (c.bank_transaction_code or "").upper()
-                c_desc = normalize_european_text(c.description or "")
-                explicit_reversal = (
-                    "REFUND" in c_btc
-                    or "UPDD" in c_btc
-                    or "PRDD" in c_btc
-                    or "IDDT-PMDD" in c_btc
-                    or any(
-                        w in c_desc
-                        for w in (
-                            "REFUND",
-                            "DEVOLUC",
-                            "ANULAC",
-                            "REVERSAL",
-                            "TERMINATION",
-                        )
-                    )
-                )
-                window = 31 if explicit_reversal else max_days
-                if delta < 0 or delta > window:
-                    continue
-                ck, _ = extract_counterparty(c, use_brand_aliases=use_brand_aliases)
-                same_party = bool(
-                    dk and ck and (dk == ck or dk.split()[0] == ck.split()[0])
-                )
-                is_rebate = any(
-                    w in c_desc
-                    for w in ("BONIFICACION", "CASHBACK", "CAMPANA", "REBATE")
-                )
-                if is_rebate:
-                    continue
-                if same_party or explicit_reversal:
-                    excluded.add(d.id)
-                    excluded.add(c.id)
-                    used_credits.add(c.id)
-                    break
+    for bucket in by_bucket.values():
+        debits = [t for t in bucket if t.direction == "DBIT"]
+        credits = [t for t in bucket if t.direction == "CRDT"]
+        for credit in sorted(credits, key=lambda t: t.date):
+            charge = _refunded_charge(
+                credit,
+                [d for d in debits if d.id not in excluded],
+                use_brand_aliases=use_brand_aliases,
+                max_days=max_days,
+            )
+            if charge is not None:
+                excluded.update((charge.id, credit.id))
 
     remaining = [t for t in txns if t.id not in excluded]
     return remaining, excluded

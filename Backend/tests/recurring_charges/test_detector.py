@@ -24,6 +24,7 @@ from app.recurring_charges.detector import (
 from app.recurring_charges.normalization import (
     Txn,
     extract_counterparty,
+    net_refunds_and_reversals,
     normalize_european_text,
 )
 
@@ -1506,3 +1507,39 @@ def test_a_suggestion_is_never_overdue(
     today = due + timedelta(days=days_late)
     assert apply_lifecycle_status("suggested", "MONTHLY", due, today) == suggested
     assert apply_lifecycle_status("active", "MONTHLY", due, today) == active
+
+
+@pytest.mark.parametrize(
+    ("refund", "refunded"),
+    [
+        ("DEVOLUCION COMPRA EN TIENDA INVENTADA", "shop"),
+        ("TIENDA INVENTADA DEVOLUCION", "shop"),
+        ("REFUND CINE FICTICIO", "cinema"),
+        ("CINE FICTICIO", "cinema"),
+        ("DEVOLUCION COMPRA EN OTRO COMERCIO", None),
+        # Without a name, either of the two could be the one
+        ("DEVOLUCION RECIBO", None),
+        ("DEVOLUCION CASHBACK CINE FICTICIO", None),
+    ],
+)
+def test_a_refund_gives_back_only_the_charge_of_who_it_names(
+    refund: str, refunded: str | None
+) -> None:
+    """Two merchants with the same price: M17."""
+    txns = [
+        _t("old", date(2026, 10, 20), "9.99", desc="CINE FICTICIO"),
+        _t("cinema", date(2026, 11, 10), "9.99", desc="CINE FICTICIO"),
+        _t("shop", date(2026, 11, 12), "9.99", desc="COMPRA EN TIENDA INVENTADA"),
+        _t("back", date(2026, 11, 18), "9.99", desc=refund, direction="CRDT"),
+    ]
+    _, excluded = net_refunds_and_reversals(txns)
+    assert excluded == ({refunded, "back"} if refunded else set())
+
+
+def test_a_refund_without_a_name_gives_back_the_only_charge_it_can() -> None:
+    txns = [
+        _t("only", date(2026, 11, 10), "9.99", desc="CINE FICTICIO"),
+        _t("back", date(2026, 11, 18), "9.99", desc="DEVOLUCION", direction="CRDT"),
+    ]
+    _, excluded = net_refunds_and_reversals(txns)
+    assert excluded == {"only", "back"}
