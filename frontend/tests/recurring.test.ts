@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { parseLocalDate } from '@/lib/format';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
 import {
   buildRecurringUpdate,
   buildSeedCreateValues,
+  dueDates,
   mergeCandidates,
   overdueDays,
   periodicityLabel,
@@ -16,8 +18,9 @@ import {
   signalLabel,
   statusLabel,
   suggestNextDate,
+  toIsoDate,
 } from '@/lib/recurring';
-import type { RecurringCharge } from '@/types/recurring';
+import type { RecurringCharge, RecurringPayment } from '@/types/recurring';
 
 function sampleCharge(overrides: Partial<RecurringCharge> = {}): RecurringCharge {
   return {
@@ -103,31 +106,98 @@ it('projects month-end balance without modifying available balance semantics', (
   assert.equal(projectedMonthEndBalance(null, '100.00', '0.00'), null);
 });
 
-it('projects paid, price-changed, upcoming, and overdue events onto a month calendar', () => {
-  const today = new Date(2026, 4, 18); // May 18, 2026
-  const paidWithHike = sampleCharge({
-    id: 'paid-hike',
-    last_seen_date: '2026-05-15',
-    next_predicted_date: '2026-06-15',
-    previous_amount: '12.99',
-    price_changed_at: '2026-05-15',
-  });
-  const upcoming = sampleCharge({
-    id: 'upcoming',
-    last_seen_date: '2026-04-25',
-    next_predicted_date: '2026-05-25',
-  });
-  const overdue = sampleCharge({
-    id: 'overdue',
+const paid = (charge: string, date: string): RecurringPayment => ({
+  charge_id: charge,
+  transaction_id: `${charge}-${date}`,
+  date,
+  amount: '12.99',
+  currency: 'EUR',
+  converted_amount: null,
+});
+
+/** State of each day of a month, as "day state". */
+function calendar(
+  charge: RecurringCharge,
+  payments: RecurringPayment[],
+  year: number,
+  month: number,
+  today: Date,
+): string[] {
+  const events = [...projectMonthEvents([charge], payments, year, month - 1, today)];
+  return events
+    .flatMap(([day, list]) => list.map((event) => `${day} ${event.state}`))
+    .sort((a, b) => parseInt(a) - parseInt(b));
+}
+
+it('shows in the calendar every payment of a past month, and not only the last one', () => {
+  const today = new Date(2026, 4, 18);
+  const charge = sampleCharge({ price_changed_at: '2026-04-15' });
+  const payments = ['2026-03-15', '2026-04-15', '2026-05-15'].map((d) => paid('rc-1', d));
+  payments.push(paid('of-a-series-not-shown', '2026-03-20'));
+  assert.deepEqual(calendar(charge, payments, 2026, 3, today), ['15 paid']);
+  assert.deepEqual(calendar(charge, payments, 2026, 4, today), ['15 paid_changed']);
+  assert.deepEqual(calendar(charge, payments, 2026, 5, today), ['15 paid']);
+  assert.deepEqual(calendar(charge, payments, 2026, 6, today), ['15 upcoming']);
+});
+
+it('is overdue only on the date that passed, not in the months to come', () => {
+  const today = new Date(2026, 4, 18);
+  const late = sampleCharge({
     status: 'overdue',
-    last_seen_date: '2026-04-10',
+    anchor_value: 10,
     next_predicted_date: '2026-05-10',
   });
+  assert.deepEqual(calendar(late, [], 2026, 5, today), ['10 overdue']);
+  assert.deepEqual(calendar(late, [], 2026, 6, today), ['10 upcoming']);
+  assert.deepEqual(calendar(late, [], 2027, 1, today), ['10 upcoming']);
 
-  const events = projectMonthEvents([paidWithHike, upcoming, overdue], 2026, 4, today);
-  assert.equal(events.get(15)?.[0]?.state, 'paid_changed');
-  assert.equal(events.get(25)?.[0]?.state, 'upcoming');
-  assert.equal(events.get(10)?.[0]?.state, 'overdue');
+  const weekly = { ...late, periodicity: 'WEEKLY' as const, anchor_type: 'FIXED_DOW' as const };
+  assert.deepEqual(calendar(weekly, [], 2026, 5, today), [
+    '10 overdue',
+    '17 overdue',
+    '24 upcoming',
+    '31 upcoming',
+  ]);
+});
+
+const due = (overrides: Partial<RecurringCharge>, until: string) =>
+  dueDates(sampleCharge(overrides), parseLocalDate(until)).map(toIsoDate);
+
+it('keeps the end of the month after February', () => {
+  for (const anchor of [
+    { anchor_type: 'FIXED_DOM' as const, anchor_value: 31 },
+    { anchor_type: 'END_OF_MONTH' as const, anchor_value: 31 },
+  ]) {
+    assert.deepEqual(due({ ...anchor, next_predicted_date: '2026-01-31' }, '2026-05-31'), [
+      '2026-01-31',
+      '2026-02-28',
+      '2026-03-31',
+      '2026-04-30',
+      '2026-05-31',
+    ]);
+  }
+  // 31 January and 28 February 2026 are Saturdays, and 31 May is a Sunday
+  assert.deepEqual(
+    due(
+      { anchor_type: 'LAST_BUSINESS_DAY', anchor_value: 0, next_predicted_date: '2026-01-30' },
+      '2026-05-31',
+    ),
+    ['2026-01-30', '2026-02-27', '2026-03-31', '2026-04-30', '2026-05-29'],
+  );
+});
+
+it('moves a date off the weekend as the server does', () => {
+  // 1 March 2026 and 1 November 2026 are Sundays, 1 August 2026 a Saturday
+  const first = { anchor_value: 1, periodicity: 'QUARTERLY' as const };
+  assert.deepEqual(
+    due({ ...first, weekend_mode: 'before', next_predicted_date: '2026-02-27' }, '2026-09-30'),
+    ['2026-02-27', '2026-06-01', '2026-09-01'],
+  );
+  const monthly = { anchor_value: 1, next_predicted_date: '2026-07-01' };
+  assert.deepEqual(due({ ...monthly, weekend_mode: 'none' }, '2026-08-31')[1], '2026-08-01');
+  assert.deepEqual(due({ ...monthly, weekend_mode: 'before' }, '2026-08-31')[1], '2026-07-31');
+  assert.deepEqual(due({ ...monthly, weekend_mode: 'after' }, '2026-08-31')[1], '2026-08-03');
+  assert.deepEqual(due({ ...monthly, weekend_mode: 'in_month' }, '2026-08-31')[1], '2026-08-03');
 });
 
 it('invalidating recurringCharges marks recurring, dashboard, and transactions stale', async () => {

@@ -94,6 +94,16 @@ export interface RecurringOccurrence {
   expected_amount: string | null;
 }
 
+/** A movement of the bank linked to a series, as the calendar needs it. */
+export interface RecurringPayment {
+  charge_id: string;
+  transaction_id: string;
+  date: string;
+  amount: string;
+  currency: string;
+  converted_amount: string | null;
+}
+
 export interface RecurringDetail extends RecurringCharge {
   occurrences: RecurringOccurrence[];
 }

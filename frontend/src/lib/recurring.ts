@@ -5,6 +5,7 @@ import { parseLocalDate } from '@/lib/format';
 import type {
   RecurringAnchorType,
   RecurringCharge,
+  RecurringPayment,
   RecurringPeriodicity,
   RecurringStatus,
   RecurringUpdatePayload,
@@ -229,6 +230,8 @@ export interface CalendarDayEvent {
   dateIso: string;
   day: number;
   state: CalendarEventState;
+  /** The movement of the bank, when it is not a forecast */
+  payment?: RecurringPayment;
 }
 
 function advanceDate(d: Date, periodicity: RecurringPeriodicity): Date {
@@ -252,13 +255,89 @@ function advanceDate(d: Date, periodicity: RecurringPeriodicity): Date {
   return new Date(y, m, Math.min(d.getDate(), maxDay));
 }
 
+const MONTHS_PER_CYCLE: Partial<Record<RecurringPeriodicity, number>> = {
+  MONTHLY: 1,
+  BIMONTHLY: 2,
+  QUARTERLY: 3,
+  SEMIANNUAL: 6,
+  ANNUAL: 12,
+};
+const DAYS_PER_CYCLE: Partial<Record<RecurringPeriodicity, number>> = {
+  WEEKLY: 7,
+  BIWEEKLY: 14,
+  SEMI_MONTHLY: 15,
+};
+
+const isWeekend = (d: Date) => d.getDay() === 0 || d.getDay() === 6;
+
+function shiftOffWeekend(d: Date, step: 1 | -1): Date {
+  const moved = new Date(d);
+  while (isWeekend(moved)) moved.setDate(moved.getDate() + step);
+  return moved;
+}
+
+type Schedule = Pick<
+  RecurringCharge,
+  'next_predicted_date' | 'periodicity' | 'anchor_type' | 'anchor_value' | 'weekend_mode'
+>;
+
+/** Day on which the series is due in a month, before moving it off the weekend. */
+function nominalDate(charge: Schedule, fallbackDay: number, year: number, month: number): Date {
+  const lastDay = new Date(year, month + 1, 0);
+  if (charge.anchor_type === 'END_OF_MONTH') return lastDay;
+  if (charge.anchor_type === 'LAST_BUSINESS_DAY') return shiftOffWeekend(lastDay, -1);
+  const day = charge.anchor_value % 100 || fallbackDay;
+  return new Date(year, month, Math.min(day, lastDay.getDate()));
+}
+
 /**
- * Project active/overdue recurring series onto a given calendar month (0-indexed month).
- * Marks already-paid occurrences in that month (green / yellow if price changed),
- * upcoming dates (blue), and overdue dates (red).
+ * Dates on which the series is due from the next one until ``end``, with the rules of the
+ * server. Each one is counted from the first and not from the one before, so that the
+ * 31st does not become the 28th after February.
+ */
+export function dueDates(charge: Schedule, end: Date): Date[] {
+  const first = parseLocalDate(charge.next_predicted_date);
+  const dates: Date[] = [];
+  const days = DAYS_PER_CYCLE[charge.periodicity];
+  if (days) {
+    for (let d = first; d <= end; ) {
+      dates.push(d);
+      d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+    }
+    return dates;
+  }
+
+  const nominal = (month: number) =>
+    nominalDate(charge, first.getDate(), first.getFullYear(), month);
+  // Due on Sunday the 1st, it may be expected on Friday the 30th of the month before.
+  const distance = (month: number) => Math.abs(dayDiff(nominal(month), first));
+  const base = first.getMonth();
+  const start = [base, base + 1, base - 1].reduce((best, month) =>
+    distance(month) < distance(best) ? month : best,
+  );
+  const months = MONTHS_PER_CYCLE[charge.periodicity] ?? 1;
+  let due = first;
+  for (let cycle = 1; due <= end; cycle++) {
+    dates.push(due);
+    due = nominal(start + cycle * months);
+    if (charge.weekend_mode === 'before') due = shiftOffWeekend(due, -1);
+    if (charge.weekend_mode === 'after') due = shiftOffWeekend(due, 1);
+    if (charge.weekend_mode === 'in_month') {
+      const after = shiftOffWeekend(due, 1);
+      due = after.getMonth() === due.getMonth() ? after : shiftOffWeekend(due, -1);
+    }
+  }
+  return dates;
+}
+
+/**
+ * What the calendar shows in a month (0-indexed): the movements that the bank has already
+ * brought, and the next dates of the series in use. Only a date that has passed without a
+ * payment is overdue; the ones after it are a forecast like any other.
  */
 export function projectMonthEvents(
   items: RecurringCharge[],
+  payments: RecurringPayment[],
   year: number,
   month: number,
   today = new Date(),
@@ -268,50 +347,25 @@ export function projectMonthEvents(
   const monthEnd = new Date(year, month + 1, 0);
   const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
 
-  const push = (day: number, event: CalendarDayEvent) => {
-    const list = byDay.get(day) ?? [];
-    if (!list.some((e) => e.charge.id === event.charge.id && e.state === event.state)) {
-      list.push(event);
-      byDay.set(day, list);
-    }
+  const push = (date: Date, event: Pick<CalendarDayEvent, 'charge' | 'state' | 'payment'>) => {
+    const day = date.getDate();
+    byDay.set(day, [...(byDay.get(day) ?? []), { ...event, day, dateIso: toIsoDate(date) }]);
   };
+
+  const charges = new Map(items.map((charge) => [charge.id, charge]));
+  for (const payment of payments) {
+    const charge = charges.get(payment.charge_id);
+    const date = parseLocalDate(payment.date);
+    if (!charge || date < monthStart || date > monthEnd) continue;
+    const changed = charge.price_changed_at === payment.date;
+    push(date, { charge, payment, state: changed ? 'paid_changed' : 'paid' });
+  }
 
   for (const charge of items) {
     if (charge.status !== 'active' && charge.status !== 'overdue') continue;
-
-    // 1. If last_seen_date falls inside this month (and occurrence_count > 0), show as paid
-    if (charge.occurrence_count > 0 && charge.last_seen_date) {
-      const last = parseLocalDate(charge.last_seen_date);
-      if (last >= monthStart && last <= monthEnd) {
-        const changed = Boolean(
-          charge.price_changed_at &&
-            parseLocalDate(charge.price_changed_at).getFullYear() === year &&
-            parseLocalDate(charge.price_changed_at).getMonth() === month,
-        );
-        push(last.getDate(), {
-          charge,
-          dateIso: toIsoDate(last),
-          day: last.getDate(),
-          state: changed ? 'paid_changed' : 'paid',
-        });
-      }
-    }
-
-    // 2. Project next_predicted_date forward into this month
-    let cursor = parseLocalDate(charge.next_predicted_date);
-    for (let step = 0; step < 60 && cursor <= monthEnd; step++) {
-      if (cursor >= monthStart && cursor <= monthEnd) {
-        const isOverdue = charge.status === 'overdue' || cursor < todayStart;
-        push(cursor.getDate(), {
-          charge,
-          dateIso: toIsoDate(cursor),
-          day: cursor.getDate(),
-          state: isOverdue ? 'overdue' : 'upcoming',
-        });
-      }
-      const next = advanceDate(cursor, charge.periodicity);
-      if (next <= cursor) break;
-      cursor = next;
+    for (const date of dueDates(charge, monthEnd)) {
+      if (date < monthStart) continue;
+      push(date, { charge, state: date < todayStart ? 'overdue' : 'upcoming' });
     }
   }
 

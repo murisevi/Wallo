@@ -17,6 +17,7 @@ export type {
   RecurringListResponse,
   RecurringMergePayload,
   RecurringOccurrence,
+  RecurringPayment,
   RecurringPeriodicity,
   RecurringSource,
   RecurringStatus,

@@ -31,6 +31,11 @@ export function useRecurringDetail(id: string | null) {
   });
 }
 
+/** Movements of the series in a month (1 to 12). */
+export function useRecurringPayments(year: number, month: number) {
+  return useQuery(queries.recurringPayments(year, month));
+}
+
 export function useRecurringColdStartHints(enabled = true) {
   return useQuery({
     ...queries.recurringColdStartHints(),

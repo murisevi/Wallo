@@ -18,6 +18,7 @@ from app.recurring_charges.schemas import (
     RecurringDetailResponse,
     RecurringListResponse,
     RecurringMergeRequest,
+    RecurringPaymentResponse,
     RecurringUpdateRequest,
     SetInstallmentRequest,
     UpcomingRecurringResponse,
@@ -73,6 +74,19 @@ async def get_upcoming_recurring(
         current_user.id,
         current_user.currency,
         days=days,
+    )
+
+
+@router.get("/payments", response_model=list[RecurringPaymentResponse])
+async def list_recurring_payments(
+    current_user: CurrentUser,
+    db: DbSession,
+    year: int = Query(ge=1970, le=9998),
+    month: int = Query(ge=1, le=12),
+) -> list[RecurringPaymentResponse]:
+    """Movements linked to the series during a month, for the calendar."""
+    return await svc.payments_of_month(
+        db, current_user.id, year, month, current_user.currency
     )
 
 

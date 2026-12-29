@@ -30,6 +30,7 @@ import type {
   RecurringDirection,
   RecurringListResponse,
   RecurringMergePayload,
+  RecurringPayment,
   RecurringUpdatePayload,
   RegisterResponse,
   SavingsProduct,
@@ -431,6 +432,14 @@ export const recurringApi = {
 
   upcoming(days = 35, options?: GetOptions): Promise<UpcomingRecurringResponse> {
     return api.get<UpcomingRecurringResponse>(`/recurring-charges/upcoming?days=${days}`, options);
+  },
+
+  /** Movements of the series in a month (1 to 12). */
+  payments(year: number, month: number, options?: GetOptions): Promise<RecurringPayment[]> {
+    return api.get<RecurringPayment[]>(
+      `/recurring-charges/payments?year=${year}&month=${month}`,
+      options,
+    );
   },
 
   detail(id: string, options?: GetOptions): Promise<RecurringDetail> {

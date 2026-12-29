@@ -107,6 +107,12 @@ export const queries = {
       queryFn: ({ signal }) => recurringApi.upcoming(days, { signal }),
     }),
 
+  recurringPayments: (year: number, month: number) =>
+    queryOptions({
+      queryKey: ['recurring-charges', 'payments', year, month],
+      queryFn: ({ signal }) => recurringApi.payments(year, month, { signal }),
+    }),
+
   recurringDetail: (id: string) =>
     queryOptions({
       queryKey: ['recurring-charges', 'detail', id],

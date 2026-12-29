@@ -107,6 +107,17 @@ class RecurringOccurrenceResponse(BaseModel):
     expected_amount: Decimal | None = None
 
 
+class RecurringPaymentResponse(BaseModel):
+    """A movement of a series, as the calendar shows it."""
+
+    charge_id: uuid.UUID
+    transaction_id: uuid.UUID
+    date: date
+    amount: Decimal
+    currency: str
+    converted_amount: Decimal | None = None
+
+
 class RecurringDetailResponse(RecurringChargeResponse):
     occurrences: list[RecurringOccurrenceResponse] = []
 

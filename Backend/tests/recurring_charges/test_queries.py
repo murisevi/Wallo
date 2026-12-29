@@ -12,6 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.categories.models import Category
+from app.exchange_rates.models import ExchangeRate
 from app.recurring_charges import service as svc
 from app.recurring_charges.models import RecurringCharge
 from app.transactions.models import Transaction
@@ -159,6 +160,47 @@ async def test_filters_of_the_list(world: World) -> None:
     assert await names(include_ended=True) == {*states, "nómina"}
     assert await names(statuses=["ended", "paused"]) == {"ended", "paused"}
     assert await names(direction="CRDT") == {"nómina"}
+
+
+async def test_payments_of_a_month(
+    api: AsyncClient, sessions: Sessions, user: BankUser
+) -> None:
+    days = (date(2026, 1, 31), date(2026, 2, 1), date(2026, 2, 28), date(2026, 3, 1))
+    owners = [user, await _create_bank_user(sessions)]
+    movements = {}
+    for owner in owners:
+        _, movements[owner.id] = await _seed_bank_and_txns(
+            sessions, owner, [(day, "-30.00", "GIMNASIO", "DBIT") for day in days]
+        )
+        async with sessions() as db:
+            foreign = await db.get(Transaction, movements[owner.id][2])
+            assert foreign is not None
+            foreign.currency = "DKK"
+            db.add(ExchangeRate(currency="DKK", rate_date=days[1], rate=Decimal("7.5")))
+            if owner is user:
+                await db.commit()
+        series = await _add_charge(sessions, owner, status_val="active")
+        for movement in movements[owner.id]:
+            linked = await api.post(
+                f"{URL}/{series}/occurrences",
+                json={"transaction_id": str(movement)},
+                headers=owner.headers,
+            )
+            assert linked.status_code in (200, 201)
+
+    response = await api.get(
+        f"{URL}/payments", params={"year": 2026, "month": 2}, headers=user.headers
+    )
+
+    first, second = response.json()
+    mine = movements[user.id]
+    assert [first["transaction_id"], second["transaction_id"]] == [
+        str(mine[1]),
+        str(mine[2]),
+    ]
+    assert (first["date"], first["amount"]) == ("2026-02-01", "30.00")
+    assert Decimal(first["converted_amount"]) == Decimal("30.00")
+    assert Decimal(second["converted_amount"]) == Decimal("4.00")
 
 
 # ---------------------------------------------------------------------------

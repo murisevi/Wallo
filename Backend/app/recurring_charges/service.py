@@ -68,6 +68,7 @@ from app.recurring_charges.schemas import (
     RecurringDetailResponse,
     RecurringListResponse,
     RecurringOccurrenceResponse,
+    RecurringPaymentResponse,
     RecurringSummaryResponse,
     RecurringUpdateRequest,
     UpcomingRecurringResponse,
@@ -1093,6 +1094,58 @@ async def get_detail(
             )
         )
     return RecurringDetailResponse(**base.model_dump(), occurrences=occurrences)
+
+
+async def payments_of_month(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    year: int,
+    month: int,
+    user_currency: str = "EUR",
+) -> list[RecurringPaymentResponse]:
+    """Movements linked to the series during a month, converted at their own rate."""
+    first = date(year, month, 1)
+    rows = (
+        await db.execute(
+            select(
+                RecurringOccurrence.charge_id,
+                Transaction.id,
+                Transaction.date,
+                Transaction.amount,
+                Transaction.currency,
+            )
+            .join(Transaction, RecurringOccurrence.transaction_id == Transaction.id)
+            .join(RecurringCharge, RecurringOccurrence.charge_id == RecurringCharge.id)
+            .where(
+                RecurringOccurrence.user_id == user_id,
+                RecurringCharge.status != "rejected",
+                Transaction.date >= first,
+                Transaction.date <= first.replace(day=last_day_of_month(year, month)),
+            )
+            .order_by(Transaction.date, Transaction.id)
+        )
+    ).all()
+    currencies = {row.currency for row in rows} | {user_currency}
+    rates = (
+        await load_rates(db, currencies, {row.date for row in rows})
+        if len(currencies) > 1
+        else None
+    )
+    return [
+        RecurringPaymentResponse(
+            charge_id=row.charge_id,
+            transaction_id=row.id,
+            date=row.date,
+            amount=abs(row.amount),
+            currency=row.currency,
+            converted_amount=(
+                rates.convert(abs(row.amount), row.currency, row.date, user_currency)
+                if rates is not None
+                else abs(row.amount)
+            ),
+        )
+        for row in rows
+    ]
 
 
 # ---------------------------------------------------------------------------

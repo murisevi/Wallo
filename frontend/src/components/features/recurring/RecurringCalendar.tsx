@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useRecurringPayments } from '@/hooks/useRecurringCharges';
 import { convertedLabel, formatCurrency, formatDate } from '@/lib/format';
 import {
   periodicityLabel,
@@ -42,9 +43,15 @@ export function RecurringCalendar({
   const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() });
   const [selectedDay, setSelectedDay] = useState<number>(now.getDate());
 
+  const {
+    data: payments,
+    isLoading,
+    isError,
+  } = useRecurringPayments(cursor.year, cursor.month + 1);
+
   const eventsByDay = useMemo(
-    () => projectMonthEvents(items, cursor.year, cursor.month),
-    [items, cursor.year, cursor.month],
+    () => projectMonthEvents(items, payments ?? [], cursor.year, cursor.month),
+    [items, payments, cursor.year, cursor.month],
   );
 
   const firstDayOfMonth = new Date(cursor.year, cursor.month, 1);
@@ -154,6 +161,12 @@ export function RecurringCalendar({
           })}
         </div>
 
+        {isError && (
+          <p role="alert" className="mt-3 text-xs text-red-600">
+            No se pudieron cargar los movimientos de este mes. Solo se ven las previsiones.
+          </p>
+        )}
+
         {/* Legend */}
         <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 border-t border-[#f3f4f3] pt-3 text-[11px] text-[#5d605f]">
           {(['paid', 'paid_changed', 'upcoming', 'overdue'] as CalendarEventState[]).map(
@@ -179,17 +192,15 @@ export function RecurringCalendar({
 
         {selectedEvents.length === 0 ? (
           <p className="py-10 text-center text-sm text-[#5d605f]">
-            Sin pagos ni cobros previstos para este día.
+            {isLoading ? 'Cargando movimientos…' : 'Sin pagos ni cobros este día.'}
           </p>
         ) : (
           <div className="mt-4 space-y-2.5">
             {selectedEvents.map((ev, idx) => {
               const isCredit = ev.charge.direction === 'CRDT';
-              const approx = convertedLabel(
-                ev.charge.currency,
-                ev.charge.converted_amount,
-                mainCurrency,
-              );
+              // What was really paid, or what the series usually costs
+              const { amount, currency, converted_amount } = ev.payment ?? ev.charge;
+              const approx = convertedLabel(currency, converted_amount, mainCurrency);
               return (
                 <button
                   key={`${ev.charge.id}-${idx}`}
@@ -218,7 +229,7 @@ export function RecurringCalendar({
                         }`}
                       >
                         {isCredit ? '+' : ''}
-                        {formatCurrency(ev.charge.amount, ev.charge.currency)}
+                        {formatCurrency(amount, currency)}
                       </p>
                       {approx && (
                         <p className="text-[11px] text-[#5d605f]">{approx}</p>
