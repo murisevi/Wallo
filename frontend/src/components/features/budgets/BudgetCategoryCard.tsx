@@ -5,7 +5,7 @@ import {
   ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, HelpCircle,
 } from 'lucide-react';
 import type { Budget } from '@/types/budget';
-import { numberFormat } from '@/lib/format';
+import { Amount } from '@/components/features/amounts';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -30,15 +30,6 @@ const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
   book:            { bg: 'bg-indigo-100', icon: 'text-indigo-600' },
   repeat:          { bg: 'bg-violet-100', icon: 'text-violet-600' },
 };
-
-function formatEur(value: string | number): string {
-  const num = typeof value === 'string' ? parseFloat(value) : value;
-  return numberFormat({
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 2,
-  }).format(num);
-}
 
 function progressBarColor(pct: number): string {
   if (pct >= 100) return 'bg-red-500';
@@ -90,9 +81,11 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
 
         <p className="ml-auto shrink-0 text-xs text-[#5d605f]">
           Gastado{' '}
-          <span className="font-semibold text-[#303333]">{formatEur(budget.amount_spent)}</span>
+          <span className="font-semibold text-[#303333]">
+            <Amount value={budget.amount_spent} currency="EUR" />
+          </span>
           {' / '}
-          {formatEur(budget.amount_limit)}
+          <Amount value={budget.amount_limit} currency="EUR" />
         </p>
       </div>
 
