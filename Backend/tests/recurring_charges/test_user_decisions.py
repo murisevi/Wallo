@@ -1092,6 +1092,36 @@ async def test_synchronising_again_changes_nothing(world: World) -> None:
     assert await state() == first
 
 
+async def test_every_payment_knows_when_it_was_expected(world: World) -> None:
+    """It used to be the day of the payment, so that no payment was ever late."""
+    paid = [date(2026, 1, 5), date(2026, 2, 5), date(2026, 3, 5), date(2026, 4, 7)]
+    movements = await world.pay(STREAM, "-12.00", paid)
+    await world.sync(date(2026, 4, 8))
+    movements += await world.pay(STREAM, "-12.00", [date(2026, 5, 4)])
+    await world.sync(date(2026, 5, 6))
+
+    detail = await svc.get_detail(world.db, world.user_id, (await world.only()).id)
+    expected = {o.transaction_id: o.expected_date for o in detail.occurrences}
+    # 5 April was a Sunday
+    assert [expected[movement] for movement in movements] == [
+        *paid[:3],
+        date(2026, 4, 6),
+        date(2026, 5, 5),
+    ]
+
+
+async def test_a_weekly_payment_is_expected_a_week_after_the_one_before(
+    world: World,
+) -> None:
+    mondays = [date(2026, 3, 2) + timedelta(days=7 * n) for n in range(5)]
+    movements = await world.pay(STREAM, "-12.00", [*mondays[:4], date(2026, 3, 31)])
+    await world.sync(date(2026, 4, 1))
+
+    detail = await svc.get_detail(world.db, world.user_id, (await world.only()).id)
+    expected = {o.transaction_id: o.expected_date for o in detail.occurrences}
+    assert [expected[movement] for movement in movements] == [None, *mondays[1:]]
+
+
 async def test_a_weekly_series_keeps_its_monday(world: World) -> None:
     monday = date(2026, 1, 5)
     await world.pay(

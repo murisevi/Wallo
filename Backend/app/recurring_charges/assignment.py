@@ -15,7 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.recurring_charges.detector import (
     AUTO_CONFIRM_MIN_PAYMENTS,
+    PERIOD_MONTHS,
     DetectedSeries,
+    adjust_weekend_tink,
     apply_lifecycle_status,
     compute_next_date_from_rule,
     covered_cycle,
@@ -72,22 +74,42 @@ def link_payments(
 
     ``linked`` are the dates of the payments that it already had. The caller flushes.
     """
-    dates = list(linked)
-    added: list[RecurringOccurrence] = []
-    for payment in payments:
-        occurrence = RecurringOccurrence(
+    new = list(payments)
+    dates = sorted([*linked, *(payment.date for payment in new)])
+    # A payment may move the day of the series: expected is what it said before.
+    was_known = bool(rc.occurrence_count) or rc.source == "manual"
+    expected = [_expected_date(rc, p.date, dates) for p in new] if was_known else []
+    added = [
+        RecurringOccurrence(
             user_id=rc.user_id,
             charge_id=rc.id,
             transaction_id=payment.transaction_id,
             match_method=method,
-            expected_date=payment.date,
             expected_amount=detected.expected_amount if detected else rc.amount,
         )
-        db.add(occurrence)
-        added.append(occurrence)
-        dates.append(payment.date)
+        for payment in new
+    ]
+    db.add_all(added)
     refresh_series(rc, dates, today, detected=detected)
+    if not was_known:
+        expected = [_expected_date(rc, p.date, dates) for p in new]
+    for occurrence, day in zip(added, expected, strict=True):
+        occurrence.expected_date = day
     return added
+
+
+def _expected_date(
+    rc: RecurringCharge, paid_on: date, dates: list[date]
+) -> date | None:
+    """Day on which the series should have been charged, instead of ``paid_on``."""
+    if PERIOD_MONTHS.get(rc.periodicity, 1):
+        due = covered_cycle(paid_on, rc.periodicity, rc.anchor_type, rc.anchor_value)
+        if rc.anchor_type in ("END_OF_MONTH", "LAST_BUSINESS_DAY"):
+            return due
+        return adjust_weekend_tink(due, rc.weekend_mode)
+    # Counted in days: from the payment before. Nothing says when to expect the first.
+    previous = max((day for day in dates if day < paid_on), default=None)
+    return _next_after(rc, previous) if previous else None
 
 
 def refresh_series(
