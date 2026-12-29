@@ -15,6 +15,7 @@ import {
   projectedMonthEndBalance,
   recentPriceChangePct,
   recurringEditForm,
+  recurringLinkLabel,
   signalLabel,
   statusLabel,
   suggestNextDate,
@@ -81,6 +82,18 @@ it('formats all 8 periodicities, lifecycle statuses, and banking signals in Span
   assert.equal(statusLabel('suggested'), 'Por revisar');
   assert.equal(statusLabel('overdue'), 'Atrasado');
   assert.equal(signalLabel('direct_debit'), 'Adeudo directo');
+});
+
+it('does not say that a suggestion is recurring', () => {
+  const movement = { recurring_display_name: 'Gimnasio' };
+  assert.equal(
+    recurringLinkLabel({ ...movement, recurring_status: 'suggested' }),
+    'Posible recurrente: Gimnasio',
+  );
+  assert.equal(
+    recurringLinkLabel({ ...movement, recurring_status: 'active' }),
+    'Recurrente: Gimnasio',
+  );
 });
 
 it('computes overdue days and recent price hikes within 35 days', () => {

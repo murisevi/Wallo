@@ -9,7 +9,7 @@ import {
 } from '@/hooks/useRecurringCharges';
 import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
 import { formatCurrency } from '@/lib/format';
-import { buildSeedCreateValues, periodicityLabel } from '@/lib/recurring';
+import { buildSeedCreateValues, periodicityLabel, recurringLinkLabel } from '@/lib/recurring';
 import { activeTransfer } from '@/lib/transfers';
 import type { Transaction } from '@/types';
 
@@ -45,15 +45,21 @@ export function TransactionRecurringAction({
 
   if (transaction.recurring_charge_id) {
     const chargeId = transaction.recurring_charge_id;
-    const label = transaction.recurring_display_name ?? 'Serie recurrente';
+    const isSuggested = transaction.recurring_status === 'suggested';
     return (
-      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#e8f5ee] px-3.5 py-2.5">
+      <div
+        className={`flex flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 ${
+          isSuggested ? 'bg-amber-50' : 'bg-[#e8f5ee]'
+        }`}
+      >
         <Link
           href={`/recurring?id=${chargeId}`}
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1a6b3c] hover:underline"
+          className={`inline-flex items-center gap-1.5 text-xs font-bold hover:underline ${
+            isSuggested ? 'text-amber-800' : 'text-[#1a6b3c]'
+          }`}
         >
           <Repeat size={13} />
-          Recurrente: {label}
+          {recurringLinkLabel(transaction)}
         </Link>
         <button
           type="button"

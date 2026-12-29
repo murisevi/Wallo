@@ -170,6 +170,7 @@ class DashboardService:
                 SuggestedCategory,
                 RecurringCharge.id,
                 RecurringCharge.display_name,
+                RecurringCharge.status,
             )
             .join(BankAccount, Transaction.account_id == BankAccount.id)
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
@@ -219,14 +220,15 @@ class DashboardService:
             suggested_category,
             rec_id,
             rec_name,
+            rec_status,
         ) in txn_rows:
             resp = TransactionResponse.model_validate(txn)
             resp.account_iban = mask_iban(iban)
             resp.amount_eur = amount_eur
             resp.transfer = transfers.get(txn.id)
-            if rec_id is not None and rec_name is not None:
-                resp.recurring_charge_id = rec_id
-                resp.recurring_display_name = rec_name
+            resp.recurring_charge_id = rec_id
+            resp.recurring_display_name = rec_name
+            resp.recurring_status = rec_status
             if category is not None:
                 resp.category_name = category.name
                 resp.category_icon = category.icon

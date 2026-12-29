@@ -62,6 +62,15 @@ export function signalLabel(signal: string): string {
   return SIGNAL_LABELS[signal] ?? signal;
 }
 
+/** What a movement says of its series. A suggestion is not said as if it were certain. */
+export function recurringLinkLabel(movement: {
+  recurring_display_name?: string | null;
+  recurring_status?: string | null;
+}): string {
+  const kind = movement.recurring_status === 'suggested' ? 'Posible recurrente' : 'Recurrente';
+  return `${kind}: ${movement.recurring_display_name ?? 'ver serie'}`;
+}
+
 export function endReasonLabel(reason: string | null): string | null {
   if (!reason) return null;
   return END_REASON_LABELS[reason] ?? reason;

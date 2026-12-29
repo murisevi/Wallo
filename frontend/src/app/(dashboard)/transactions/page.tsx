@@ -50,6 +50,7 @@ import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { TransferBadge } from '@/components/features/transfers/TransferBadge';
 import { TransferDetails } from '@/components/features/transfers/TransferDetails';
 import { TransactionRecurringAction } from '@/components/features/recurring/TransactionRecurringAction';
+import { recurringLinkLabel } from '@/lib/recurring';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
 import type { Category } from '@/types/categories';
@@ -421,11 +422,15 @@ function TableRow({
                 <Link
                   href={`/recurring?id=${txn.recurring_charge_id}`}
                   onClick={(event) => event.stopPropagation()}
-                  className="mt-0.5 inline-flex max-w-full items-center gap-1 rounded-full bg-[#e8f5ee] px-2 py-0.5 text-[10px] font-bold text-[#1a6b3c] hover:bg-[#d8efe2] transition-colors"
+                  className={`mt-0.5 inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                    txn.recurring_status === 'suggested'
+                      ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'bg-[#e8f5ee] text-[#1a6b3c] hover:bg-[#d8efe2]'
+                  }`}
                 >
                   <Repeat size={10} className="shrink-0" />
                   <span className="truncate">
-                    Recurrente: {txn.recurring_display_name ?? 'Ver'}
+                    {recurringLinkLabel(txn)}
                   </span>
                 </Link>
               )}

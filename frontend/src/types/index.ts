@@ -2,7 +2,7 @@
 
 import type { Category } from '@/types/categories';
 import type { SavingsGoal } from '@/types/goals';
-import type { RecurringCharge } from '@/types/recurring';
+import type { RecurringCharge, RecurringStatus } from '@/types/recurring';
 
 export type { Category } from '@/types/categories';
 export type { SavingsGoal } from '@/types/goals';
@@ -169,6 +169,8 @@ export interface Transaction {
   transfer: Transfer | null;
   recurring_charge_id?: string | null;
   recurring_display_name?: string | null;
+  /** A suggested series is only a guess until the user confirms it */
+  recurring_status?: RecurringStatus | null;
 }
 
 export interface TransactionList {

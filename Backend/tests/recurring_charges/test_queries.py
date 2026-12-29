@@ -340,27 +340,40 @@ async def test_at_most_five_hints(
     assert len(hints.json()) == 5
 
 
-async def test_a_movement_does_not_show_a_rejected_series(
+async def test_a_movement_says_whether_its_series_is_only_a_suggestion(
     api: AsyncClient, sessions: Sessions, user: BankUser
 ) -> None:
     _, [movement] = await _seed_bank_and_txns(
         sessions, user, [(date.today(), "-30.00", "GIMNASIO INVENTADO", "DBIT")]
     )
-    series = await _add_charge(sessions, user, status_val="active")
+    series = await _add_charge(sessions, user)
     await api.post(
         f"{URL}/{series}/occurrences",
         json={"transaction_id": str(movement)},
         headers=user.headers,
     )
 
-    async def shown() -> list[str | None]:
-        recent = await api.get("/api/v1/dashboard/", headers=user.headers)
-        listed = await api.get("/api/v1/transactions/", headers=user.headers)
-        return [
-            recent.json()["recent_transactions"][0]["recurring_charge_id"],
-            listed.json()["transactions"][0]["recurring_charge_id"],
-        ]
+    async def shown() -> set[tuple[str | None, str | None]]:
+        """The same in the dashboard, in the list and when changing the category."""
+        headers = user.headers
+        recent = await api.get("/api/v1/dashboard/", headers=headers)
+        listed = await api.get("/api/v1/transactions/", headers=headers)
+        changed = await api.patch(
+            f"/api/v1/transactions/{movement}",
+            json={"category_id": None},
+            headers=headers,
+        )
+        return {
+            (answer["recurring_charge_id"], answer["recurring_status"])
+            for answer in (
+                recent.json()["recent_transactions"][0],
+                listed.json()["transactions"][0],
+                changed.json(),
+            )
+        }
 
-    assert await shown() == [str(series)] * 2
+    assert await shown() == {(str(series), "suggested")}
+    await api.patch(f"{URL}/{series}/confirm", headers=user.headers)
+    assert await shown() == {(str(series), "active")}
     await api.patch(f"{URL}/{series}/reject", headers=user.headers)
-    assert await shown() == [None, None]
+    assert await shown() == {(None, None)}

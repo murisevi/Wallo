@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -88,13 +89,17 @@ def _transaction_response(
     category: Category | None = None,
     suggested_category: Category | None = None,
     transfer: TransferResponse | None = None,
-    recurring_link: tuple[uuid.UUID, str] | None = None,
+    recurring_link: Sequence[Any] | None = None,
 ) -> TransactionResponse:
     """Build a response with confirmed and suggested category details."""
     resp = TransactionResponse.model_validate(txn)
     resp.transfer = transfer
     if recurring_link is not None:
-        resp.recurring_charge_id, resp.recurring_display_name = recurring_link
+        (
+            resp.recurring_charge_id,
+            resp.recurring_display_name,
+            resp.recurring_status,
+        ) = recurring_link
     resp.account_iban = iban
     resp.amount_eur = amount_eur
     if category is not None:
@@ -383,6 +388,7 @@ async def get_transactions(
             SuggestedCategory,
             RecurringCharge.id,
             RecurringCharge.display_name,
+            RecurringCharge.status,
         )
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
@@ -426,8 +432,7 @@ async def get_transactions(
         amount_eur,
         category_obj,
         suggested_category_obj,
-        rec_id,
-        rec_name,
+        *recurring_link,
     ) in rows:
         items.append(
             _transaction_response(
@@ -437,9 +442,7 @@ async def get_transactions(
                 category=category_obj,
                 suggested_category=suggested_category_obj,
                 transfer=transfers.get(txn.id),
-                recurring_link=(rec_id, rec_name)
-                if rec_id is not None and rec_name is not None
-                else None,
+                recurring_link=recurring_link,
             )
         )
 
@@ -512,6 +515,7 @@ async def update_transaction_category(
             AMOUNT_EUR,
             RecurringCharge.id,
             RecurringCharge.display_name,
+            RecurringCharge.status,
         )
         .join(Transaction, Transaction.account_id == BankAccount.id)
         .outerjoin(
@@ -530,7 +534,7 @@ async def update_transaction_category(
         )
         .where(Transaction.id == txn.id)
     )
-    iban, amount_eur, rec_id, rec_name = (await db.execute(extra_stmt)).one()
+    iban, amount_eur, *recurring_link = (await db.execute(extra_stmt)).one()
 
     transfers = await load_transfers(db, user_id, [txn.id])
 
@@ -540,7 +544,5 @@ async def update_transaction_category(
         amount_eur,
         category,
         transfer=transfers.get(txn.id),
-        recurring_link=(rec_id, rec_name)
-        if rec_id is not None and rec_name is not None
-        else None,
+        recurring_link=recurring_link,
     )
