@@ -631,6 +631,24 @@ async def test_a_new_neighbour_of_a_rejected_series_is_shown(world: World) -> No
     assert (new.amount, new.status) == (Decimal("5.99"), "active")
 
 
+@pytest.mark.parametrize(("amount", "shown"), [("-12.00", False), ("-60.00", True)])
+async def test_a_rejection_without_its_payments_is_about_that_amount(
+    world: World, amount: str, shown: bool
+) -> None:
+    """The bank was disconnected without keeping its movements, and connected again."""
+    old = await world.pay(STREAM, "-12.00", monthly(2026, 1, 4, 8))
+    await world.sync(date(2026, 4, 10))
+    await svc.dismiss(world.db, world.user_id, (await world.only()).id)
+    for table in (RecurringOccurrence, Transaction):
+        key = Transaction.id if table is Transaction else table.transaction_id
+        await world.db.execute(delete(table).where(key.in_(old)))
+
+    await world.pay(STREAM, amount, monthly(2026, 1, 5, 8))
+    await world.sync(date(2026, 5, 10), times=2)
+
+    assert bool(await world.series(status="active")) is shown
+
+
 async def test_a_movement_of_a_rejected_series_can_be_used_again(world: World) -> None:
     payments = await world.pay(STREAM, "-9.99", monthly(2026, 1, 4, 5))
     await world.sync(date(2026, 4, 8))
@@ -866,6 +884,24 @@ async def test_disconnecting_a_bank_leaves_the_other_one_as_it_was(
     await world.sync(date(2026, 6, 22), times=2)
     assert [s.status for s in await world.series()] == ["active", "active"]
     assert await world.monthly() == Decimal("55.00")
+
+
+async def test_a_manual_series_does_not_leave_with_its_bank(world: World) -> None:
+    """The user wrote it: it may go on being paid from somewhere else."""
+    [paid] = await world.pay("GIMNASIO INVENTADO", "-30.00", [date(2026, 6, 5)])
+    Clock.now = date(2026, 6, 6)
+    await svc.create_manual(
+        world.db,
+        world.user_id,
+        create("Gimnasio", "30.00", date(2026, 7, 5), seed_transaction_id=paid),
+    )
+    world.bank.status = "disconnected"
+    await world.db.flush()
+    await svc.reconcile_after_disconnect(world.db, world.user_id)
+    await world.sync(date(2026, 6, 20))
+
+    assert (await world.only()).status == "active"
+    assert await world.monthly() == Decimal("30.00")
 
 
 # ---------------------------------------------------------------------------
