@@ -12,6 +12,8 @@ const DONUT_COLORS: Record<string, string> = {
   shirt:           '#9333ea',
   book:            '#4f46e5',
   repeat:          '#7c3aed',
+  plane:           '#0284c7',
+  users:           '#0891b2',
 };
 const DEFAULT_COLOR = '#94a3b8';
 

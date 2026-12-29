@@ -1,7 +1,7 @@
 """Upgrade recurring_charges schema and add recurring_occurrences table.
 
 Revision ID: e6f7a8b9c0d1
-Revises: d4e5f6a7b8c9
+Revises: 956867234d98
 Create Date: 2026-12-29 10:00:00.000000
 """
 
@@ -14,7 +14,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "e6f7a8b9c0d1"
-down_revision: str | None = "d4e5f6a7b8c9"
+down_revision: str | None = "956867234d98"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

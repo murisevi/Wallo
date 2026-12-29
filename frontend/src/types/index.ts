@@ -153,17 +153,19 @@ export interface Transaction {
     | 'merchant_map'
     | 'mcc'
     | 'global_dict'
+    | 'merchant_profile'
     | 'keyword_rule'
-    | 'ml_auto'
     | 'manual'
     | null;
   confidence_score: number | null;
   is_manually_corrected: boolean;
+  /** Whether a correction can reach others of the same shop or person. */
+  has_merchant: boolean;
   suggested_category_id: string | null;
   suggested_category: Category | null;
   suggested_category_name: string | null;
   suggested_category_icon: string | null;
-  suggested_categorization_method: 'ml_suggested' | 'keyword_suggested' | null;
+  suggested_categorization_method: 'keyword_suggested' | 'merchant_suggested' | null;
   suggested_confidence_score: number | null;
   transfer: Transfer | null;
   recurring_charge_id?: string | null;

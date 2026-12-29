@@ -14,13 +14,6 @@
       "procedencia": "Icono de aplicacion Wallo verificado.",
       "revisado": true
     },
-    "Backend/data/training_data.csv": {
-      "sha256": "f54137515755a7a7f3b1ad9ad8b1e40c47af0c4815ccd308519f9f645756b44a",
-      "tipo": "datos_aplazados_t3_3",
-      "procedencia": "Fichero excluido de edicion por aplazamiento de T3.3; sujeto a control de salida T1.6.",
-      "estado": "aplazado_t3_3",
-      "revisado": true
-    },
     "Backend/scripts/init_db_roles.sql": {
       "sha256": "0b4d9c12b0065981e26cef46df421ef2797c3742de52375eec837f469e54fa57",
       "tipo": "sql_sin_datos",

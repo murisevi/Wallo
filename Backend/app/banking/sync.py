@@ -32,6 +32,7 @@ from app.banking.service import (
     has_expired,
     process_pending_session_closures,
 )
+from app.categories import merchant_profiles
 from app.core.cache import commit_and_invalidate_dashboard
 from app.core.logging_utils import opaque_ref
 
@@ -193,6 +194,7 @@ async def sync_user(
         # A connection without accounts has nothing to go wrong.
         await _finish(db, dict.fromkeys(claimed) | errors, requested_at)
         await commit_and_invalidate_dashboard(db, redis, user_id)
+        merchant_profiles.wake()
         return True
 
 

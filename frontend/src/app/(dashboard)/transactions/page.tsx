@@ -22,18 +22,17 @@ import {
   BookOpen,
   Repeat,
   TrendingUp,
+  Plane,
+  Users,
   CreditCard,
   Calendar,
   Info,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import {
-  useAcceptSuggestions,
-  useSetTransactionCategory,
-  useTransactions,
-} from '@/hooks/useTransactions';
+import { useSetTransactionCategory, useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
+import { onlyThisReason } from '@/lib/category-scope';
 import { queries } from '@/lib/queries';
 import { accountLabel, convertedLabel, formatDate as formatWith } from '@/lib/format';
 import {
@@ -51,6 +50,7 @@ import { TransferBadge } from '@/components/features/transfers/TransferBadge';
 import { TransferDetails } from '@/components/features/transfers/TransferDetails';
 import { TransactionRecurringAction } from '@/components/features/recurring/TransactionRecurringAction';
 import { recurringLinkLabel } from '@/lib/recurring';
+import { UnconfirmedMerchants } from '@/components/features/UnconfirmedMerchants';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
 import type { Category } from '@/types/categories';
@@ -69,6 +69,8 @@ const ICON_MAP: Record<string, React.ElementType> = {
   book: BookOpen,
   repeat: Repeat,
   'trending-up': TrendingUp,
+  plane: Plane,
+  users: Users,
 };
 
 // ─── Category colour map (by name slug) ──────────────────────────────────────
@@ -106,6 +108,14 @@ const CATEGORY_COLOURS: Record<string, { bg: string; text: string; iconBg: strin
     bg: 'bg-amber-50', text: 'text-amber-800',
     iconBg: 'bg-amber-100', iconColor: 'text-amber-500',
   },
+  'viajes': {
+    bg: 'bg-sky-50', text: 'text-sky-800',
+    iconBg: 'bg-sky-100', iconColor: 'text-sky-600',
+  },
+  'pagos a personas': {
+    bg: 'bg-cyan-50', text: 'text-cyan-800',
+    iconBg: 'bg-cyan-100', iconColor: 'text-cyan-600',
+  },
 };
 
 const DEFAULT_EXPENSE_COLOURS = {
@@ -139,6 +149,8 @@ function renderCategoryIcon(icon: string | null, className: string) {
   if (iconName === 'book') return <BookOpen size={15} className={className} />;
   if (iconName === 'repeat') return <Repeat size={15} className={className} />;
   if (iconName === 'trending-up') return <TrendingUp size={15} className={className} />;
+  if (iconName === 'plane') return <Plane size={15} className={className} />;
+  if (iconName === 'users') return <Users size={15} className={className} />;
   return <CreditCard size={15} className={className} />;
 }
 
@@ -163,14 +175,14 @@ function formatCategorizationMethod(method: Transaction['categorization_method']
   if (method === 'mcc') return 'Código comercio';
   if (method === 'global_dict') return 'Diccionario';
   if (method === 'keyword_rule') return 'Regla semántica';
-  if (method === 'ml_auto') return 'Automática';
+  if (method === 'merchant_profile') return 'Ficha del comercio';
   if (method === 'manual') return 'Manual';
   return 'Sin método';
 }
 
 function formatSuggestionMethod(method: Transaction['suggested_categorization_method']): string {
   if (method === 'keyword_suggested') return 'Sugerencia semántica';
-  if (method === 'ml_suggested') return 'Sugerencia ML';
+  if (method === 'merchant_suggested') return 'Sugerencia por la ficha del comercio';
   return 'Sin sugerencia';
 }
 
@@ -203,27 +215,63 @@ function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void 
 
 // ─── Category edit modal ─────────────────────────────────────────────────────
 
-interface CategoryModalProps {
-  transaction: Transaction;
-  categories: Category[];
-  onClose: () => void;
-  onSaved: () => void;
+/** What the user is choosing a category for: a movement, or a shop in all of them. */
+interface CategoryTarget {
+  transactionId: string;
+  title: string;
+  isIncome: boolean;
+  /** Whether Wallo can recognise others of the same shop or person. */
+  hasMerchant: boolean;
+  categoryId: string | null;
+  /** Of the shop, when it is not about a single movement. */
+  movements?: number;
 }
 
-function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryModalProps) {
-  const [selected, setSelected] = useState<string | null>(
-    transaction.category_id ?? transaction.suggested_category_id ?? null,
-  );
+function targetOf(txn: Transaction): CategoryTarget {
+  return {
+    transactionId: txn.id,
+    title: txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',
+    isIncome: txn.credit_debit_indicator === 'CRDT',
+    hasMerchant: txn.has_merchant,
+    categoryId: txn.category_id ?? txn.suggested_category_id ?? null,
+  };
+}
+
+interface CategoryModalProps {
+  target: CategoryTarget;
+  categories: Category[];
+  onClose: () => void;
+  onSaved: (changed: number) => void;
+}
+
+function CategoryModal({ target, categories, onClose, onSaved }: CategoryModalProps) {
+  const [selected, setSelected] = useState<string | null>(target.categoryId);
+  const [onlyThis, setOnlyThis] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const isShop = target.movements !== undefined;
+  const ownType = target.isIncome ? 'income' : 'expense';
+  // For a whole shop, a category of the other kind would only be for one movement.
+  const offered = [
+    ...categories.filter((c) => c.type === ownType),
+    ...(isShop ? [] : categories.filter((c) => c.type !== ownType)),
+  ];
+  const onlyThisBecause = onlyThisReason(
+    target,
+    categories.find((c) => c.id === selected) ?? null,
+  );
 
   const mutation = useSetTransactionCategory();
 
   function handleSave() {
     mutation.mutate(
-      { transactionId: transaction.id, categoryId: selected },
       {
-        onSuccess: () => {
-          onSaved();
+        transactionId: target.transactionId,
+        categoryId: selected,
+        onlyThis: onlyThis || onlyThisBecause !== null,
+      },
+      {
+        onSuccess: (changed) => {
+          onSaved(changed);
           onClose();
         },
       },
@@ -233,8 +281,6 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
   function handleOverlayClick(e: React.MouseEvent) {
     if (e.target === overlayRef.current) onClose();
   }
-
-  const isCredit = transaction.credit_debit_indicator === 'CRDT';
 
   return (
     <div
@@ -247,10 +293,10 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
         <div className="mb-4 flex items-start justify-between">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-[#5d605f]">
-              Editar categoría
+              {isShop ? 'Elegir categoría' : 'Editar categoría'}
             </p>
             <p className="mt-0.5 text-sm font-semibold text-[#303333] truncate max-w-[240px]">
-              {transaction.description ?? transaction.creditor_name ?? transaction.debtor_name ?? 'Transacción'}
+              {target.title}
             </p>
           </div>
           <button
@@ -264,50 +310,76 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
         {/* Category list */}
         <div className="max-h-72 space-y-1.5 overflow-y-auto">
           {/* "Sin categoría" option */}
-          <button
-            onClick={() => setSelected(null)}
-            className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
-              selected === null
-                ? 'bg-[#0060ad]/10 text-[#0060ad] font-semibold ring-1 ring-[#0060ad]/20'
-                : 'hover:bg-[#f3f4f3] text-[#5d605f]'
-            }`}
-          >
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f3f4f3]">
-              <CreditCard size={14} className="text-[#5d605f]" />
-            </div>
-            Sin categoría
-          </button>
+          {!isShop && (
+            <button
+              onClick={() => setSelected(null)}
+              className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
+                selected === null
+                  ? 'bg-[#0060ad]/10 text-[#0060ad] font-semibold ring-1 ring-[#0060ad]/20'
+                  : 'hover:bg-[#f3f4f3] text-[#5d605f]'
+              }`}
+            >
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f3f4f3]">
+                <CreditCard size={14} className="text-[#5d605f]" />
+              </div>
+              Sin categoría
+            </button>
+          )}
 
-          {categories
-            .filter((c) => (isCredit ? c.type === 'income' : c.type === 'expense'))
-            .concat(categories.filter((c) => (isCredit ? c.type === 'expense' : c.type === 'income')))
-            .map((cat) => {
-              const Icon = getCategoryIcon(cat.icon);
-              const colours = getCategoryColours(cat.name, false);
-              const isActive = selected === cat.id;
-              return (
-                <button
-                  key={cat.id}
-                  onClick={() => setSelected(cat.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
-                    isActive
-                      ? 'bg-[#0060ad]/10 text-[#0060ad] font-semibold ring-1 ring-[#0060ad]/20'
-                      : 'hover:bg-[#f3f4f3] text-[#303333]'
-                  }`}
+          {offered.map((cat) => {
+            const Icon = getCategoryIcon(cat.icon);
+            const colours = getCategoryColours(cat.name, false);
+            const isActive = selected === cat.id;
+            return (
+              <button
+                key={cat.id}
+                onClick={() => setSelected(cat.id)}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
+                  isActive
+                    ? 'bg-[#0060ad]/10 text-[#0060ad] font-semibold ring-1 ring-[#0060ad]/20'
+                    : 'hover:bg-[#f3f4f3] text-[#303333]'
+                }`}
+              >
+                <div
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${colours.iconBg}`}
                 >
-                  <div
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${colours.iconBg}`}
-                  >
-                    <Icon size={14} className={colours.iconColor} />
-                  </div>
-                  <span className="flex-1">{cat.name}</span>
-                  {cat.is_custom && (
-                    <span className="text-[10px] font-medium text-[#5d605f] opacity-60">custom</span>
-                  )}
-                </button>
-              );
-            })}
+                  <Icon size={14} className={colours.iconColor} />
+                </div>
+                <span className="flex-1">{cat.name}</span>
+                {cat.is_custom && (
+                  <span className="text-[10px] font-medium text-[#5d605f] opacity-60">custom</span>
+                )}
+              </button>
+            );
+          })}
         </div>
+
+        {/* Scope */}
+        {isShop ? (
+          <p className="mt-4 text-xs text-[#5d605f]">
+            Se aplica a todos sus movimientos sin corregir y a los próximos.
+          </p>
+        ) : onlyThisBecause ? (
+          <p className="mt-4 text-xs text-[#5d605f]">{onlyThisBecause}</p>
+        ) : (
+          <fieldset className="mt-4 space-y-1">
+            <legend className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+              Aplicar a
+            </legend>
+            <ScopeOption
+              checked={!onlyThis}
+              onSelect={() => setOnlyThis(false)}
+              label="Todos los de este comercio o persona"
+              hint="También los anteriores que no hayas corregido y los próximos."
+            />
+            <ScopeOption
+              checked={onlyThis}
+              onSelect={() => setOnlyThis(true)}
+              label="Solo este movimiento"
+              hint="Los demás siguen igual."
+            />
+          </fieldset>
+        )}
 
         {/* Actions */}
         <div className="mt-5 flex gap-2">
@@ -319,7 +391,7 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
           </button>
           <button
             onClick={handleSave}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || (isShop && selected === null)}
             className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 transition-all"
           >
             {mutation.isPending ? 'Guardando…' : 'Guardar'}
@@ -332,6 +404,34 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
         )}
       </div>
     </div>
+  );
+}
+
+function ScopeOption({
+  checked,
+  onSelect,
+  label,
+  hint,
+}: {
+  checked: boolean;
+  onSelect: () => void;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-1.5 hover:bg-[#f3f4f3]">
+      <input
+        type="radio"
+        name="category-scope"
+        checked={checked}
+        onChange={onSelect}
+        className="mt-0.5 accent-[#0060ad]"
+      />
+      <span>
+        <span className="block text-sm font-medium text-[#303333]">{label}</span>
+        <span className="block text-xs text-[#5d605f]">{hint}</span>
+      </span>
+    </label>
   );
 }
 
@@ -447,7 +547,6 @@ function TableRow({
               <CategoryBadge
                 name={txn.category.name}
                 color={txn.category.color}
-                confidence={txn.confidence_score}
                 method={txn.categorization_method}
                 onClick={() => onEdit(txn)}
               />
@@ -462,7 +561,6 @@ function TableRow({
               <CategoryBadge
                 name={`Sugerida: ${txn.suggested_category.name}`}
                 color={txn.suggested_category.color}
-                confidence={txn.suggested_confidence_score}
                 method={txn.suggested_categorization_method}
                 onClick={() => onEdit(txn)}
               />
@@ -755,7 +853,7 @@ export default function TransactionsPage() {
   }
 
   // ── Editing modal ──────────────────────────────────────────────────────────
-  const [editingTxn, setEditingTxn] = useState<Transaction | null>(null);
+  const [editing, setEditing] = useState<CategoryTarget | null>(null);
   const [expandedTxnId, setExpandedTxnId] = useState<string | null>(null);
 
   // ── Toast ──────────────────────────────────────────────────────────────────
@@ -783,15 +881,6 @@ export default function TransactionsPage() {
   const accountGone = Boolean(accountId && accounts && !account);
   const pageGone = page > totalPages;
 
-  const visibleSuggestionIds =
-    data?.transactions
-      .filter(
-        (txn) => !txn.category_id && txn.suggested_category_id && !activeTransfer(txn),
-      )
-      .map((txn) => txn.id) ?? [];
-
-  const acceptSuggestionsMutation = useAcceptSuggestions();
-
   // ── Handlers ───────────────────────────────────────────────────────────────
 
   function handleApply(e: React.FormEvent) {
@@ -816,24 +905,11 @@ export default function TransactionsPage() {
     return 'Aún no hay transacciones. Conecta un banco para empezar.';
   }
 
-  function handleCategorySaved() {
-    setToast({ message: 'Categoría actualizada', type: 'success' });
-  }
-
-  function handleAcceptSuggestions() {
-    acceptSuggestionsMutation.mutate(visibleSuggestionIds, {
-      onSuccess: (summary) => {
-        setToast({
-          message: `${summary.accepted} sugerencias aceptadas`,
-          type: 'success',
-        });
-      },
-      onError: () => {
-        setToast({
-          message: 'No se pudieron aceptar las sugerencias',
-          type: 'error',
-        });
-      },
+  function handleCategorySaved(changed: number) {
+    setToast({
+      message:
+        changed > 1 ? `Categoría actualizada en ${changed} movimientos` : 'Categoría actualizada',
+      type: 'success',
     });
   }
 
@@ -849,11 +925,11 @@ export default function TransactionsPage() {
       {toast && <Toast toast={toast} onDismiss={() => setToast(null)} />}
 
       {/* Category edit modal */}
-      {editingTxn && categories && (
+      {editing && categories && (
         <CategoryModal
-          transaction={editingTxn}
+          target={editing}
           categories={categories}
-          onClose={() => setEditingTxn(null)}
+          onClose={() => setEditing(null)}
           onSaved={handleCategorySaved}
         />
       )}
@@ -910,6 +986,24 @@ export default function TransactionsPage() {
             </button>
           </p>
         )}
+
+        {/* ── To confirm ─────────────────────────────────────────────────── */}
+        {/* About every account, so only in the first view of all of them. */}
+        <UnconfirmedMerchants
+          visible={!accountId && page === 1 && !hasActiveFilters}
+          onChoose={(merchant) =>
+            setEditing({
+              transactionId: merchant.transaction_id,
+              title: merchant.name,
+              isIncome: false,
+              categoryId: merchant.suggested_category?.id ?? null,
+              hasMerchant: true,
+              movements: merchant.movements,
+            })
+          }
+          onDone={(message) => setToast({ message, type: 'success' })}
+          onFailed={(message) => setToast({ message, type: 'error' })}
+        />
 
         {/* ── Filter bar ─────────────────────────────────────────────────── */}
         <form
@@ -1034,29 +1128,6 @@ export default function TransactionsPage() {
           </div>
         )}
 
-        {!isError && !isPlaceholderData && visibleSuggestionIds.length > 0 && (
-          <div className="flex flex-col gap-3 rounded-2xl border border-dashed border-[#0060ad]/25 bg-[#e8f0f8] p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-bold text-[#303333]">
-                Hay {visibleSuggestionIds.length} sugerencias visibles listas para revisar
-              </p>
-              <p className="mt-0.5 text-xs text-[#5d605f]">
-                Al aceptarlas se guardan como correcciones y aprenden para próximos movimientos.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={handleAcceptSuggestions}
-              disabled={acceptSuggestionsMutation.isPending}
-              className="rounded-xl bg-[#0060ad] px-4 py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
-            >
-              {acceptSuggestionsMutation.isPending
-                ? 'Aceptando...'
-                : 'Aceptar sugerencias visibles'}
-            </button>
-          </div>
-        )}
-
         {/* ── Transaction table ────────────────────────────────────────────── */}
         {!isError && (
           <div className="overflow-hidden rounded-2xl bg-white shadow-card-md">
@@ -1117,7 +1188,7 @@ export default function TransactionsPage() {
                       <TableRow
                         key={txn.id}
                         txn={txn}
-                        onEdit={setEditingTxn}
+                        onEdit={(edited) => setEditing(targetOf(edited))}
                         isExpanded={expandedTxnId === txn.id}
                         onToggleExpanded={handleToggleExpanded}
                         onTransferChanged={(message) => setToast({ message, type: 'success' })}

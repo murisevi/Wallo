@@ -68,18 +68,19 @@ class TransactionResponse(BaseModel):
     status: str
     category_text: str | None = None  # legacy string column (rarely populated)
     account_iban: str | None = None
+    # Whether a correction can reach others of the same shop or person.
+    has_merchant: bool = False
 
-    # Categorisation fields — populated after ML categorisation
+    # Categorisation fields
     category_id: uuid.UUID | None = None
     category: CategoryResponse | None = None  # nested category object
     category_name: str | None = None  # convenience duplicate for frontend
     category_icon: str | None = None  # convenience duplicate for frontend
-    # "merchant_map" | "ml_auto" | "ml_suggested" | "manual"
     categorization_method: str | None = None
     confidence_score: float | None = None  # 0.0 - 1.0
     is_manually_corrected: bool = False
 
-    # ML suggestion fields — do not affect reports/budgets until confirmed
+    # Suggestion fields — do not affect reports/budgets until confirmed
     suggested_category_id: uuid.UUID | None = None
     suggested_category: CategoryResponse | None = None
     suggested_category_name: str | None = None

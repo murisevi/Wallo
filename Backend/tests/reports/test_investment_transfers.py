@@ -15,7 +15,7 @@ from app.banking.models import BankAccount, BankConnection
 from app.budgets.service import _total_spent_for_period
 from app.categories.models import Category
 from app.categories.seed import seed_default_categories
-from app.categories.service import categorize_transaction, correct_category
+from app.categories.service import categorize_batch, correct_category
 from app.reports.schemas import PeriodEnum
 from app.reports.service import (
     get_cashflow_sankey,
@@ -105,7 +105,7 @@ async def test_transfer_to_ibkr_is_categorised_as_investment(
         db.add(txn)
         await db.flush()
 
-        await categorize_transaction(db, txn, user.id)
+        await categorize_batch(db, [txn], user.id)
 
         assert await _category_name(db, txn.category_id) == "Inversión"
 
@@ -124,7 +124,7 @@ async def test_transfer_from_ibkr_is_a_withdrawal(description: str) -> None:
         db.add(txn)
         await db.flush()
 
-        await categorize_transaction(db, txn, user.id)
+        await categorize_batch(db, [txn], user.id)
 
         assert await _category_name(db, txn.category_id) == "Retirada de inversión"
 
@@ -290,7 +290,7 @@ async def test_user_correction_still_wins() -> None:
         )
         db.add(first)
         await db.flush()
-        await categorize_transaction(db, first, user.id)
+        await categorize_batch(db, [first], user.id)
         assert await _category_name(db, first.category_id) == "Inversión"
 
         # User manually overrides the merchant to "Otros gastos".
@@ -304,7 +304,7 @@ async def test_user_correction_still_wins() -> None:
         )
         db.add(second)
         await db.flush()
-        await categorize_transaction(db, second, user.id)
+        await categorize_batch(db, [second], user.id)
 
         assert await _category_name(db, second.category_id) == "Otros gastos"
         assert second.categorization_method == "merchant_map"

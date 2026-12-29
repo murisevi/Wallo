@@ -79,14 +79,21 @@ class Transaction(Base):
         "category", String(50), nullable=True
     )
 
-    # Category FK + ML categorization fields
+    # Who was paid, to find their profile in merchants. Only card payments and direct
+    # debits have it.
+    merchant_key: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, index=True
+    )
+
+    # Category and why it has it
     category_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"),
         nullable=True,
         index=True,
     )
     categorization_method: Mapped[str | None] = mapped_column(
-        # "merchant_map" | "ml_auto" | "ml_suggested" | "manual"
+        # manual | merchant_map | rule_based | global_dict | keyword_rule
+        # | merchant_profile | mcc
         String(20),
         nullable=True,
     )
@@ -94,12 +101,13 @@ class Transaction(Base):
         Float,
         nullable=True,  # 0.0 - 1.0
     )
+    # The user decided, also if they decided that it has no category.
     is_manually_corrected: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
 
-    # ML suggestions are intentionally separate from category_id so reports and
-    # budgets only use confirmed/high-confidence categories.
+    # Suggestions are intentionally separate from category_id so reports and budgets
+    # only use confirmed/high-confidence categories.
     suggested_category_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"),
         nullable=True,
@@ -109,7 +117,8 @@ class Transaction(Base):
         Float, nullable=True
     )
     suggested_categorization_method: Mapped[str | None] = mapped_column(
-        String(20), nullable=True
+        String(20),
+        nullable=True,  # keyword_suggested | merchant_suggested
     )
 
     created_at: Mapped[datetime] = mapped_column(

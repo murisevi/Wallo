@@ -110,7 +110,7 @@ def _transactions(
                 "credit_debit_indicator": "CRDT" if is_income else "DBIT",
                 "status": "BOOK",
                 "category_id": category,
-                "categorization_method": "ml_auto" if category else None,
+                "categorization_method": "global_dict" if category else None,
                 "confidence_score": 0.9 if category else 0.0,
                 "is_manually_corrected": False,
             }

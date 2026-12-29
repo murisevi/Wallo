@@ -219,16 +219,13 @@ async def test_category_mutation_endpoints_invalidate_dashboard(
     r2 = await api.post(
         "/api/v1/categories/suggestions/accept",
         headers=user.headers,
-        json={"transaction_ids": [str(txn_id)]},
+        json={
+            "suggestions": [
+                {"transaction_id": str(txn_id), "category_id": str(cat_b)},
+            ]
+        },
     )
     assert r2.status_code == 200
-    assert user.cache_key in redis.deleted
-
-    # 3. POST /categories/recategorize
-    redis.deleted.clear()
-    await _warm_dashboard(api, user)
-    r3 = await api.post("/api/v1/categories/recategorize", headers=user.headers)
-    assert r3.status_code == 200
     assert user.cache_key in redis.deleted
 
 

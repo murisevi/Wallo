@@ -47,6 +47,7 @@ from app.banking.schemas import (
     ExternalClosureStatus,
     SyncError,
 )
+from app.categories import merchant_profiles
 from app.config import settings
 from app.core.csv_utils import sanitize_csv_cell
 from app.core.logging_utils import opaque_ref, safe_error_code
@@ -1021,6 +1022,7 @@ class BankingService:
                     )
                 )
             await self._db.commit()
+            merchant_profiles.wake()
         response = [BankAccountResponse.model_validate(a) for a in accounts]
         if on_committed is not None:
             await on_committed()

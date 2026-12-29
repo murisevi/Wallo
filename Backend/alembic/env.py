@@ -23,7 +23,15 @@ from app.banking.models import (  # noqa: F401
 )
 from app.budgets.models import Budget  # noqa: F401
 from app.categories.merchant_mapping import MerchantMapping  # noqa: F401
-from app.categories.models import Category, CategoryCorrection  # noqa: F401
+from app.categories.models import (  # noqa: F401
+    Category,
+    CategoryBackup,
+    CategoryCorrection,
+    CategoryRun,
+    CategoryRunChange,
+    LearnedCategory,
+    Merchant,
+)
 from app.config import settings
 from app.database import Base
 from app.exchange_rates.models import ExchangeRate  # noqa: F401

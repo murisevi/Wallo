@@ -125,6 +125,7 @@ services:
       ENABLE_BANKING_ENVIRONMENT:
       ENABLE_BANKING_REDIRECT_URL:
       BANKING_AUTO_SYNC:
+      MERCHANT_MODEL_API_KEY:
       INVESTMENTS_ENCRYPTION_KEY:
       IBKR_FLEX_ENVIRONMENT:
       IBKR_BACKFILL_MAX_YEARS:
@@ -134,8 +135,6 @@ services:
     volumes:
       # The .pem file is never copied into the image; mounted read-only.
       - ./Backend/keys:/app/keys:ro
-      # Keeps what the model learns when the container is replaced (T3.3 boundary intact).
-      - model_data:/app/data/models
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -194,7 +193,6 @@ services:
 
 volumes:
   postgres_data:
-  model_data:
 
 networks:
   # Publishes the port of nginx, without masquerading: it gives no way out.

@@ -1,22 +1,26 @@
-"""Category and CategoryCorrection SQLAlchemy models."""
+"""Categories, corrections and merchants."""
 
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
+    Float,
     ForeignKey,
+    Integer,
     Numeric,
     String,
     Text,
     func,
 )
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -70,7 +74,7 @@ class Category(Base):
 
 
 class CategoryCorrection(Base):
-    """Stores user corrections for active learning / ML retraining."""
+    """What the user corrected, and what Wallo had said before."""
 
     __tablename__ = "category_corrections"
 
@@ -88,25 +92,164 @@ class CategoryCorrection(Base):
         nullable=False,
     )
     original_description: Mapped[str] = mapped_column(Text, nullable=False)
-    cleaned_merchant: Mapped[str] = mapped_column(String(255), nullable=False)
+    # The key of the merchant, or NULL if nothing identifies it.
+    merchant_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # The one that the version before this column gave it. That version wrote it, or the
+    # migration when going back: this one leaves it empty and does not read it.
+    cleaned_merchant: Mapped[str | None] = mapped_column(String(255), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    # What it had, or was suggested if it had nothing.
     predicted_category_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("categories.id", ondelete="SET NULL"),
         nullable=True,
     )
-    corrected_category_id: Mapped[uuid.UUID] = mapped_column(
+    # Its categorization_method. NULL if it had no category.
+    previous_method: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    # NULL if the user left it without a category.
+    corrected_category_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("categories.id", ondelete="CASCADE"),
-        nullable=False,
+        nullable=True,
     )
+    # Only for that movement: it teaches nothing about the others of its merchant.
+    is_one_off: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # When it is written, and not when the transaction started, as now() says: the last
+    # choice of the user is the one that counts.
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        server_default=func.now(),
     )
 
     # Relationships
-    corrected_category: Mapped[Category] = relationship(
+    corrected_category: Mapped[Category | None] = relationship(
         "Category",
         foreign_keys=[corrected_category_id],
         back_populates="corrections",
     )
+
+
+class LearnedCategory(Base):
+    """What the user taught about a merchant: its expenses and its income, apart."""
+
+    __tablename__ = "learned_categories"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    merchant_key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    is_income: Mapped[bool] = mapped_column(Boolean, primary_key=True)
+    category_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("categories.id", ondelete="CASCADE")
+    )
+    # The user chose several categories, so the merchant does not tell which one.
+    is_ambiguous: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default="false"
+    )
+
+
+class CategoryBackup(Base):
+    """What the migrations changed in the rows of a user, to give it back.
+
+    The application does not use it.
+    """
+
+    __tablename__ = "category_backups"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    table_name: Mapped[str] = mapped_column(String(63))
+    row_id: Mapped[uuid.UUID]
+    previous: Mapped[dict[str, object]] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql")
+    )
+
+
+class Merchant(Base):
+    """What a shop sells, for all users. It does not say who has paid there."""
+
+    __tablename__ = "merchants"
+
+    # The same as in transactions.merchant_key, which has no foreign key on purpose: a
+    # sync must not wait for this table, nor depend on what it has.
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    # What the model was asked.
+    name: Mapped[str] = mapped_column(String(100))
+    payment_type: Mapped[str] = mapped_column(String(20))  # card | direct_debit
+    # What it answered.
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL")
+    )
+    confidence: Mapped[float | None] = mapped_column(Float)  # 0.0 - 1.0
+    brand: Mapped[str | None] = mapped_column(String(80))
+    model: Mapped[str | None] = mapped_column(String(50))
+    prompt_version: Mapped[int | None] = mapped_column(Integer)
+    # pending | done | unknown (its name does not tell) | failed (no usable answer)
+    status: Mapped[str] = mapped_column(
+        String(10), default="pending", server_default="pending"
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_try_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # Since when no movement has it. NULL if some does.
+    unused_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'done', 'unknown', 'failed')", name="status"
+        ),
+    )
+
+
+class CategoryRun(Base):
+    """A time that app.categories.history changed what was stored. It can be undone."""
+
+    __tablename__ = "category_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # While it is the last word about its movements, the background task leaves them.
+    undone_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CategoryRunChange(Base):
+    """What a movement had before a run, in the columns with the same name."""
+
+    __tablename__ = "category_run_changes"
+
+    transaction_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"), primary_key=True
+    )
+    run_id: Mapped[int] = mapped_column(
+        ForeignKey("category_runs.id", ondelete="CASCADE"), primary_key=True
+    )
+    category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL")
+    )
+    categorization_method: Mapped[str | None] = mapped_column(String(20))
+    confidence_score: Mapped[float | None] = mapped_column(Float)
+    suggested_category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL")
+    )
+    suggested_confidence_score: Mapped[float | None] = mapped_column(Float)
+    suggested_categorization_method: Mapped[str | None] = mapped_column(String(20))
+    merchant_key: Mapped[str | None] = mapped_column(String(100))
+    # What it got, to tell it from what the user teaches later.
+    new_category_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("categories.id", ondelete="SET NULL")
+    )
+    new_method: Mapped[str | None] = mapped_column(String(20))

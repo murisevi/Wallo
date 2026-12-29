@@ -4,7 +4,6 @@ interface CategoryBadgeProps {
   name: string;
   /** Hex color from the category object, e.g. "#F97316" */
   color: string;
-  confidence?: number | null;
   method?: string | null;
   /** If provided, the badge becomes a clickable button */
   onClick?: () => void;
@@ -15,17 +14,15 @@ interface CategoryBadgeProps {
  *
  * - Background: 12% opacity tint of `color` (CSS hex + "20").
  * - Text: `color` at full opacity.
- * - Low-confidence suggestion (method = "ml_suggested" and confidence < 0.7):
- *   dashed border + "?" suffix to signal the user should confirm or correct.
+ * - Suggestion: dashed border + "?" suffix to signal the user should confirm or correct.
  */
 export function CategoryBadge({
   name,
   color,
-  confidence,
   method,
   onClick,
 }: CategoryBadgeProps) {
-  const isSuggested = method === 'ml_suggested' && (confidence ?? 0) < 0.7;
+  const isSuggested = method === 'keyword_suggested' || method === 'merchant_suggested';
 
   const Tag = onClick ? 'button' : 'span';
 

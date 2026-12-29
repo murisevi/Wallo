@@ -103,6 +103,7 @@ services:
       ENABLE_BANKING_ENVIRONMENT:
       ENABLE_BANKING_REDIRECT_URL:
       BANKING_AUTO_SYNC:
+      MERCHANT_MODEL_API_KEY:
       INVESTMENTS_ENCRYPTION_KEY:
       IBKR_FLEX_ENVIRONMENT:
       IBKR_BACKFILL_MAX_YEARS:
@@ -121,13 +122,6 @@ services:
         - action: sync
           path: ./Backend/scripts
           target: /app/scripts
-        # The model trained on the host and its base data, never the reports next to them.
-        - action: sync
-          path: ./Backend/data/models
-          target: /app/data/models
-        - action: sync
-          path: ./Backend/data/training_data.csv
-          target: /app/data/training_data.csv
         - action: rebuild
           path: ./Backend/alembic.ini
         - action: rebuild

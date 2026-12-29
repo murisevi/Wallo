@@ -1,4 +1,7 @@
-"""Merchant mapping model — stores learned merchant→category associations."""
+"""What the user taught to the version before learned_categories.
+
+The application no longer uses it. It stays as it was, to be able to go back.
+"""
 
 from __future__ import annotations
 

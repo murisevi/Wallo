@@ -112,7 +112,7 @@ KEYWORD_RULES: dict[str, str] = {
     "LOTERIA": "Ocio",
     "JUEGOS": "Ocio",
     "FERIA": "Ocio",
-    "CAMPING": "Ocio",
+    "CAMPING": "Viajes",
     "TEATRO": "Ocio",
     "MUSEO": "Ocio",
     "CINE": "Ocio",
@@ -156,15 +156,16 @@ def match_keyword_rule(
     the service stores them as suggestions instead of confirmed categories.
 
     Args:
-        cleaned_description: Output of clean_bank_description() — uppercase ASCII.
+        cleaned_description: Output of merchant_name.clean_name().
 
     Returns:
         ``(category_name, confidence)`` on a match, ``None`` otherwise.
     """
+    text = re.sub(r"[-.]", " ", cleaned_description)
     for keyword in _SORTED_RULES:
-        if _word_match(cleaned_description, keyword):
+        if _word_match(text, keyword):
             return KEYWORD_RULES[keyword], 0.82
     for keyword in _SORTED_SUGGESTION_RULES:
-        if _word_match(cleaned_description, keyword):
+        if _word_match(text, keyword):
             return SUGGESTION_KEYWORD_RULES[keyword], 0.62
     return None

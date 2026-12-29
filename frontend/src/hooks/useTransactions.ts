@@ -11,24 +11,34 @@ export function useTransactions(filters: TransactionFilters = {}) {
   return useQuery(queries.transactions(filters));
 }
 
-/** Set the category of a movement, or clear it with `null`. */
+export function useUnconfirmedMerchants(enabled: boolean) {
+  return useQuery({ ...queries.unconfirmedMerchants(), enabled });
+}
+
+/**
+ * Set the category of a movement and of the others of its merchant, or only its own.
+ * With `null` it is cleared, which is always only its own. Returns how many changed.
+ */
 export function useSetTransactionCategory() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({
       transactionId,
       categoryId,
+      onlyThis = false,
     }: {
       transactionId: string;
       categoryId: string | null;
-    }): Promise<void> => {
-      if (categoryId === null) {
-        // Clearing is not a correction for the model to learn from.
-        await api.patch<Transaction>(`/transactions/${transactionId}`, { category_id: null });
-      } else {
-        // Records the correction and learns the merchant, so it may change other movements.
-        await categoryApi.correctTransactionCategory(transactionId, categoryId);
+      onlyThis?: boolean;
+    }): Promise<number> => {
+      if (categoryId === null || onlyThis) {
+        await api.patch<Transaction>(`/transactions/${transactionId}`, {
+          category_id: categoryId,
+        });
+        return 1;
       }
+      const result = await categoryApi.correctTransactionCategory(transactionId, categoryId);
+      return 1 + result.also_updated;
     },
     onSuccess: () => {
       void invalidateAfter(queryClient, 'categorization');
@@ -39,7 +49,7 @@ export function useSetTransactionCategory() {
 export function useAcceptSuggestions() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (transactionIds: string[]) => categoryApi.acceptSuggestions(transactionIds),
+    mutationFn: categoryApi.acceptSuggestions,
     onSuccess: () => {
       void invalidateAfter(queryClient, 'categorization');
     },
