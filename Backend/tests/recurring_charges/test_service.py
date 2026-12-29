@@ -15,6 +15,7 @@ from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
 from app.recurring_charges import service as svc
 from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
+from app.recurring_charges.schemas import RecurringChargeResponse
 from app.transactions.models import Transaction
 from app.transfers.models import Transfer
 from tests.conftest import TestSessionLocal
@@ -99,6 +100,13 @@ def make_txn(
 AS_OF = date(2026, 12, 20)
 
 
+async def in_use(
+    db: AsyncSession, user_id: uuid.UUID, day: date
+) -> list[RecurringChargeResponse]:
+    """What the dashboard shows, with a horizon that leaves nothing out."""
+    return (await svc.get_upcoming_feed(db, user_id, days=400, as_of=day)).items
+
+
 class TestDetectAndUpsertOptionC:
     async def test_cross_currency_series_unified_via_fx(
         self, db: AsyncSession, user: User, account: BankAccount
@@ -122,7 +130,7 @@ class TestDetectAndUpsertOptionC:
 
         await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
 
-        [charge] = await svc.get_upcoming(db, user.id, as_of=AS_OF)
+        [charge] = await in_use(db, user.id, AS_OF)
         assert (charge.amount, charge.currency) == (Decimal("75.00"), "DKK")
         assert charge.status == "active"
         assert charge.occurrence_count == 3
@@ -222,7 +230,7 @@ class TestDetectAndUpsertOptionC:
 
         await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
 
-        assert await svc.get_upcoming(db, user.id, as_of=AS_OF) == []
+        assert await in_use(db, user.id, AS_OF) == []
 
     async def test_rejected_only_suppresses_matching_band_on_gateway(
         self, db: AsyncSession, user: User, account: BankAccount
@@ -253,12 +261,12 @@ class TestDetectAndUpsertOptionC:
         await db.flush()
 
         await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
-        charges = await svc.get_upcoming(db, user.id, as_of=AS_OF)
+        charges = await in_use(db, user.id, AS_OF)
         five = next(c for c in charges if c.amount == Decimal("5.00"))
         await svc.dismiss(db, user.id, five.id)
 
         await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
-        remaining = await svc.get_upcoming(db, user.id, as_of=AS_OF)
+        remaining = await in_use(db, user.id, AS_OF)
         assert [c.amount for c in remaining] == [Decimal("7.49")]
 
 
@@ -272,7 +280,7 @@ class TestLifecycleReconciliation:
         await db.flush()
 
         await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
-        [charge] = await svc.get_upcoming(db, user.id, as_of=AS_OF)
+        [charge] = await in_use(db, user.id, AS_OF)
 
         # Installment of 3 started Oct 10 -> 3 paid (Oct, Nov, Dec) -> ended!
         updated = await svc.set_installment(
@@ -283,7 +291,7 @@ class TestLifecycleReconciliation:
 
         # Next sync must NOT recreate or reopen it
         await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
-        assert await svc.get_upcoming(db, user.id, as_of=AS_OF) == []
+        assert await in_use(db, user.id, AS_OF) == []
         row = await svc.get_by_id(db, user.id, charge.id)
         assert row is not None
         assert row.status == "ended"
@@ -296,7 +304,7 @@ class TestLifecycleReconciliation:
             db.add(make_txn(account, user, date(2026, m, 5), "-29.99", "GYMFIT"))
         await db.flush()
         await svc.detect_and_upsert(db, user.id, as_of=date(2026, 11, 10))
-        [charge] = await svc.get_upcoming(db, user.id, as_of=date(2026, 11, 10))
+        [charge] = await in_use(db, user.id, date(2026, 11, 10))
 
         row = await svc.get_by_id(db, user.id, charge.id)
         assert row is not None
@@ -322,7 +330,7 @@ class TestLifecycleReconciliation:
             db.add(make_txn(account, user, date(2026, m, 15), "-12.99", "VIDEOHUB"))
         await db.flush()
         await svc.detect_and_upsert(db, user.id, as_of=date(2026, 10, 20))
-        [charge] = await svc.get_upcoming(db, user.id, as_of=date(2026, 10, 20))
+        [charge] = await in_use(db, user.id, date(2026, 10, 20))
 
         row = await svc.get_by_id(db, user.id, charge.id)
         assert row is not None
@@ -349,7 +357,7 @@ class TestLifecycleReconciliation:
             db.add(make_txn(account, user, date(2026, m, 12), "-9.99", "MUSICAPP"))
         await db.flush()
         await svc.detect_and_upsert(db, user.id, as_of=date(2026, 11, 20))
-        [charge] = await svc.get_upcoming(db, user.id, as_of=date(2026, 11, 20))
+        [charge] = await in_use(db, user.id, date(2026, 11, 20))
 
         row = await svc.get_by_id(db, user.id, charge.id)
         assert row is not None

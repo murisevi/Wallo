@@ -89,22 +89,10 @@ export const queries = {
       staleTime: 10 * MINUTE_MS,
     }),
 
-  recurringCharges: () =>
-    queryOptions({
-      queryKey: ['recurring-charges', 'list', { include_ended: true }],
-      queryFn: ({ signal }) => recurringApi.list({ include_ended: true }, { signal }),
-    }),
-
   recurringList: (params: RecurringListParams = {}) =>
     queryOptions({
       queryKey: ['recurring-charges', 'list', params],
       queryFn: ({ signal }) => recurringApi.list(params, { signal }),
-    }),
-
-  recurringUpcoming: (days = 35) =>
-    queryOptions({
-      queryKey: ['recurring-charges', 'upcoming', days],
-      queryFn: ({ signal }) => recurringApi.upcoming(days, { signal }),
     }),
 
   recurringPayments: (year: number, month: number) =>

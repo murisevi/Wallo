@@ -46,7 +46,6 @@ class RecurringCharge(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
-        index=True,
     )
     series_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
     merchant_key: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -228,11 +227,6 @@ class RecurringOccurrence(Base):
         UniqueConstraint(
             "transaction_id",
             name="uq_recurring_occurrences_transaction",
-        ),
-        Index(
-            "ix_recurring_occurrences_charge_transaction",
-            "charge_id",
-            "transaction_id",
         ),
     )
 

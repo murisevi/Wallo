@@ -14,12 +14,10 @@ import pytest
 from app.recurring_charges.detector import (
     DetectedSeries,
     FxTable,
-    UserOverride,
     apply_lifecycle_status,
     compute_next_date_from_rule,
     detect_cold_start_hints,
     detect_option_c,
-    reconcile_with_lifecycle,
 )
 from app.recurring_charges.normalization import (
     Txn,
@@ -1203,7 +1201,7 @@ class TestAdversarialSuiteOptionC:
         assert "s12_cs_plan" in hint_ids
         assert "s12_cs_noise" not in hint_ids
 
-    def test_s13_installments_exact_count_and_no_recreation(self) -> None:
+    def test_s13_installments_and_previous_purchases_are_one_series(self) -> None:
         txns = [
             _t(
                 "s13_pre1",
@@ -1243,24 +1241,10 @@ class TestAdversarialSuiteOptionC:
         ]
         res = detect_option_c(txns, date(2026, 5, 15), FxTable())
         assert len(res) == 1
-        s = res[0]
-        ov = {
-            s.series_key: UserOverride(
-                series_key=s.series_key,
-                user_confirmed=True,
-                is_installment=True,
-                installment_total=3,
-                installment_start_date=date(2026, 3, 10),
-            )
-        }
-        tx_map = {t.id: t for t in txns}
-        rec1 = reconcile_with_lifecycle(res, ov, tx_map)
-        rec2 = reconcile_with_lifecycle(rec1, ov, tx_map)
-        assert rec2[0].installment_paid == 3
-        assert rec2[0].installment_total == 3
-        assert rec2[0].status == "ended"
+        # Which ones belong to the plan: test_s13_* in test_user_decisions.py
+        assert res[0].occurrence_count == 5
 
-    def test_s14_silent_cancellation_and_pause_reactivate_reject(self) -> None:
+    def test_s14_silent_cancellation(self) -> None:
         txns = [
             _t(
                 "s14_1",
@@ -1299,38 +1283,7 @@ class TestAdversarialSuiteOptionC:
         assert r_overdue[0].status == "overdue"
         assert r_ended[0].status == "ended"
 
-        sk = r_active[0].series_key
-        tx_map = {t.id: t for t in txns}
-        paused = reconcile_with_lifecycle(
-            detect_option_c(txns, date(2026, 5, 8), fx),
-            {sk: UserOverride(sk, status="paused", paused_at=date(2026, 4, 10))},
-            tx_map,
-        )
-        assert paused[0].status == "paused"
-
-        tx_plus = [
-            *txns,
-            _t(
-                "s14_5",
-                date(2026, 5, 5),
-                "12.40",
-                cred="SilentCancel App",
-                desc="SilentCancel App",
-            ),
-        ]
-        react = reconcile_with_lifecycle(
-            detect_option_c(tx_plus, date(2026, 5, 8), fx),
-            {sk: UserOverride(sk, status="paused", paused_at=date(2026, 4, 10))},
-            {t.id: t for t in tx_plus},
-        )
-        assert react[0].status == "active"
-
-        rej = reconcile_with_lifecycle(
-            detect_option_c(tx_plus, date(2026, 5, 8), fx),
-            {sk: UserOverride(sk, status="rejected")},
-            {t.id: t for t in tx_plus},
-        )
-        assert rej[0].status == "rejected"
+        # Pause and rejection: test_s14_* in test_user_decisions.py
 
     def test_s15_price_hike_and_periodicity_switch(self) -> None:
         txns = [

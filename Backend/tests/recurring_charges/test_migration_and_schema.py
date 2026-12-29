@@ -301,6 +301,9 @@ def _create_previous_schema(conn: sa.Connection, user_id: str) -> None:
             """
         )
     )
+    conn.execute(
+        text("CREATE INDEX ix_recurring_charges_user_id ON recurring_charges (user_id)")
+    )
 
 
 # Several series of the same merchant, which the previous version cannot store. The one

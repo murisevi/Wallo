@@ -24,7 +24,6 @@ export type {
   RecurringSummary,
   RecurringUpdatePayload,
   RecurringWeekendMode,
-  UpcomingRecurringResponse,
 } from '@/types/recurring';
 
 export interface User {

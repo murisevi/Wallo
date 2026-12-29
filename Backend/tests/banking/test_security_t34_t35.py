@@ -37,7 +37,7 @@ from app.core.cache import cached_response, invalidate_key
 from app.dependencies import get_db, get_redis
 from app.main import app
 from app.recurring_charges.models import RecurringCharge
-from app.recurring_charges.service import detect_and_upsert, get_upcoming
+from app.recurring_charges.service import detect_and_upsert, get_upcoming_feed
 from app.transactions.models import Transaction
 from tests.conftest import TestSessionLocal
 
@@ -601,7 +601,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
 
         # Verify both exclusive & shared recurring charges exist before disconnect
         async with TestSessionLocal() as db:
-            upcoming_before = await get_upcoming(db, u1_id)
+            upcoming_before = (await get_upcoming_feed(db, u1_id)).items
             names_before = {c.display_name.upper() for c in upcoming_before}
             assert any("GYM" in k for k in names_before)
             assert any("NETFLIX" in k for k in names_before)
@@ -652,7 +652,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
 
         # 4. Exclusive recurring charge removed, shared & dismissed preserved!
         async with TestSessionLocal() as db:
-            upcoming_after = await get_upcoming(db, u1_id)
+            upcoming_after = (await get_upcoming_feed(db, u1_id)).items
             names_after = {c.display_name.upper() for c in upcoming_after}
             assert not any("GYM" in k for k in names_after)
             assert any("NETFLIX" in k for k in names_after)

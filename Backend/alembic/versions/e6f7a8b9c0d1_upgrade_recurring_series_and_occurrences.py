@@ -268,6 +268,8 @@ def upgrade() -> None:
         ["user_id", "status", "next_predicted_date"],
         unique=False,
     )
+    # The one above also finds the series of a user.
+    op.drop_index(op.f("ix_recurring_charges_user_id"), table_name="recurring_charges")
 
     op.create_table(
         "recurring_occurrences",
@@ -332,12 +334,6 @@ def upgrade() -> None:
         op.f("ix_recurring_occurrences_charge_id"),
         "recurring_occurrences",
         ["charge_id"],
-        unique=False,
-    )
-    op.create_index(
-        "ix_recurring_occurrences_charge_transaction",
-        "recurring_occurrences",
-        ["charge_id", "transaction_id"],
         unique=False,
     )
 
@@ -416,10 +412,6 @@ def downgrade() -> None:
     )
     op.drop_table("recurring_exclusions")
     op.drop_index(
-        "ix_recurring_occurrences_charge_transaction",
-        table_name="recurring_occurrences",
-    )
-    op.drop_index(
         op.f("ix_recurring_occurrences_charge_id"),
         table_name="recurring_occurrences",
     )
@@ -429,6 +421,12 @@ def downgrade() -> None:
     )
     op.drop_table("recurring_occurrences")
 
+    op.create_index(
+        op.f("ix_recurring_charges_user_id"),
+        "recurring_charges",
+        ["user_id"],
+        unique=False,
+    )
     op.drop_index(
         "ix_recurring_charges_user_status_next", table_name="recurring_charges"
     )

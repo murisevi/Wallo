@@ -7,7 +7,7 @@ import logging
 import time
 import uuid
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -953,53 +953,6 @@ async def get_upcoming_feed(
         currency=user_currency,
         unconverted_currencies=summary.unconverted_currencies,
     )
-
-
-async def get_upcoming(
-    db: AsyncSession, user_id: uuid.UUID, *, as_of: date | None = None
-) -> list[RecurringChargeResponse]:
-    """Return active + overdue non-expired charges ordered by next_predicted_date."""
-    today = as_of or date.today()
-    stmt = (
-        select(RecurringCharge)
-        .where(
-            RecurringCharge.user_id == user_id,
-            RecurringCharge.status.in_(["active", "overdue"]),
-        )
-        .order_by(RecurringCharge.next_predicted_date.asc())
-    )
-    charges = (await db.execute(stmt)).scalars().all()
-    visible = [rc for rc in charges if _is_within_upcoming_window(rc, today)]
-    return [RecurringChargeResponse.model_validate(rc) for rc in visible]
-
-
-async def load_recurring_links(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    transaction_ids: Collection[uuid.UUID],
-) -> dict[uuid.UUID, tuple[uuid.UUID, str]]:
-    """Map transaction_id -> (charge_id, display_name) in 1 batch query.
-
-    Returns {} with zero queries when ``transaction_ids`` is empty.
-    """
-    if not transaction_ids:
-        return {}
-    rows = (
-        await db.execute(
-            select(
-                RecurringOccurrence.transaction_id,
-                RecurringCharge.id,
-                RecurringCharge.display_name,
-            )
-            .join(RecurringCharge, RecurringOccurrence.charge_id == RecurringCharge.id)
-            .where(
-                RecurringOccurrence.user_id == user_id,
-                RecurringOccurrence.transaction_id.in_(transaction_ids),
-                RecurringCharge.status != "rejected",
-            )
-        )
-    ).all()
-    return {txn_id: (charge_id, name) for txn_id, charge_id, name in rows}
 
 
 async def get_by_id(

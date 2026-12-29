@@ -168,10 +168,6 @@ class DetectedSeries:
     signals: list[str] = field(default_factory=list)
     # Enough evidence to be active without asking the user.
     auto_confirmed: bool = False
-    is_installment: bool = False
-    installment_total: int | None = None
-    installment_paid: int | None = None
-    installment_start_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -188,20 +184,6 @@ class ColdStartHint:
     reason: str
     account_id: str
     bank_name: str
-
-
-@dataclass
-class UserOverride:
-    """Persisted user lifecycle decisions used by pure lifecycle reconciliation."""
-
-    series_key: str
-    status: SeriesStatus | None = None
-    user_confirmed: bool = False
-    is_installment: bool = False
-    installment_total: int | None = None
-    installment_start_date: date | None = None
-    paused_at: date | None = None
-    ended_at: date | None = None
 
 
 # ── Calendar helpers ─────────────────────────────────────────────────────────
@@ -1423,62 +1405,3 @@ def detect_cold_start_hints(
             if len(hints) >= limit:
                 break
     return hints
-
-
-def reconcile_with_lifecycle(
-    detected: list[DetectedSeries],
-    overrides: dict[str, UserOverride],
-    txns_by_id: dict[str, Txn],
-) -> list[DetectedSeries]:
-    """Reconcile fresh detector output with persisted user lifecycle decisions."""
-    out: list[DetectedSeries] = []
-    for s in detected:
-        ov = overrides.get(s.series_key)
-        if ov is None:
-            out.append(s)
-            continue
-
-        if ov.status == "rejected":
-            s.status = "rejected"
-            out.append(s)
-            continue
-
-        if ov.status == "paused":
-            if ov.paused_at and s.last_seen_date > ov.paused_at:
-                s.status = "active"
-            else:
-                s.status = "paused"
-            out.append(s)
-            continue
-
-        if ov.status == "ended":
-            if ov.ended_at and s.last_seen_date > ov.ended_at:
-                s.status = "suggested"
-            else:
-                s.status = "ended"
-            out.append(s)
-            continue
-
-        if ov.is_installment and ov.installment_total is not None:
-            start = ov.installment_start_date or s.first_seen_date
-            paid_since_start = sum(
-                1
-                for tid in s.transaction_ids
-                if tid in txns_by_id and txns_by_id[tid].date >= start
-            )
-            s.is_installment = True
-            s.installment_total = ov.installment_total
-            s.installment_paid = paid_since_start
-            s.installment_start_date = start
-            if paid_since_start >= ov.installment_total:
-                s.status = "ended"
-            elif ov.user_confirmed and s.status == "suggested":
-                s.status = "active"
-            out.append(s)
-            continue
-
-        if ov.user_confirmed and s.status == "suggested":
-            s.status = "active"
-        out.append(s)
-
-    return out

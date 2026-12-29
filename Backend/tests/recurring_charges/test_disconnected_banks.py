@@ -64,8 +64,8 @@ async def charges(db: AsyncSession) -> dict[str, RecurringCharge]:
 
 
 async def shown(db: AsyncSession, user_id: uuid.UUID) -> set[str]:
-    upcoming = await svc.get_upcoming(db, user_id)
-    return {charge.display_name.upper() for charge in upcoming}
+    upcoming = await svc.get_upcoming_feed(db, user_id, days=400)
+    return {charge.display_name.upper() for charge in upcoming.items}
 
 
 async def disconnect(db: AsyncSession, banks: Banks) -> None:

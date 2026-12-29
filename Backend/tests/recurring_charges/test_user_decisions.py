@@ -763,6 +763,43 @@ async def test_a_reactivated_plan_that_was_paid_is_no_longer_a_plan(
     assert (series.status, series.is_installment) == ("active", False)
 
 
+async def test_s13_a_plan_counts_its_payments_and_is_not_created_again(
+    world: World,
+) -> None:
+    """Two purchases before the plan, and its three payments."""
+    await world.pay("TECHSTORE", "-100.00", monthly(2026, 1, 5, 10))
+    await world.sync(date(2026, 5, 15))
+    await svc.set_installment(
+        world.db,
+        world.user_id,
+        (await world.only()).id,
+        3,
+        start_date=date(2026, 3, 10),
+    )
+    for _ in range(2):
+        plan = await world.only()
+        assert (plan.installment_paid, plan.installment_total) == (3, 3)
+        assert (plan.status, plan.end_reason) == ("ended", "installment_completed")
+        await world.sync(date(2026, 5, 16))
+
+
+async def test_s14_paused_reactivated_and_rejected(world: World) -> None:
+    await world.pay("APP INVENTADA", "-12.40", monthly(2026, 1, 4, 5))
+    await world.sync(date(2026, 4, 10))
+    await svc.pause(world.db, world.user_id, (await world.only()).id)
+    await world.sync(date(2026, 5, 4))
+    assert (await world.only()).status == "paused"
+
+    await world.pay("APP INVENTADA", "-12.40", [date(2026, 5, 5)])
+    await world.sync(date(2026, 5, 8))
+    assert (await world.only()).status == "active"
+
+    await svc.dismiss(world.db, world.user_id, (await world.only()).id)
+    await world.pay("APP INVENTADA", "-12.40", [date(2026, 6, 5)])
+    await world.sync(date(2026, 6, 8), times=2)
+    assert (await world.only()).status == "rejected"
+
+
 async def test_correcting_the_number_of_payments_reopens_the_plan(world: World) -> None:
     """Four payments of a plan that had 12 and was written down as 4."""
     movements = await world.pay("TIENDA DE SOFAS", "-50.00", monthly(2026, 1, 4, 10))

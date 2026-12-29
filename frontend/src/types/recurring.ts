@@ -128,15 +128,6 @@ export interface RecurringListResponse {
   summary: RecurringSummary;
 }
 
-export interface UpcomingRecurringResponse {
-  items: RecurringCharge[];
-  suggested_count: number;
-  remaining_this_month_expenses: string;
-  remaining_this_month_income: string;
-  currency: string;
-  unconverted_currencies: string[];
-}
-
 export interface RecurringCreatePayload {
   display_name: string;
   amount: string;

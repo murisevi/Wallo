@@ -10,10 +10,6 @@ import type {
   RecurringUpdatePayload,
 } from '@/types/recurring';
 
-export function useRecurringCharges() {
-  return useQuery(queries.recurringCharges());
-}
-
 export function useRecurringList(
   params: RecurringListParams = { include_ended: true },
   enabled = true,
@@ -70,8 +66,6 @@ export function useRecurringChargeActions() {
     mutationFn: (id: string) => recurringApi.reject(id),
     onSuccess,
   });
-
-  const dismiss = reject;
 
   const end = useMutation({
     mutationFn: (id: string) => recurringApi.end(id),
@@ -133,7 +127,6 @@ export function useRecurringChargeActions() {
     update,
     confirm,
     reject,
-    dismiss,
     end,
     pause,
     resume,

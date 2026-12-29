@@ -37,7 +37,6 @@ import type {
   TokenResponse,
   Transfer,
   TransferHalf,
-  UpcomingRecurringResponse,
   User,
 } from '@/types';
 import type {
@@ -430,10 +429,6 @@ export const recurringApi = {
     );
   },
 
-  upcoming(days = 35, options?: GetOptions): Promise<UpcomingRecurringResponse> {
-    return api.get<UpcomingRecurringResponse>(`/recurring-charges/upcoming?days=${days}`, options);
-  },
-
   /** Movements of the series in a month (1 to 12). */
   payments(year: number, month: number, options?: GetOptions): Promise<RecurringPayment[]> {
     return api.get<RecurringPayment[]>(
@@ -459,10 +454,6 @@ export const recurringApi = {
   },
 
   reject(id: string): Promise<void> {
-    return api.patch<void>(`/recurring-charges/${id}/reject`);
-  },
-
-  dismiss(id: string): Promise<void> {
     return api.patch<void>(`/recurring-charges/${id}/reject`);
   },
 
