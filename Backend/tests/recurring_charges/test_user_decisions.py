@@ -1112,6 +1112,34 @@ async def test_a_rejected_series_comes_back_when_another_one_has_its_key(
     assert first.series_key != second.series_key
 
 
+@pytest.mark.parametrize("payments", [2, 4])
+async def test_undoing_a_rejection_is_not_confirming(
+    world: World, payments: int
+) -> None:
+    """A suggestion goes back to where it was, also some months later."""
+    await world.pay(STREAM, "-30.00", monthly(2026, 1, payments, 5))
+    await world.sync(date(2026, payments, 8))
+    series = await world.only()
+    if payments == 4:
+        # Charged again after cancelling it: only the user can confirm it.
+        await svc.end_series(world.db, world.user_id, series.id)
+        await world.pay(STREAM, "-30.00", [date(2026, 5, 5)])
+        await world.sync(date(2026, 5, 8))
+    assert series.status == "suggested"
+    await svc.dismiss(world.db, world.user_id, series.id)
+
+    Clock.now = date(2026, 9, 1)
+    answer = await svc.resume(world.db, world.user_id, series.id)
+    assert (answer.status, answer.user_confirmed) == ("suggested", False)
+    assert answer.next_predicted_date == date(2026, 9, 5)
+    await world.sync(date(2026, 9, 2), times=2)
+    assert series.status == "suggested"
+    assert await world.monthly() == 0
+
+    await svc.confirm(world.db, world.user_id, series.id)
+    assert (series.status, await world.monthly()) == ("active", Decimal("30.00"))
+
+
 # ---------------------------------------------------------------------------
 # Suggestions
 # ---------------------------------------------------------------------------

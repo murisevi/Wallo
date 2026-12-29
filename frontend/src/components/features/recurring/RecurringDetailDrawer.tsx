@@ -24,6 +24,7 @@ import {
   buildRecurringUpdate,
   mergeCandidates,
   periodicityLabel,
+  reactivatedMessage,
   recurringEditForm,
   signalLabel,
   statusLabel,
@@ -106,7 +107,7 @@ export function RecurringDetailDrawer({
   const isBusy = Object.values(actions).some((action) => action.isPending);
 
   /** Callbacks of an action: say that it is done, or why it could not be. */
-  function outcome(failure: string, onSuccess: () => void) {
+  function outcome<T>(failure: string, onSuccess: (result: T) => void) {
     setErrorMsg(null);
     return {
       onSuccess,
@@ -614,15 +615,15 @@ export function RecurringDetailDrawer({
                     onClick={() =>
                       actions.resume.mutate(
                         detail.id,
-                        outcome('No se pudo reactivar.', () =>
-                          onActionMessage('Serie reactivada'),
+                        outcome('No se pudo reactivar.', (updated: RecurringCharge) =>
+                          onActionMessage(reactivatedMessage(updated)),
                         ),
                       )
                     }
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[#1a6b3c] px-3.5 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
                   >
                     <Play size={13} />
-                    Reactivar
+                    {detail.status === 'rejected' ? 'Deshacer' : 'Reactivar'}
                   </button>
                 )}
 

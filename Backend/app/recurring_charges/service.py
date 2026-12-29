@@ -1495,8 +1495,10 @@ async def confirm(
     return await _saved_response(db, rc, user_currency)
 
 
-async def _activate(db: AsyncSession, rc: RecurringCharge) -> None:
-    """Make active a series that the user wants, whatever its status was."""
+async def _activate(
+    db: AsyncSession, rc: RecurringCharge, status: str = "active"
+) -> None:
+    """Put back in use a series that the user wants, whatever its status was."""
     today = date.today()
     if rc.status in ("paused", "ended", "rejected"):
         rc.resumed_at = today
@@ -1506,7 +1508,7 @@ async def _activate(db: AsyncSession, rc: RecurringCharge) -> None:
         rc.installment_total = None
         rc.installment_paid = None
         rc.installment_start_date = None
-    rc.status = "active"
+    rc.status = status
     rc.end_reason = None
     rc.ended_at = None
     rc.paused_at = None
@@ -1557,7 +1559,10 @@ async def resume(
     charge_id: uuid.UUID,
     user_currency: str = "EUR",
 ) -> RecurringChargeResponse:
-    """Reactivate a paused, ended, or rejected series."""
+    """Reactivate a paused, ended, or rejected series.
+
+    A suggestion that was rejected is a suggestion again: undoing is not confirming.
+    """
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
     if rc.status == SUSPENDED:
         raise HTTPException(
@@ -1577,10 +1582,13 @@ async def resume(
         if clash is not None:
             rc.series_key = f"{rc.series_key[:140]}#resumed-{uuid.uuid4().hex[:8]}"
 
-    rc.user_confirmed = True
-    rc.needs_review = False
     rc.merged_into_id = None
-    await _activate(db, rc)
+    if rc.status == "rejected" and resume_status(rc) == "suggested":
+        await _activate(db, rc, "suggested")
+    else:
+        rc.user_confirmed = True
+        rc.needs_review = False
+        await _activate(db, rc)
     return await _saved_response(db, rc, user_currency)
 
 

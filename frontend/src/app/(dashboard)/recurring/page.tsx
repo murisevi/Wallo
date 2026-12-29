@@ -30,7 +30,7 @@ import { RecurringList } from '@/components/features/recurring/RecurringList';
 import { RecurringReviewQueue } from '@/components/features/recurring/RecurringReviewQueue';
 import { RecurringSummaryCards } from '@/components/features/recurring/RecurringSummaryCards';
 import { formatCurrency, formatDate, parseLocalDate } from '@/lib/format';
-import { signalLabel, suggestNextDate } from '@/lib/recurring';
+import { reactivatedMessage, signalLabel, suggestNextDate } from '@/lib/recurring';
 import RecurringLoading from './loading';
 
 type TabKey = 'active' | 'suggested' | 'archive';
@@ -440,7 +440,7 @@ function RecurringContent() {
           isResuming={actions.resume.isPending}
           onResume={(charge) =>
             actions.resume.mutate(charge.id, {
-              onSuccess: () => notify(`«${charge.display_name}» reactivado`),
+              onSuccess: (updated) => notify(reactivatedMessage(updated)),
               onError,
             })
           }

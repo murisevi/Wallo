@@ -152,7 +152,7 @@ def forget_payments(rc: RecurringCharge, removed: date, today: date) -> None:
 
 
 def resume_status(rc: RecurringCharge) -> str:
-    """Status of a series when its disconnected bank is back."""
+    """Status of a series when its bank, or the user, brings it back."""
     if rc.paused_at is not None:
         return "paused"
     if rc.needs_review:

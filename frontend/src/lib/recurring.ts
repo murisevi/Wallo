@@ -71,6 +71,16 @@ export function recurringLinkLabel(movement: {
   return `${kind}: ${movement.recurring_display_name ?? 'ver serie'}`;
 }
 
+/** Undoing the rejection of a suggestion does not confirm it. */
+export function reactivatedMessage(charge: {
+  display_name: string;
+  status: string;
+}): string {
+  return charge.status === 'suggested'
+    ? `«${charge.display_name}» vuelve a «Por revisar»`
+    : `«${charge.display_name}» reactivado`;
+}
+
 export function endReasonLabel(reason: string | null): string | null {
   if (!reason) return null;
   return END_REASON_LABELS[reason] ?? reason;

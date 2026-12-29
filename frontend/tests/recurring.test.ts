@@ -13,6 +13,7 @@ import {
   periodicityLabel,
   projectMonthEvents,
   projectedMonthEndBalance,
+  reactivatedMessage,
   recentPriceChangePct,
   recurringEditForm,
   recurringLinkLabel,
@@ -307,4 +308,15 @@ it('builds pre-filled recurring creation values from a seed transaction', () => 
   assert.equal(seed.direction, 'DBIT');
   assert.equal(seed.next_predicted_date, '2026-06-15');
   assert.equal(seed.seed_transaction_id, 'txn-99');
+});
+
+it('says where a series goes when its rejection is undone', () => {
+  assert.equal(
+    reactivatedMessage(sampleCharge({ status: 'suggested' })),
+    '«StreamBox» vuelve a «Por revisar»',
+  );
+  assert.equal(
+    reactivatedMessage(sampleCharge({ status: 'active' })),
+    '«StreamBox» reactivado',
+  );
 });
