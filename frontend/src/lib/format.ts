@@ -17,13 +17,17 @@ export function numberFormat(options: Intl.NumberFormatOptions): Intl.NumberForm
   return format;
 }
 
-/** An amount of money with two decimals, e.g. "75,00 DKK". */
-export function formatCurrency(amount: string | number, currency: string): string {
+/** An amount of money, with two decimals by default, e.g. "75,00 DKK". */
+export function formatCurrency(
+  amount: string | number,
+  currency: string,
+  decimals = 2,
+): string {
   return numberFormat({
     style: 'currency',
     currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   }).format(Number(amount));
 }
 

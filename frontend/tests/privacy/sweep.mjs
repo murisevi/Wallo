@@ -1,0 +1,537 @@
+/**
+ * Privacy sweep over the isolated demo app (`make demo`).
+ *
+ * Visits every section, tab, expanded transaction detail, modal and chart hover using the
+ * synthetic demo user of Backend/scripts/seed_demo.py without changing any data.
+ *
+ *   npm install --no-save playwright          (not a dependency of the project)
+ *   node tests/privacy/sweep.mjs https://localhost:3100 [options]
+ *
+ *   --profile=desktop|mobile   desktop by default (1440x900); mobile is 390x844
+ *   --dump=FILE                save the visible text, SVG text, title and aria-label of
+ *                              every visited screen so runs can be diffed before/after
+ *   --hidden                   enable privacy mode and fail if any monetary amount, share
+ *                              quantity or full IBAN remains visible in text, SVG, title,
+ *                              aria-label, [data-amount] DOM or blurred amount inputs
+ */
+import { writeFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+
+const playwrightModule = process.env.PLAYWRIGHT_MODULE || 'playwright';
+const { chromium } = await import(playwrightModule);
+
+const { values: options, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    profile: { type: 'string', default: 'desktop' },
+    dump: { type: 'string' },
+    hidden: { type: 'boolean', default: false },
+  },
+});
+
+const [base = 'https://localhost:3100'] = positionals;
+const DEMO_USER = 'demo-a@example.com';
+const DEMO_PASSWORD = 'WalloDemoPass-Uno!2026';
+
+const PROFILES = {
+  desktop: { viewport: { width: 1440, height: 900 } },
+  mobile: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+};
+
+const contextOptions = PROFILES[options.profile];
+if (!contextOptions) {
+  throw new Error('Usage: sweep.mjs URL [--profile=desktop|mobile] [--dump=FILE] [--hidden]');
+}
+
+const AMOUNT_LEAK =
+  /\d[\d.,]*[\s\u00a0\u202f]?(?:€|US\$|£|\$|(?:EUR|DKK|USD|GBP|CHF|SEK|NOK)\b)/g;
+const IBAN_LEAK =
+  /\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}\b|(?: \d{4}){2,7}(?: \d{1,3}(?![\d.,]))?)/g;
+const QUANTITY_TIMES_LEAK = /\d[\d.,]*\s*×/g;
+
+const snapshots = {};
+const leaks = [];
+const errors = [];
+
+const busyLocator = (page) =>
+  page.locator('main .animate-pulse:visible, main .animate-spin:visible, [aria-busy="true"]:visible');
+
+async function waitQuiet(page, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const busyCount = await busyLocator(page).count();
+    if (busyCount === 0) break;
+    await page.waitForTimeout(100);
+  }
+  await page.waitForTimeout(350);
+}
+
+async function navTo(page, path) {
+  const link = page.locator(`header a[href="${path}"]:visible`).first();
+  await link.scrollIntoViewIfNeeded();
+  await link.click();
+  await page.waitForURL(`**${path}**`, { timeout: 15_000 });
+  await waitQuiet(page);
+}
+
+async function collectScreen(page) {
+  return page.evaluate(() => {
+    const normalize = (s) => s.replace(/\s+/g, ' ').trim();
+    const textNodes = [];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent) continue;
+      if (parent.closest('script, style, noscript')) continue;
+      const value = normalize(node.nodeValue ?? '');
+      if (value) textNodes.push(value);
+    }
+
+    const svgTexts = [...document.querySelectorAll('svg text')]
+      .map((el) => normalize(el.textContent ?? ''))
+      .filter(Boolean);
+
+    const titles = [...document.querySelectorAll('[title]')]
+      .map((el) => el.getAttribute('title') ?? '')
+      .map(normalize)
+      .filter(Boolean);
+
+    const ariaLabels = [...document.querySelectorAll('[aria-label]')]
+      .map((el) => el.getAttribute('aria-label') ?? '')
+      .map(normalize)
+      .filter(Boolean);
+
+    const dataAmountDigits = [...document.querySelectorAll('[data-amount]')]
+      .map((el) => normalize(el.textContent ?? ''))
+      .filter((txt) => /\d/.test(txt));
+
+    const exposedMoneyInputs = [...document.querySelectorAll('input')]
+      .filter((input) => {
+        const rect = input.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) return false;
+        if (document.activeElement === input) return false;
+        const val = input.value.trim();
+        if (!val || !/\d/.test(val)) return false;
+        // Skip non-monetary inputs (dates, text search, installment counts, emails, passwords)
+        const isAmountInput = input.hasAttribute('data-amount-input');
+        const looksLikeMoneyField =
+          isAmountInput ||
+          input.type === 'number' ||
+          input.inputMode === 'decimal';
+        if (!looksLikeMoneyField) return false;
+        const style = getComputedStyle(input);
+        const colorTransparent =
+          style.color === 'rgba(0, 0, 0, 0)' || style.color === 'transparent';
+        const opacityZero = Number.parseFloat(style.opacity) === 0;
+        return !colorTransparent && !opacityZero;
+      })
+      .map((input) => ({
+        name: input.name || input.id || input.placeholder || 'input',
+        value: input.value,
+      }));
+
+    // Check quantity column in PositionsTable (desktop table: "Cantidad", mobile cards: "Títulos")
+    const quantityDigits = [];
+    for (const table of document.querySelectorAll('table')) {
+      const headers = [...table.querySelectorAll('thead th')].map((th) =>
+        normalize(th.textContent ?? ''),
+      );
+      const qtyCol = headers.findIndex((h) => /^(cantidad|títulos)$/i.test(h));
+      if (qtyCol !== -1) {
+        for (const row of table.querySelectorAll('tbody tr')) {
+          const cell = row.children[qtyCol];
+          if (!cell) continue;
+          const firstLine = cell.querySelector('p') ?? cell;
+          const txt = normalize(firstLine.textContent ?? '');
+          if (/\d/.test(txt)) quantityDigits.push(txt);
+        }
+      }
+    }
+    for (const el of document.querySelectorAll('dt, p')) {
+      if (/^títulos$/i.test(normalize(el.textContent ?? ''))) {
+        const valueEl = el.nextElementSibling;
+        const txt = normalize(valueEl?.textContent ?? '');
+        if (/\d/.test(txt)) quantityDigits.push(txt);
+      }
+    }
+
+    return {
+      innerText: (document.body.innerText ?? '').trim(),
+      textNodes,
+      svgTexts,
+      titles,
+      ariaLabels,
+      dataAmountDigits,
+      exposedMoneyInputs,
+      quantityDigits,
+    };
+  });
+}
+
+function scanLeaks(screenName, data) {
+  const checkMatches = (source, texts) => {
+    for (const text of texts) {
+      for (const match of text.matchAll(AMOUNT_LEAK)) {
+        leaks.push(`${screenName} [${source}] amount: "${match[0]}" in "${text.slice(0, 140)}"`);
+      }
+      for (const match of text.matchAll(IBAN_LEAK)) {
+        leaks.push(`${screenName} [${source}] iban: "${match[0]}" in "${text.slice(0, 140)}"`);
+      }
+      for (const match of text.matchAll(QUANTITY_TIMES_LEAK)) {
+        leaks.push(`${screenName} [${source}] quantity: "${match[0]}" in "${text.slice(0, 140)}"`);
+      }
+    }
+  };
+
+  checkMatches('text', data.textNodes);
+  checkMatches('svg', data.svgTexts);
+  checkMatches('title', data.titles);
+  checkMatches('aria-label', data.ariaLabels);
+
+  for (const digits of data.dataAmountDigits) {
+    leaks.push(`${screenName} [data-amount] digits left in DOM: "${digits}"`);
+  }
+  for (const qty of data.quantityDigits) {
+    leaks.push(`${screenName} [quantity] digits visible: "${qty}"`);
+  }
+  for (const input of data.exposedMoneyInputs) {
+    leaks.push(
+      `${screenName} [input] blurred monetary input exposes digits: ${input.name}="${input.value}"`,
+    );
+  }
+}
+
+async function capture(page, name) {
+  const data = await collectScreen(page);
+  snapshots[name] = {
+    innerText: data.innerText,
+    svgTexts: data.svgTexts,
+    titles: data.titles,
+    ariaLabels: data.ariaLabels,
+  };
+  if (options.hidden) scanLeaks(name, data);
+  console.log(`captured ${name}`);
+}
+
+async function hoverCharts(page, prefix, includeSankey = false) {
+  const svgs = page.locator('main svg:visible');
+  const count = await svgs.count();
+  let chartIdx = 0;
+  for (let i = 0; i < count; i += 1) {
+    const svg = svgs.nth(i);
+    const box = await svg.boundingBox().catch(() => null);
+    if (!box || box.width < 120 || box.height < 80) continue;
+    chartIdx += 1;
+    await svg.scrollIntoViewIfNeeded();
+    const box2 = await svg.boundingBox().catch(() => null);
+    if (!box2) continue;
+    // Hover over a couple points inside the chart area to activate tooltips.
+    for (const [fx, fy] of [
+      [0.45, 0.45],
+      [0.65, 0.5],
+    ]) {
+      await page.mouse.move(box2.x + box2.width * fx, box2.y + box2.height * fy);
+      await page.waitForTimeout(200);
+      if (options.hidden) {
+        const data = await collectScreen(page);
+        scanLeaks(`${prefix}:hover-chart-${chartIdx}`, data);
+      }
+    }
+    // Capture the last hovered state in dumps too.
+    await page.mouse.move(box2.x + box2.width * 0.55, box2.y + box2.height * 0.48);
+    await page.waitForTimeout(200);
+    await capture(page, `${prefix}:chart-${chartIdx}`);
+  }
+  // Also hover Sankey nodes/links when on reports.
+  if (includeSankey) {
+    const sankeyTargets = page.locator('main svg g > rect[rx="3"]:visible');
+    const sankeyCount = await sankeyTargets.count();
+    for (let i = 0; i < Math.min(sankeyCount, 4); i += 1) {
+      const target = sankeyTargets.nth(i);
+      const box = await target.boundingBox().catch(() => null);
+      if (!box || box.width < 4 || box.height < 4) continue;
+      await target.scrollIntoViewIfNeeded();
+      const box2 = await target.boundingBox().catch(() => null);
+      if (!box2) continue;
+      await page.mouse.move(box2.x + box2.width / 2, box2.y + box2.height / 2);
+      await page.waitForTimeout(150);
+      if (options.hidden) {
+        const data = await collectScreen(page);
+        scanLeaks(`${prefix}:sankey-node-${i + 1}`, data);
+      }
+      if (i === 0) await capture(page, `${prefix}:sankey-tooltip`);
+    }
+  }
+  // Move mouse away so tooltips close cleanly.
+  await page.mouse.move(5, 5);
+  await page.waitForTimeout(100);
+}
+
+async function closeModal(page) {
+  const cancelBtn = page
+    .locator('button:visible', { hasText: /^Cancelar$/ })
+    .first();
+  if ((await cancelBtn.count()) > 0) {
+    await cancelBtn.click();
+    await page.waitForTimeout(200);
+    return;
+  }
+  const closeBtn = page
+    .locator('button[aria-label="Cerrar"]:visible, .fixed.inset-0 button:has(svg.lucide-x):visible')
+    .first();
+  if ((await closeBtn.count()) > 0) {
+    await closeBtn.click();
+    await page.waitForTimeout(200);
+    return;
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(200);
+}
+
+const launchOptions = process.env.SWEEP_CHANNEL
+  ? { channel: process.env.SWEEP_CHANNEL }
+  : {};
+const browser = await chromium.launch(launchOptions);
+
+try {
+  const context = await browser.newContext({
+    ...contextOptions,
+    ignoreHTTPSErrors: true,
+  });
+  const page = await context.newPage();
+
+  page.on('response', (response) => {
+    const { pathname } = new URL(response.url());
+    if (pathname.startsWith('/api/') && response.status() >= 400) {
+      errors.push(`${response.request().method()} ${pathname} -> ${response.status()}`);
+    }
+  });
+  page.on('pageerror', (err) => {
+    errors.push(`pageerror: ${err.message}`);
+  });
+
+  // ── Login ──────────────────────────────────────────────────────────────────
+  await page.goto(`${base}/login`, { waitUntil: 'networkidle' });
+  await page.fill('#email', DEMO_USER);
+  await page.fill('#password', DEMO_PASSWORD);
+  await page.click('button[type=submit]');
+  await page.waitForURL('**/dashboard', { timeout: 15_000 });
+  await waitQuiet(page);
+
+  if (options.hidden) {
+    const eyeButton = page.locator('button[aria-label="Ocultar importes"]:visible').first();
+    if ((await eyeButton.count()) > 0) {
+      const pressed = await eyeButton.getAttribute('aria-pressed');
+      if (pressed !== 'true') {
+        await eyeButton.click();
+        await page.waitForTimeout(350);
+      }
+      const afterPressed = await eyeButton.getAttribute('aria-pressed');
+      if (afterPressed !== 'true') {
+        errors.push('Clicking Ocultar importes did not set aria-pressed="true"');
+      }
+    } else {
+      await page.evaluate(() => localStorage.setItem('wallo:hide_amounts', '1'));
+      await page.reload({ waitUntil: 'networkidle' });
+      await waitQuiet(page);
+    }
+  } else {
+    // Ensure amounts are visible for baseline/open dumps.
+    await page.evaluate(() => localStorage.removeItem('wallo:hide_amounts'));
+    await page.reload({ waitUntil: 'networkidle' });
+    await waitQuiet(page);
+  }
+
+  // ── 1. Dashboard ───────────────────────────────────────────────────────────
+  await capture(page, 'dashboard');
+
+  // ── 2. Transactions ────────────────────────────────────────────────────────
+  await navTo(page, '/transactions');
+  await capture(page, 'transactions:all');
+
+  // Expand first two rows (covers EUR and DKK details including full IBAN & converted EUR)
+  const detailButtons = page.locator('button[title="Ver detalles"]:visible');
+  const detailCount = await detailButtons.count();
+  if (detailCount > 0) {
+    await detailButtons.first().scrollIntoViewIfNeeded();
+    await detailButtons.first().click();
+    await page.waitForTimeout(250);
+    await capture(page, 'transactions:detail-first');
+  }
+  // Also expand the DKK row ("SUPERMERCADO NORDICO DEMO") if present
+  const dkkRow = page.locator('tr', { hasText: 'SUPERMERCADO NORDICO DEMO' }).first();
+  if ((await dkkRow.count()) > 0) {
+    const dkkDetailBtn = dkkRow.locator('button[title="Ver detalles"]');
+    if ((await dkkDetailBtn.count()) > 0) {
+      await dkkDetailBtn.scrollIntoViewIfNeeded();
+      await dkkDetailBtn.click();
+      await page.waitForTimeout(250);
+      await capture(page, 'transactions:detail-dkk');
+    }
+  }
+
+  // Open Edit category modal on the first editable transaction
+  const editTxnBtn = page.locator('button[title="Editar categoría"]').first();
+  if ((await editTxnBtn.count()) > 0) {
+    await editTxnBtn.click({ force: true });
+    await page.waitForTimeout(250);
+    await capture(page, 'transactions:edit-category-modal');
+    await closeModal(page);
+  }
+
+  // Click into the DKK account tab to cover AccountHeader (with converted balance)
+  const dkkAccountTab = page.locator('main a, main button', { hasText: /DKK|Divisa/ }).first();
+  if ((await dkkAccountTab.count()) > 0) {
+    await dkkAccountTab.click();
+    await waitQuiet(page);
+    await capture(page, 'transactions:account-dkk');
+  }
+
+  // ── 3. Budgets ─────────────────────────────────────────────────────────────
+  await navTo(page, '/budgets');
+  await capture(page, 'budgets');
+
+  const editBudgetsBtn = page.getByRole('button', { name: 'Editar Presupuestos' });
+  if ((await editBudgetsBtn.count()) > 0) {
+    await editBudgetsBtn.click();
+    await page.waitForTimeout(250);
+    await capture(page, 'budgets:edit-modal');
+    await closeModal(page);
+  }
+
+  const newBudgetBtn = page.getByRole('button', { name: 'Nuevo Presupuesto' });
+  if ((await newBudgetBtn.count()) > 0) {
+    await newBudgetBtn.click();
+    await page.waitForTimeout(250);
+    await capture(page, 'budgets:new-modal');
+    await closeModal(page);
+  }
+
+  // Navigate to next month (empty) so CopyBudgetBanner is shown
+  const monthNextBtn = page.locator('main div.rounded-full button').last();
+  if ((await monthNextBtn.count()) > 0) {
+    await monthNextBtn.click();
+    await waitQuiet(page);
+    await capture(page, 'budgets:next-month-copy-banner');
+  }
+
+  // ── 4. Goals ───────────────────────────────────────────────────────────────
+  await navTo(page, '/goals');
+  await capture(page, 'goals');
+
+  // Expand contribution history if present
+  const historyBtn = page.getByRole('button', { name: 'Ver historial' }).first();
+  if ((await historyBtn.count()) > 0) {
+    await historyBtn.click();
+    await page.waitForTimeout(250);
+    await capture(page, 'goals:contribution-history');
+  }
+
+  const reserveBtn = page.getByRole('button', { name: 'Reservar' }).first();
+  if ((await reserveBtn.count()) > 0) {
+    await reserveBtn.click();
+    await page.waitForTimeout(250);
+    await capture(page, 'goals:contribution-panel');
+    await closeModal(page);
+  }
+
+  // Edit goal modal (first icon button in GoalCard header)
+  const editGoalBtn = page.locator('main section .rounded-2xl button').nth(0);
+  if ((await editGoalBtn.count()) > 0) {
+    await editGoalBtn.click();
+    await page.waitForTimeout(250);
+    await capture(page, 'goals:edit-modal');
+    await closeModal(page);
+  }
+
+  // Delete goal dialog (second icon button in GoalCard header)
+  const deleteGoalBtn = page.locator('main section .rounded-2xl button').nth(1);
+  if ((await deleteGoalBtn.count()) > 0) {
+    await deleteGoalBtn.click();
+    await page.waitForTimeout(250);
+    await capture(page, 'goals:delete-dialog');
+    await closeModal(page);
+  }
+
+  // New goal modal (advance to form step so amount inputs are captured too)
+  const newGoalBtn = page.getByRole('button', { name: 'Nuevo objetivo' });
+  if ((await newGoalBtn.count()) > 0) {
+    await newGoalBtn.click();
+    await page.waitForTimeout(200);
+    const presetBtn = page.locator('.fixed.inset-0 button', { hasText: 'Vacaciones' }).first();
+    if ((await presetBtn.count()) > 0) {
+      await presetBtn.click();
+      await page.waitForTimeout(200);
+    }
+    await capture(page, 'goals:new-modal');
+    await closeModal(page);
+  }
+
+  // ── 5. Investments ─────────────────────────────────────────────────────────
+  await navTo(page, '/investments');
+  await capture(page, 'investments:overview');
+  await hoverCharts(page, 'investments:overview');
+
+  for (const [slug, label] of [
+    ['performance', 'Rendimiento'],
+    ['portfolio', 'Cartera'],
+    ['income', 'Ingresos y costes'],
+    ['activity', 'Actividad'],
+  ]) {
+    const tab = page.getByRole('tab', { name: label });
+    if ((await tab.count()) > 0) {
+      await tab.click();
+      await waitQuiet(page);
+      await capture(page, `investments:${slug}`);
+      await hoverCharts(page, `investments:${slug}`);
+    }
+  }
+
+  // ── 6. Reports ─────────────────────────────────────────────────────────────
+  await navTo(page, '/reports');
+  // Scroll down so Sankey triggers useNearViewport
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await waitQuiet(page);
+  await capture(page, 'reports:month');
+  await hoverCharts(page, 'reports:month', true);
+
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const yearBtn = page.locator('main').getByRole('button', { name: 'Año', exact: true });
+  if ((await yearBtn.count()) > 0) {
+    await yearBtn.click();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await waitQuiet(page);
+    await capture(page, 'reports:year');
+    await hoverCharts(page, 'reports:year', true);
+  }
+
+  // ── 7. Settings ────────────────────────────────────────────────────────────
+  await navTo(page, '/settings');
+  await capture(page, 'settings');
+
+  await context.close();
+} finally {
+  await browser.close();
+}
+
+if (options.dump) {
+  writeFileSync(options.dump, JSON.stringify(snapshots, null, 2) + '\n');
+  console.log(`Saved dump to ${options.dump} (${Object.keys(snapshots).length} screens)`);
+}
+
+if (errors.length > 0) {
+  console.error(`Runtime errors:\n- ${[...new Set(errors)].join('\n- ')}`);
+  process.exitCode = 1;
+}
+
+if (options.hidden) {
+  if (leaks.length > 0) {
+    console.error(`Privacy leaks found (${leaks.length}):\n- ${[...new Set(leaks)].join('\n- ')}`);
+    process.exitCode = 1;
+  } else {
+    console.log(
+      `PASS: 0 leaks across ${Object.keys(snapshots).length} screens (${options.profile})`,
+    );
+  }
+}
