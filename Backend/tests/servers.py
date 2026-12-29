@@ -9,19 +9,20 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.database import Base
 
 
 @asynccontextmanager
-async def isolated_postgres() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
-    """Sessions on a new schema with every table, which is dropped at the end.
-
-    The test can assume that there are no users, without deleting those of anyone else:
-    the search path does not include any other schema.
-    """
+async def empty_postgres() -> AsyncIterator[AsyncEngine]:
+    """An engine on a new schema without tables, which is dropped at the end."""
     url = os.environ.get("WALLO_TEST_POSTGRES_URL")
     if not url:
         pytest.skip("Set WALLO_TEST_POSTGRES_URL to a PostgreSQL test DB")
@@ -34,15 +35,26 @@ async def isolated_postgres() -> AsyncIterator[async_sessionmaker[AsyncSession]]
             url, connect_args={"server_settings": {"search_path": schema}}
         )
         try:
-            async with engine.begin() as connection:
-                await connection.run_sync(Base.metadata.create_all)
-            yield async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
+            yield engine
         finally:
             await engine.dispose()
             async with server.begin() as connection:
                 await connection.execute(DropSchema(schema, cascade=True))
     finally:
         await server.dispose()
+
+
+@asynccontextmanager
+async def isolated_postgres() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """Sessions on a new schema with every table, which is dropped at the end.
+
+    The test can assume that there are no users, without deleting those of anyone else:
+    the search path does not include any other schema.
+    """
+    async with empty_postgres() as engine:
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        yield async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
 
 
 @asynccontextmanager

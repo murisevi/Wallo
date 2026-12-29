@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useState, useRef, useEffect } from 'react';
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   ChevronLeft,
@@ -47,6 +48,8 @@ import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { TransferBadge } from '@/components/features/transfers/TransferBadge';
 import { TransferDetails } from '@/components/features/transfers/TransferDetails';
+import { TransactionRecurringAction } from '@/components/features/recurring/TransactionRecurringAction';
+import { recurringLinkLabel } from '@/lib/recurring';
 import { UnconfirmedMerchants } from '@/components/features/UnconfirmedMerchants';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
@@ -508,12 +511,30 @@ function TableRow({
                 ? <TrendingUp size={15} className={INCOME_COLOURS.iconColor} />
                 : renderCategoryIcon(transfer ? null : txn.category_icon, colours.iconColor)}
             </div>
-            <span
-              title={label}
-              className="truncate text-sm font-semibold text-[#303333]"
-            >
-              {label}
-            </span>
+            <div className="min-w-0">
+              <span
+                title={label}
+                className="block truncate text-sm font-semibold text-[#303333]"
+              >
+                {label}
+              </span>
+              {!transfer && txn.recurring_charge_id && (
+                <Link
+                  href={`/recurring?id=${txn.recurring_charge_id}`}
+                  onClick={(event) => event.stopPropagation()}
+                  className={`mt-0.5 inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold transition-colors ${
+                    txn.recurring_status === 'suggested'
+                      ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'bg-[#e8f5ee] text-[#1a6b3c] hover:bg-[#d8efe2]'
+                  }`}
+                >
+                  <Repeat size={10} className="shrink-0" />
+                  <span className="truncate">
+                    {recurringLinkLabel(txn)}
+                  </span>
+                </Link>
+              )}
+            </div>
           </div>
         </td>
 
@@ -624,8 +645,12 @@ function TableRow({
                   {label}
                 </p>
                 {/* The table is wider than a phone: this part fits in what is seen. */}
-                <div className="mt-3 max-w-[min(32rem,calc(100vw-8.5rem))]">
+                <div className="mt-3 max-w-[min(32rem,calc(100vw-8.5rem))] space-y-3">
                   <TransferDetails transaction={txn} onDone={onTransferChanged} />
+                  <TransactionRecurringAction
+                    transaction={txn}
+                    onDone={onTransferChanged}
+                  />
                 </div>
                 <dl className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
                   <DetailItem label="Descripción completa" value={txn.description} />
@@ -911,20 +936,31 @@ export default function TransactionsPage() {
 
       <div className="space-y-6">
         {/* Page header */}
-        {account ? (
-          <AccountHeader account={account} mainCurrency={user?.currency ?? 'EUR'} />
-        ) : accountId && accountsLoading ? (
-          <div className="h-[4.25rem] w-64 animate-pulse rounded-2xl bg-[#f3f4f3]" />
-        ) : (
-          <div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
-              Historial de Transacciones
-            </h1>
-            <p className="mt-1 text-sm text-[#5d605f]">
-              Gestiona y revisa todos tus movimientos financieros en un solo lugar.
-            </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            {account ? (
+              <AccountHeader account={account} mainCurrency={user?.currency ?? 'EUR'} />
+            ) : accountId && accountsLoading ? (
+              <div className="h-[4.25rem] w-64 animate-pulse rounded-2xl bg-[#f3f4f3]" />
+            ) : (
+              <div>
+                <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
+                  Historial de Transacciones
+                </h1>
+                <p className="mt-1 text-sm text-[#5d605f]">
+                  Gestiona y revisa todos tus movimientos financieros en un solo lugar.
+                </p>
+              </div>
+            )}
           </div>
-        )}
+          <Link
+            href="/recurring"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#0060ad] shadow-card transition-colors hover:bg-[#e8f0f8]"
+          >
+            <Repeat size={14} />
+            Recurrentes
+          </Link>
+        </div>
 
         {/* ── Accounts ───────────────────────────────────────────────────── */}
         {accounts && accounts.length > 1 && (

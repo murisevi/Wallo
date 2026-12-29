@@ -5,13 +5,14 @@ from __future__ import annotations
 import logging
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import and_, func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -21,6 +22,7 @@ from app.categories.schemas import CategoryResponse
 from app.categories.service import categorize_batch, read_merchant
 from app.core.logging_utils import opaque_ref
 from app.exchange_rates.service import converted
+from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
 from app.transactions.models import Transaction
 from app.transactions.schemas import (
     TransactionCategoryUpdate,
@@ -87,10 +89,17 @@ def _transaction_response(
     category: Category | None = None,
     suggested_category: Category | None = None,
     transfer: TransferResponse | None = None,
+    recurring_link: Sequence[Any] | None = None,
 ) -> TransactionResponse:
     """Build a response with confirmed and suggested category details."""
     resp = TransactionResponse.model_validate(txn)
     resp.transfer = transfer
+    if recurring_link is not None:
+        (
+            resp.recurring_charge_id,
+            resp.recurring_display_name,
+            resp.recurring_status,
+        ) = recurring_link
     resp.account_iban = iban
     resp.amount_eur = amount_eur
     resp.has_merchant = bool(read_merchant(txn).key)
@@ -369,16 +378,39 @@ async def get_transactions(
     total: int = (await db.execute(count_stmt)).scalar_one()
     total_pages = max(1, -(-total // page_size))  # ceiling division
 
-    # Data query — join BankAccount + BankConnection + Category (full object)
+    # Data query — join BankAccount + BankConnection + Category + optional Recurring
     offset = (page - 1) * page_size
     stmt = (
-        select(Transaction, BankAccount.iban, AMOUNT_EUR, Category, SuggestedCategory)
+        select(
+            Transaction,
+            BankAccount.iban,
+            AMOUNT_EUR,
+            Category,
+            SuggestedCategory,
+            RecurringCharge.id,
+            RecurringCharge.display_name,
+            RecurringCharge.status,
+        )
         .join(BankAccount, Transaction.account_id == BankAccount.id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .outerjoin(Category, Transaction.category_id == Category.id)
         .outerjoin(
             SuggestedCategory,
             Transaction.suggested_category_id == SuggestedCategory.id,
+        )
+        .outerjoin(
+            RecurringOccurrence,
+            and_(
+                RecurringOccurrence.transaction_id == Transaction.id,
+                RecurringOccurrence.user_id == Transaction.user_id,
+            ),
+        )
+        .outerjoin(
+            RecurringCharge,
+            and_(
+                RecurringOccurrence.charge_id == RecurringCharge.id,
+                RecurringCharge.status != "rejected",
+            ),
         )
         .where(*filters, disconnected_filter)
         .order_by(
@@ -395,7 +427,14 @@ async def get_transactions(
     transfers = await load_transfers(db, uid, [txn.id for txn, *_ in rows])
 
     items: list[TransactionResponse] = []
-    for txn, iban, amount_eur, category_obj, suggested_category_obj in rows:
+    for (
+        txn,
+        iban,
+        amount_eur,
+        category_obj,
+        suggested_category_obj,
+        *recurring_link,
+    ) in rows:
         items.append(
             _transaction_response(
                 txn,
@@ -404,6 +443,7 @@ async def get_transactions(
                 category=category_obj,
                 suggested_category=suggested_category_obj,
                 transfer=transfers.get(txn.id),
+                recurring_link=recurring_link,
             )
         )
 
@@ -487,14 +527,39 @@ async def update_transaction_category(
     await db.flush()
 
     extra_stmt = (
-        select(BankAccount.iban, AMOUNT_EUR)
+        select(
+            BankAccount.iban,
+            AMOUNT_EUR,
+            RecurringCharge.id,
+            RecurringCharge.display_name,
+            RecurringCharge.status,
+        )
         .join(Transaction, Transaction.account_id == BankAccount.id)
+        .outerjoin(
+            RecurringOccurrence,
+            and_(
+                RecurringOccurrence.transaction_id == Transaction.id,
+                RecurringOccurrence.user_id == Transaction.user_id,
+            ),
+        )
+        .outerjoin(
+            RecurringCharge,
+            and_(
+                RecurringOccurrence.charge_id == RecurringCharge.id,
+                RecurringCharge.status != "rejected",
+            ),
+        )
         .where(Transaction.id == txn.id)
     )
-    iban, amount_eur = (await db.execute(extra_stmt)).one()
+    iban, amount_eur, *recurring_link = (await db.execute(extra_stmt)).one()
 
     transfers = await load_transfers(db, user_id, [txn.id])
 
     return _transaction_response(
-        txn, iban, amount_eur, category, transfer=transfers.get(txn.id)
+        txn,
+        iban,
+        amount_eur,
+        category,
+        transfer=transfers.get(txn.id),
+        recurring_link=recurring_link,
     )

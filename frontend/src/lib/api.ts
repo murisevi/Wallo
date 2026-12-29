@@ -28,8 +28,16 @@ import type {
   PortfolioResponse,
 } from '@/types/investments';
 import type {
+  ColdStartHint,
   ConnectBankResponse,
   RecurringCharge,
+  RecurringCreatePayload,
+  RecurringDetail,
+  RecurringDirection,
+  RecurringListResponse,
+  RecurringMergePayload,
+  RecurringPayment,
+  RecurringUpdatePayload,
   RegisterResponse,
   SavingsProduct,
   TokenResponse,
@@ -407,27 +415,100 @@ export const transfersApi = {
 
 // ─── Recurring charges endpoints ─────────────────────────────────────────────
 
+export interface RecurringListParams {
+  status?: string;
+  direction?: RecurringDirection;
+  include_ended?: boolean;
+}
+
 export const recurringApi = {
-  list(options?: GetOptions): Promise<RecurringCharge[]> {
-    return api.get<RecurringCharge[]>('/recurring-charges/', options);
+  list(params: RecurringListParams = {}, options?: GetOptions): Promise<RecurringListResponse> {
+    const qs = new URLSearchParams();
+    if (params.status) qs.set('status', params.status);
+    if (params.direction) qs.set('direction', params.direction);
+    if (params.include_ended) qs.set('include_ended', 'true');
+    const query = qs.toString();
+    return api.get<RecurringListResponse>(
+      `/recurring-charges/${query ? `?${query}` : ''}`,
+      options,
+    );
+  },
+
+  /** Movements of the series in a month (1 to 12). */
+  payments(year: number, month: number, options?: GetOptions): Promise<RecurringPayment[]> {
+    return api.get<RecurringPayment[]>(
+      `/recurring-charges/payments?year=${year}&month=${month}`,
+      options,
+    );
+  },
+
+  detail(id: string, options?: GetOptions): Promise<RecurringDetail> {
+    return api.get<RecurringDetail>(`/recurring-charges/${id}`, options);
+  },
+
+  create(data: RecurringCreatePayload): Promise<RecurringDetail> {
+    return api.post<RecurringDetail>('/recurring-charges/', data);
+  },
+
+  update(id: string, data: RecurringUpdatePayload): Promise<RecurringCharge> {
+    return api.patch<RecurringCharge>(`/recurring-charges/${id}`, data);
   },
 
   confirm(id: string): Promise<RecurringCharge> {
     return api.patch<RecurringCharge>(`/recurring-charges/${id}/confirm`);
   },
 
-  dismiss(id: string): Promise<void> {
-    return api.patch<void>(`/recurring-charges/${id}/dismiss`);
+  reject(id: string): Promise<void> {
+    return api.patch<void>(`/recurring-charges/${id}/reject`);
   },
 
-  setInstallment(id: string, installment_total: number): Promise<RecurringCharge> {
+  end(id: string): Promise<RecurringCharge> {
+    return api.patch<RecurringCharge>(`/recurring-charges/${id}/end`);
+  },
+
+  pause(id: string): Promise<RecurringCharge> {
+    return api.patch<RecurringCharge>(`/recurring-charges/${id}/pause`);
+  },
+
+  resume(id: string): Promise<RecurringCharge> {
+    return api.patch<RecurringCharge>(`/recurring-charges/${id}/resume`);
+  },
+
+  setInstallment(
+    id: string,
+    installment_total: number,
+    installment_start_date?: string | null,
+  ): Promise<RecurringCharge> {
     return api.patch<RecurringCharge>(`/recurring-charges/${id}/installment`, {
       installment_total,
+      ...(installment_start_date ? { installment_start_date } : {}),
     });
+  },
+
+  linkOccurrence(chargeId: string, transactionId: string): Promise<RecurringDetail> {
+    return api.post<RecurringDetail>(`/recurring-charges/${chargeId}/occurrences`, {
+      transaction_id: transactionId,
+    });
+  },
+
+  unlinkOccurrence(chargeId: string, transactionId: string): Promise<void> {
+    return api.delete<void>(`/recurring-charges/${chargeId}/occurrences/${transactionId}`);
+  },
+
+  merge(data: RecurringMergePayload): Promise<RecurringDetail> {
+    return api.post<RecurringDetail>('/recurring-charges/merge', data);
   },
 
   delete(id: string): Promise<void> {
     return api.delete<void>(`/recurring-charges/${id}`);
+  },
+
+  coldStartHints(options?: GetOptions): Promise<ColdStartHint[]> {
+    return api.get<ColdStartHint[]>('/recurring-charges/cold-start-hints', options);
+  },
+
+  dismissColdStartHint(txnId: string): Promise<void> {
+    return api.post<void>(`/recurring-charges/cold-start-hints/${txnId}/dismiss`);
   },
 };
 

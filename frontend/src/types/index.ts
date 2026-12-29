@@ -2,9 +2,29 @@
 
 import type { Category } from '@/types/categories';
 import type { SavingsGoal } from '@/types/goals';
+import type { RecurringCharge, RecurringStatus } from '@/types/recurring';
 
 export type { Category } from '@/types/categories';
 export type { SavingsGoal } from '@/types/goals';
+export type {
+  ColdStartHint,
+  RecurringAmountType,
+  RecurringAnchorType,
+  RecurringCharge,
+  RecurringCreatePayload,
+  RecurringDetail,
+  RecurringDirection,
+  RecurringListResponse,
+  RecurringMergePayload,
+  RecurringOccurrence,
+  RecurringPayment,
+  RecurringPeriodicity,
+  RecurringSource,
+  RecurringStatus,
+  RecurringSummary,
+  RecurringUpdatePayload,
+  RecurringWeekendMode,
+} from '@/types/recurring';
 
 export interface User {
   id: string;
@@ -148,6 +168,10 @@ export interface Transaction {
   suggested_categorization_method: 'keyword_suggested' | 'merchant_suggested' | null;
   suggested_confidence_score: number | null;
   transfer: Transfer | null;
+  recurring_charge_id?: string | null;
+  recurring_display_name?: string | null;
+  /** A suggested series is only a guess until the user confirms it */
+  recurring_status?: RecurringStatus | null;
 }
 
 export interface TransactionList {
@@ -156,23 +180,6 @@ export interface TransactionList {
   page: number;
   page_size: number;
   total_pages: number;
-}
-
-export interface RecurringCharge {
-  id: string;
-  display_name: string;
-  /** Decimal serialised as string */
-  amount: string;
-  currency: string;
-  periodicity: 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
-  status: 'possible' | 'confirmed' | 'dismissed' | 'suspended';
-  user_confirmed: boolean;
-  occurrence_count: number;
-  /** ISO date string */
-  next_predicted_date: string;
-  is_installment: boolean;
-  installment_total: number | null;
-  installment_paid: number | null;
 }
 
 export interface InvestmentSummary {
@@ -199,6 +206,9 @@ export interface Dashboard {
   recent_transactions: Transaction[];
   last_synced_at: string | null;
   upcoming_charges: RecurringCharge[];
+  recurring_suggested_count?: number;
+  recurring_remaining_expenses?: string;
+  recurring_remaining_income?: string;
   active_goal: SavingsGoal | null;
   investments: InvestmentSummary | null;
   /** Decimal serialised as string */

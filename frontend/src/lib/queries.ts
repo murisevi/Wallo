@@ -13,6 +13,7 @@ import {
   investmentsApi,
   recurringApi,
   transfersApi,
+  type RecurringListParams,
 } from '@/lib/api';
 import { closuresPollDelay } from '@/lib/bank-closures';
 import { filterParams, type TransactionFilters } from '@/lib/transaction-filters';
@@ -96,10 +97,29 @@ export const queries = {
       staleTime: 10 * MINUTE_MS,
     }),
 
-  recurringCharges: () =>
+  recurringList: (params: RecurringListParams = {}) =>
     queryOptions({
-      queryKey: ['recurring-charges'],
-      queryFn: ({ signal }) => recurringApi.list({ signal }),
+      queryKey: ['recurring-charges', 'list', params],
+      queryFn: ({ signal }) => recurringApi.list(params, { signal }),
+    }),
+
+  recurringPayments: (year: number, month: number) =>
+    queryOptions({
+      queryKey: ['recurring-charges', 'payments', year, month],
+      queryFn: ({ signal }) => recurringApi.payments(year, month, { signal }),
+    }),
+
+  recurringDetail: (id: string) =>
+    queryOptions({
+      queryKey: ['recurring-charges', 'detail', id],
+      queryFn: ({ signal }) => recurringApi.detail(id, { signal }),
+    }),
+
+  recurringColdStartHints: () =>
+    queryOptions({
+      queryKey: ['recurring-charges', 'cold-start-hints'],
+      queryFn: ({ signal }) => recurringApi.coldStartHints({ signal }),
+      staleTime: 2 * MINUTE_MS,
     }),
 
   // ─── Budgets and goals ─────────────────────────────────────────────────────

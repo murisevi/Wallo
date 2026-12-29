@@ -22,8 +22,9 @@ from app.transactions.schemas import TransactionCategoryUpdate
 from app.transactions.service import update_transaction_category
 
 BACKEND = Path(__file__).resolve().parents[2]
-# The last version before the ones of this branch.
+# The last version before the categorization migrations, and their last one.
 BEFORE = "d4e5f6a7b8c9"
+AFTER_CATEGORIES = "956867234d98"
 TABLES = (
     "budgets",
     "categories",
@@ -59,8 +60,8 @@ class OldDatabase:
         output, _ = await process.communicate()
         assert process.returncode == 0, output.decode()
 
-    async def upgrade(self) -> None:
-        await self.alembic("upgrade", "head")
+    async def upgrade(self, target: str = "head") -> None:
+        await self.alembic("upgrade", target)
 
     async def go_back(self) -> None:
         await self.alembic("downgrade", BEFORE)
@@ -291,7 +292,7 @@ async def test_the_recurring_charges_are_not_touched(
     query = "SELECT to_jsonb(recurring_charges) FROM recurring_charges ORDER BY id"
     before = await old.rows(query)
 
-    await old.upgrade()
+    await old.upgrade(AFTER_CATEGORIES)
 
     assert await old.rows(query) == before
     await old.go_back()
@@ -326,7 +327,7 @@ async def test_an_own_category_joins_the_system_one_and_comes_back(
     await beto.budget(await beto.category("VIAJES"), 3, 20)
     before = await old.everything()
 
-    await old.upgrade()
+    await old.upgrade(AFTER_CATEGORIES)
 
     async def joined() -> list[Any]:
         travel = await _travel(old)
@@ -365,7 +366,7 @@ async def test_an_own_category_joins_the_system_one_and_comes_back(
     ]
     await old.go_back()
     assert await old.everything() == before
-    await old.upgrade()
+    await old.upgrade(AFTER_CATEGORIES)
     assert await joined() == after
 
 
