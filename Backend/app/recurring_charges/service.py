@@ -1616,6 +1616,11 @@ async def link_transaction(
 ) -> RecurringDetailResponse:
     """Manually link a user transaction to a recurring series."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
+    if rc.merged_into_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Esta serie está fusionada con otra. Vincula el movimiento a esa.",
+        )
     txn = await _movement_for_series(
         db,
         user_id,

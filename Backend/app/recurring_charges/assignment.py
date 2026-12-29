@@ -239,7 +239,7 @@ def _update_status(
         rc.ended_at = None
         rc.end_reason = None
     elif rc.status == "ended":
-        if not arrived or rc.end_reason == "merged":
+        if not arrived:
             return
         if rc.end_reason == "user_cancelled":
             if rc.ended_at is not None and paid[-1] <= rc.ended_at:

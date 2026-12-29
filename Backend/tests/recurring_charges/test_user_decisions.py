@@ -201,6 +201,26 @@ async def test_merged_series_keeps_receiving_the_payments_of_both(world: World) 
         assert len(await world.series()) == 2
 
 
+async def test_a_payment_is_not_linked_to_a_series_merged_into_another(
+    world: World,
+) -> None:
+    """It would be hidden there: a merged series counts for nothing."""
+    await world.pay("GIMNASIO VIEJO", "-30.00", monthly(2026, 1, 4, 5))
+    await world.pay("FITCLUB NUEVO", "-30.00", monthly(2026, 5, 3, 5))
+    await world.sync(date(2026, 7, 8))
+    old, new = sorted(await world.series(), key=lambda s: s.first_seen_date)
+    await svc.merge_series(world.db, world.user_id, new.id, old.id)
+    [payment] = await world.pay("OTRO TEXTO DEL BANCO", "-30.00", [date(2026, 8, 5)])
+
+    with pytest.raises(HTTPException) as error:
+        await svc.link_transaction(world.db, world.user_id, new.id, payment)
+    assert error.value.status_code == 409
+    assert (new.status, new.end_reason, new.occurrence_count) == ("ended", "merged", 0)
+
+    await svc.link_transaction(world.db, world.user_id, old.id, payment)
+    assert (old.status, old.occurrence_count) == ("active", 8)
+
+
 async def test_merging_two_prices_of_the_same_merchant(world: World) -> None:
     await world.pay("PAYPAL EUROPE", "-10.00", monthly(2026, 1, 4, 5))
     await world.pay("PAYPAL EUROPE", "-25.00", monthly(2026, 5, 3, 5))
