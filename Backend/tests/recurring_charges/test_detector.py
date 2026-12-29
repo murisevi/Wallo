@@ -74,6 +74,29 @@ class TestWeeklyDetection:
         result = detect_recurring(txns)
         assert result[0].next_predicted_date == last + timedelta(days=7)
 
+    def test_two_weekly_visits_not_detected(self):
+        """Two store visits 5 days apart must not trigger a WEEKLY false positive."""
+        txns = _txns("HARDWARE", [BASE, BASE + timedelta(days=5)])
+        result = detect_recurring(txns)
+        assert len(result) == 0
+
+
+class TestCurrencySeparation:
+    def test_different_currencies_grouped_separately(self):
+        txns = [
+            ("STREAM", "Stream", Decimal("9.99"), "EUR", BASE, False),
+            (
+                "STREAM",
+                "Stream",
+                Decimal("75.00"),
+                "DKK",
+                BASE + timedelta(days=30),
+                False,
+            ),
+        ]
+        result = detect_recurring(txns)
+        assert len(result) == 0
+
 
 class TestAnnualDetection:
     def test_annual_pattern_detected(self):

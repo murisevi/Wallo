@@ -21,6 +21,7 @@ from app.recurring_charges.detector import DetectedCharge, detect_recurring
 from app.recurring_charges.models import RecurringCharge
 from app.recurring_charges.schemas import RecurringChargeResponse
 from app.transactions.models import Transaction
+from app.transfers.service import is_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,9 @@ async def _paid_merchants(
         .where(
             Transaction.user_id == user_id,
             Transaction.credit_debit_indicator == "DBIT",
+            Transaction.status == "BOOK",
+            Transaction.amount != 0,
+            ~is_transfer(),
             BankConnection.status == "disconnected"
             if disconnected
             else BankConnection.status != "disconnected",
@@ -172,6 +176,9 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
             .where(
                 Transaction.user_id == user_id,
                 Transaction.credit_debit_indicator == "DBIT",
+                Transaction.status == "BOOK",
+                Transaction.amount != 0,
+                ~is_transfer(),
                 BankConnection.status != "disconnected",
                 or_(
                     Transaction.description.isnot(None),
@@ -184,10 +191,20 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
         _detect, [tuple(row) for row in rows], sub_category_id
     )
 
+    # Deduplicate by merchant_key while UniqueConstraint(user_id, merchant_key) exists
+    best_by_merchant: dict[str, DetectedCharge] = {}
+    for charge in detected:
+        prev = best_by_merchant.get(charge.merchant_key)
+        if prev is None or (charge.last_seen_date, charge.occurrence_count) > (
+            prev.last_seen_date,
+            prev.occurrence_count,
+        ):
+            best_by_merchant[charge.merchant_key] = charge
+
     existing = {rc.merchant_key: rc for rc in await _load_charges(db, user_id)}
     await _suspend_exclusive(db, user_id, existing.values(), active_merchants)
 
-    for charge in detected:
+    for charge in best_by_merchant.values():
         rc = existing.get(charge.merchant_key)
 
         if rc is not None and rc.status == "dismissed":
@@ -279,10 +296,20 @@ async def reconcile_after_disconnect(db: AsyncSession, user_id: uuid.UUID) -> No
 # ---------------------------------------------------------------------------
 
 
+def _max_overdue_days(periodicity: str, charge_status: str) -> int:
+    """Maximum days past next_predicted_date before a charge is treated as expired."""
+    if periodicity == "WEEKLY":
+        return 12
+    if periodicity == "ANNUAL":
+        return 45
+    return 18 if charge_status == "possible" else 35
+
+
 async def get_upcoming(
-    db: AsyncSession, user_id: uuid.UUID
+    db: AsyncSession, user_id: uuid.UUID, *, as_of: date | None = None
 ) -> list[RecurringChargeResponse]:
-    """Return active (possible + confirmed) charges ordered by next_predicted_date."""
+    """Return active (possible + confirmed) non-expired charges ordered by date."""
+    today = as_of or date.today()
     stmt = (
         select(RecurringCharge)
         .where(
@@ -292,7 +319,13 @@ async def get_upcoming(
         .order_by(RecurringCharge.next_predicted_date.asc())
     )
     charges = (await db.execute(stmt)).scalars().all()
-    return [RecurringChargeResponse.model_validate(rc) for rc in charges]
+    visible = [
+        rc
+        for rc in charges
+        if (today - rc.next_predicted_date).days
+        <= _max_overdue_days(rc.periodicity, rc.status)
+    ]
+    return [RecurringChargeResponse.model_validate(rc) for rc in visible]
 
 
 async def get_by_id(

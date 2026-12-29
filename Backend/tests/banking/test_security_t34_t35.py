@@ -522,7 +522,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
             db.add_all([acc1a, acc1b, acc2])
             await db.flush()
 
-            base = date(2025, 1, 15)
+            base = date.today() - timedelta(days=120)
             # Exclusive recurring charge ONLY on Connection A (with formula payload!)
             for i in range(4):
                 db.add(

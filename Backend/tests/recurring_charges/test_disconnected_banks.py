@@ -120,8 +120,8 @@ async def test_a_charge_without_movements_is_not_deleted(
             status="confirmed",
             user_confirmed=True,
             occurrence_count=4,
-            next_predicted_date=FIRST_DAY,
-            last_seen_date=FIRST_DAY,
+            next_predicted_date=FIRST_DAY + timedelta(days=110),
+            last_seen_date=FIRST_DAY + timedelta(days=80),
         )
     )
     await db.commit()

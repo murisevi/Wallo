@@ -19,7 +19,7 @@ import {
   formatMoney,
   formatPercent,
 } from '@/components/features/investments/format';
-import { formatDate, numberFormat } from '@/lib/format';
+import { formatDate, numberFormat, parseLocalDate } from '@/lib/format';
 import type { RecurringCharge } from '@/types';
 
 function currencyFormat(currency: string): Intl.NumberFormat {
@@ -355,7 +355,7 @@ export default function DashboardPage() {
                           )}
                         </div>
                         <p className="mt-0.5 text-xs text-[#5d605f]">
-                          {formatDate(new Date(charge.next_predicted_date), {
+                          {formatDate(parseLocalDate(charge.next_predicted_date), {
                             day: 'numeric',
                             month: 'short',
                           })}

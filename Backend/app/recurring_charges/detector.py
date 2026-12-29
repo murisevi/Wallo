@@ -75,12 +75,12 @@ def detect_recurring(
         consistent periodicity (WEEKLY / MONTHLY / ANNUAL).
     """
     TxnRow = tuple[str, str, Decimal, str, date, bool]
-    groups: dict[str, list[TxnRow]] = defaultdict(list)
+    groups: dict[tuple[str, str], list[TxnRow]] = defaultdict(list)
     for row in transactions:
-        groups[row[0]].append(row)
+        groups[(row[0], row[3])].append(row)
 
     results: list[DetectedCharge] = []
-    for merchant_key, rows in groups.items():
+    for (merchant_key, currency), rows in groups.items():
         if len(rows) < 2:
             continue
 
@@ -106,10 +106,13 @@ def detect_recurring(
         if periodicity is None:
             continue
 
+        # Require >= 3 occurrences for WEEKLY to prevent 2-visit false positives
+        if periodicity == "WEEKLY" and len(rows_sorted) < 3:
+            continue
+
         last = rows_sorted[-1]
         display_name: str = last[1]
         amount: Decimal = abs(last[2])
-        currency: str = last[3]
         last_seen: date = last[4]
         is_subscription = any(r[5] for r in rows_sorted)
 

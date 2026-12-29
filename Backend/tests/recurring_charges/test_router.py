@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -46,8 +46,8 @@ async def _add_charge(sessions: Sessions, owner: BankUser) -> uuid.UUID:
         periodicity="MONTHLY",
         status="possible",
         occurrence_count=3,
-        next_predicted_date=date(2024, 4, 15),
-        last_seen_date=date(2024, 3, 15),
+        next_predicted_date=date.today() + timedelta(days=15),
+        last_seen_date=date.today() - timedelta(days=15),
     )
     async with sessions() as db:
         db.add(charge)
