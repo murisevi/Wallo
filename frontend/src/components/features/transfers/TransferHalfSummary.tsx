@@ -1,9 +1,13 @@
+'use client';
+
 import type { TransferHalf } from '@/types';
 import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { formatDate } from '@/lib/format';
 
 /** One line with what tells a movement apart: its bank, day, text and amount. */
 export function TransferHalfSummary({ half }: { half: TransferHalf }) {
+  const { sentence } = useAmountText();
   const day = formatDate(new Date(half.date + 'T00:00:00'), {
     day: 'numeric',
     month: 'short',
@@ -17,7 +21,7 @@ export function TransferHalfSummary({ half }: { half: TransferHalf }) {
           {half.bank_name} {half.currency} · {day}
         </span>
         {half.description && (
-          <span className="block truncate text-xs text-[#5d605f]">{half.description}</span>
+          <span className="block truncate text-xs text-[#5d605f]">{sentence(half.description)}</span>
         )}
       </span>
       <span

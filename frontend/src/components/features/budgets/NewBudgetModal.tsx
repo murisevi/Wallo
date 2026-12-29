@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useBudgetCategories, useCreateBudget } from '@/hooks/useBudgets';
+import { AmountInput } from '@/components/features/amounts';
 import type { Category } from '@/types/budget';
 
 interface NewBudgetModalProps {
@@ -84,11 +85,12 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[#5d605f]">
               Límite mensual (€)
             </label>
-            <input
+            <AmountInput
               type="number"
               min="0.01"
               step="0.01"
               placeholder="0,00"
+              wrapperClassName="w-full text-sm"
               value={limit}
               onChange={(e) => setLimit(e.target.value)}
               className="w-full rounded-xl border border-[#e8e9e8] bg-[#f3f4f3] px-4 py-2.5 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"

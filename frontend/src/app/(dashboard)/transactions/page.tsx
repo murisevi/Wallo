@@ -33,8 +33,9 @@ import {
 } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { queries } from '@/lib/queries';
-import { accountLabel, formatDate as formatWith } from '@/lib/format';
+import { accountLabel, formatDate as formatWith, maskIban } from '@/lib/format';
 import {
   readTransactionFilters,
   transactionsHref,
@@ -209,6 +210,7 @@ interface CategoryModalProps {
 }
 
 function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryModalProps) {
+  const { sentence } = useAmountText();
   const [selected, setSelected] = useState<string | null>(
     transaction.category_id ?? transaction.suggested_category_id ?? null,
   );
@@ -248,7 +250,12 @@ function CategoryModal({ transaction, categories, onClose, onSaved }: CategoryMo
               Editar categoría
             </p>
             <p className="mt-0.5 text-sm font-semibold text-[#303333] truncate max-w-[240px]">
-              {transaction.description ?? transaction.creditor_name ?? transaction.debtor_name ?? 'Transacción'}
+              {sentence(
+                transaction.description ??
+                  transaction.creditor_name ??
+                  transaction.debtor_name ??
+                  'Transacción',
+              )}
             </p>
           </div>
           <button
@@ -363,11 +370,13 @@ function TableRow({
   onToggleExpanded,
   onTransferChanged,
 }: TableRowProps) {
+  const { hidden, sentence } = useAmountText();
   // A transfer does not use its category, but gets it back if it is undone.
   const transfer = activeTransfer(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
-  const label =
-    txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción';
+  const label = sentence(
+    txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',
+  );
 
   const formattedDate = formatDate(txn.date);
 
@@ -531,10 +540,22 @@ function TableRow({
                   <TransferDetails transaction={txn} onDone={onTransferChanged} />
                 </div>
                 <dl className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <DetailItem label="Descripción completa" value={txn.description} />
-                  <DetailItem label="Acreedor" value={txn.creditor_name} />
-                  <DetailItem label="Deudor" value={txn.debtor_name} />
-                  <DetailItem label="IBAN" value={txn.account_iban} />
+                  <DetailItem
+                    label="Descripción completa"
+                    value={txn.description ? sentence(txn.description) : null}
+                  />
+                  <DetailItem
+                    label="Acreedor"
+                    value={txn.creditor_name ? sentence(txn.creditor_name) : null}
+                  />
+                  <DetailItem
+                    label="Deudor"
+                    value={txn.debtor_name ? sentence(txn.debtor_name) : null}
+                  />
+                  <DetailItem
+                    label="IBAN"
+                    value={hidden ? maskIban(txn.account_iban) : txn.account_iban}
+                  />
                   <DetailItem label="Fecha operación" value={formatDate(txn.date)} />
                   <DetailItem label="Fecha valor" value={formatDate(txn.value_date)} />
                   <DetailItem label="Estado" value={formatTransactionStatus(txn.status)} />

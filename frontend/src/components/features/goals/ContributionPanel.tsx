@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import { AmountInput } from '@/components/features/amounts';
 
 interface ContributionPanelProps {
   onSubmit: (amount: number, note: string | null) => void;
@@ -75,14 +76,15 @@ export function ContributionPanel({
       </div>
 
       <div className="mb-2 flex gap-2">
-        <input
+        <AmountInput
           type="number"
           min="0"
           step="0.01"
+          wrapperClassName="flex-1 text-sm"
           value={customAmount}
           onChange={(e) => setCustomAmount(e.target.value)}
           placeholder="Cantidad personalizada"
-          className={`flex-1 rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 ${
+          className={`w-full rounded-lg border px-3 py-2 text-sm outline-none focus:ring-2 ${
             isWithdraw
               ? 'border-orange-300 focus:ring-orange-200'
               : 'border-[#e0e7ef] focus:ring-[#3B82F6]/20'

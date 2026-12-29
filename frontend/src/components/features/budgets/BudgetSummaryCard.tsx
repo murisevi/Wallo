@@ -2,6 +2,7 @@
 
 import { BudgetDonutChart } from './BudgetDonutChart';
 import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { BudgetSummary } from '@/types/budget';
 
 function statusBadgeClass(status: string): string {
@@ -15,6 +16,7 @@ interface BudgetSummaryCardProps {
 }
 
 export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
+  const { sentence } = useAmountText();
   const availableNum = parseFloat(data.total_available);
   const isOverBudget = availableNum < 0;
 
@@ -70,7 +72,7 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
             <Amount value={data.total_available} currency="EUR" />
           </p>
           <p className="mt-2 text-xs leading-relaxed text-[#5d605f]">
-            {data.comparison_message}
+            {sentence(data.comparison_message)}
           </p>
         </div>
       </div>

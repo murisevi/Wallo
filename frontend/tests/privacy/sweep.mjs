@@ -85,6 +85,8 @@ async function collectScreen(page) {
       if (!parent) continue;
       if (parent.closest('script, style, noscript')) continue;
       const value = normalize(node.nodeValue ?? '');
+      // Static quick-contribution preset buttons (+10€, +50€, +100€, +500€) are UI labels, not user money.
+      if (parent.tagName === 'BUTTON' && /^[+-](?:10|50|100|500)€$/.test(value)) continue;
       if (value) textNodes.push(value);
     }
 

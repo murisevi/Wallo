@@ -7,6 +7,7 @@ import {
   Sun, Umbrella, Anchor, Target, Trophy, PlusCircle, X,
   type LucideIcon,
 } from 'lucide-react';
+import { AmountInput } from '@/components/features/amounts';
 import type { GoalCreate } from '@/types/goals';
 
 const ICONS: { name: string; Icon: LucideIcon }[] = [
@@ -134,8 +135,9 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
               <label className="mb-1 block text-xs font-medium text-[#5d605f]">
                 Importe objetivo (€) *
               </label>
-              <input
+              <AmountInput
                 type="number"
+                wrapperClassName="w-full text-sm"
                 value={targetAmount}
                 onChange={(e) => setTargetAmount(e.target.value)}
                 min="0.01"
@@ -149,8 +151,9 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
               <label className="mb-1 block text-xs font-medium text-[#5d605f]">
                 Aportación mensual (€) — opcional
               </label>
-              <input
+              <AmountInput
                 type="number"
+                wrapperClassName="w-full text-sm"
                 value={monthlyContribution}
                 onChange={(e) => setMonthlyContribution(e.target.value)}
                 min="0.01"
