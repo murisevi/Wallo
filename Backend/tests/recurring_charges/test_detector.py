@@ -9,10 +9,14 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
+import pytest
+
 from app.recurring_charges.detector import (
     DetectedSeries,
     FxTable,
     UserOverride,
+    apply_lifecycle_status,
+    compute_next_date_from_rule,
     detect_cold_start_hints,
     detect_option_c,
     reconcile_with_lifecycle,
@@ -1354,3 +1358,151 @@ class TestAdversarialSuiteOptionC:
         assert len(np) == 1
         assert np[0].periodicity == "ANNUAL"
         assert np[0].expected_amount == Decimal("99.00")
+
+
+class TestAutoConfirmation:
+    """Active without asking: three payments or more, and a confidence of 0.76."""
+
+    @pytest.mark.parametrize(
+        ("dates", "periodicity"),
+        [
+            ([date(2026, 1, 12), date(2026, 4, 13)], "QUARTERLY"),
+            ([date(2026, 1, 12), date(2026, 7, 13)], "SEMIANNUAL"),
+            ([date(2025, 4, 13), date(2026, 4, 13)], "ANNUAL"),
+        ],
+    )
+    @pytest.mark.parametrize("code", ["CARD_PAYMENT", "PMNT-ICDT-STDO"])
+    def test_two_payments_are_only_a_suggestion(
+        self, dates: list[date], periodicity: str, code: str
+    ) -> None:
+        txns = [
+            _t(str(i), d, "15.00", cred="Taller Inventado", btc=code)
+            for i, d in enumerate(dates)
+        ]
+        [series] = detect_option_c(txns, dates[-1] + timedelta(days=2), FxTable())
+        assert series.periodicity == periodicity
+        assert series.status == "suggested"
+
+    def test_two_payments_by_standing_order_are_only_a_suggestion(self) -> None:
+        txns = [
+            _t(str(m), date(2026, m, 5), "650.00", cred="Casa Ficticia", btc="STDO")
+            for m in (5, 6)
+        ]
+        [series] = detect_option_c(txns, date(2026, 6, 10), FxTable())
+        assert series.confidence >= 0.76
+        assert series.status == "suggested"
+
+    def test_four_payments_below_the_confidence_are_only_a_suggestion(self) -> None:
+        txns = [
+            _t(str(i), d, amount, cred="Tienda Inventada")
+            for i, (d, amount) in enumerate(
+                [
+                    (date(2026, 1, 3), "20.00"),
+                    (date(2026, 2, 3), "29.00"),
+                    (date(2026, 3, 6), "22.00"),
+                    (date(2026, 4, 9), "33.00"),
+                ]
+            )
+        ]
+        [series] = detect_option_c(txns, date(2026, 4, 15), FxTable())
+        assert series.occurrence_count == 4
+        assert 0.72 <= series.confidence < 0.76
+        assert series.status == "suggested"
+
+
+class TestCalendarRule:
+    @pytest.mark.parametrize(
+        ("paid_on", "periodicity", "anchor_type", "anchor", "mode", "expected"),
+        [
+            # Due on Sunday 1 February, paid on the Friday before.
+            (date(2026, 1, 30), "MONTHLY", "FIXED_DOM", 1, "before", date(2026, 2, 27)),
+            (date(2026, 1, 30), "MONTHLY", "FIXED_DOM", 2, "none", date(2026, 3, 2)),
+            (date(2026, 1, 30), "QUARTERLY", "FIXED_DOM", 1, "none", date(2026, 5, 1)),
+            # On time, a few days early inside the month, and late.
+            (date(2026, 2, 2), "MONTHLY", "FIXED_DOM", 1, "none", date(2026, 3, 1)),
+            (date(2026, 1, 10), "MONTHLY", "FIXED_DOM", 15, "none", date(2026, 2, 15)),
+            (date(2026, 1, 21), "MONTHLY", "FIXED_DOM", 1, "none", date(2026, 2, 1)),
+            # Due on the 30th, paid on 2 March.
+            (date(2026, 3, 2), "MONTHLY", "FIXED_DOM", 30, "none", date(2026, 3, 30)),
+            (
+                date(2026, 1, 31),
+                "MONTHLY",
+                "END_OF_MONTH",
+                31,
+                "none",
+                date(2026, 2, 28),
+            ),
+            (
+                date(2026, 1, 30),
+                "MONTHLY",
+                "LAST_BUSINESS_DAY",
+                0,
+                "none",
+                date(2026, 2, 27),
+            ),
+            (
+                date(2026, 1, 30),
+                "ANNUAL",
+                "FIXED_MONTH_DAY",
+                201,
+                "none",
+                date(2027, 2, 1),
+            ),
+            (date(2026, 1, 6), "WEEKLY", "FIXED_DOW", 0, "none", date(2026, 1, 12)),
+        ],
+    )
+    def test_next_date_belongs_to_the_next_cycle(
+        self,
+        paid_on: date,
+        periodicity: str,
+        anchor_type: str,
+        anchor: int,
+        mode: str,
+        expected: date,
+    ) -> None:
+        assert (
+            compute_next_date_from_rule(paid_on, periodicity, anchor_type, anchor, mode)
+            == expected
+        )
+
+    def test_salary_brought_forward_by_a_weekend_is_not_expected_again(self) -> None:
+        dates = [
+            date(2025, 10, 1),
+            date(2025, 10, 31),
+            date(2025, 12, 1),
+            date(2026, 1, 1),
+            date(2026, 1, 30),
+        ]
+        txns = [
+            _t(
+                str(i),
+                d,
+                "2000.00",
+                direction="CRDT",
+                desc="NOMINA EMPRESA FICTICIA",
+                debt="Empresa Ficticia",
+            )
+            for i, d in enumerate(dates)
+        ]
+        [series] = detect_option_c(txns, date(2026, 2, 10), FxTable())
+        assert series.next_expected_date == date(2026, 2, 27)
+        assert series.status == "active"
+
+
+@pytest.mark.parametrize(
+    ("days_late", "suggested", "active"),
+    [
+        (0, "suggested", "active"),
+        (9, "suggested", "overdue"),
+        (18, "suggested", "overdue"),
+        (19, "ended", "overdue"),
+        (35, "ended", "ended"),
+    ],
+)
+def test_a_suggestion_is_never_overdue(
+    days_late: int, suggested: str, active: str
+) -> None:
+    due = date(2026, 3, 5)
+    today = due + timedelta(days=days_late)
+    assert apply_lifecycle_status("suggested", "MONTHLY", due, today) == suggested
+    assert apply_lifecycle_status("active", "MONTHLY", due, today) == active

@@ -166,6 +166,8 @@ class DetectedSeries:
     price_change_pct: float | None = None
     price_changed_at: date | None = None
     signals: list[str] = field(default_factory=list)
+    # Enough evidence to be active without asking the user.
+    auto_confirmed: bool = False
     is_installment: bool = False
     installment_total: int | None = None
     installment_paid: int | None = None
@@ -252,6 +254,48 @@ def adjust_weekend_tink(d: date, mode: str = "in_month") -> date:
     return bwd
 
 
+# A payment this close to the next nominal date is that one, paid early: a payment due
+# on Sunday the 1st arrives on Friday the 30th of the month before.
+_EARLY_DAYS = 7
+# And one this far before the nominal date of its month is late for the month before.
+_PREVIOUS_CYCLE_DAYS = 20
+
+
+def covered_cycle(
+    paid_on: date, periodicity: str, anchor_type: str, anchor_value: int
+) -> date:
+    """Nominal due date that a payment settles, before any weekend adjustment."""
+    if PERIOD_MONTHS.get(periodicity, 1) == 0:
+        return paid_on
+
+    if (
+        periodicity == "ANNUAL"
+        and anchor_type == "FIXED_MONTH_DAY"
+        and 1 <= anchor_value // 100 <= 12
+    ):
+        month, dom = divmod(anchor_value, 100)
+        nominals = [
+            date(year, month, max(1, min(dom, last_day_of_month(year, month))))
+            for year in (paid_on.year - 1, paid_on.year, paid_on.year + 1)
+        ]
+        nearest = min(nominals, key=lambda d: abs((d - paid_on).days))
+        if abs((nearest - paid_on).days) <= 45:
+            return nearest
+
+    def nominal(months: int) -> date:
+        month_start = add_months_clamped(paid_on, months, target_dom=1)
+        if anchor_type == "LAST_BUSINESS_DAY":
+            return last_business_day_of_month(month_start.year, month_start.month)
+        dom = 31 if anchor_type == "END_OF_MONTH" else anchor_value % 100
+        return add_months_clamped(month_start, 0, max(1, min(31, dom or paid_on.day)))
+
+    if (nominal(1) - paid_on).days <= _EARLY_DAYS:
+        return nominal(1)
+    if (nominal(0) - paid_on).days >= _PREVIOUS_CYCLE_DAYS:
+        return nominal(-1)
+    return nominal(0)
+
+
 def compute_next_date_from_rule(
     last_date: date,
     periodicity: str,
@@ -272,31 +316,29 @@ def compute_next_date_from_rule(
                 nxt -= timedelta(days=1)
         return nxt
 
+    paid = covered_cycle(last_date, periodicity, anchor_type, anchor_value)
     if anchor_type == "LAST_BUSINESS_DAY":
-        nxt_raw = add_months_clamped(last_date, months_step, target_dom=1)
-        return last_business_day_of_month(nxt_raw.year, nxt_raw.month)
-
+        nxt = add_months_clamped(paid, months_step, target_dom=1)
+        return last_business_day_of_month(nxt.year, nxt.month)
     if anchor_type == "END_OF_MONTH":
-        return add_months_clamped(last_date, months_step, target_dom=31)
+        return add_months_clamped(paid, months_step, target_dom=31)
+    dom = max(1, min(31, anchor_value % 100 or last_date.day))
+    return adjust_weekend_tink(
+        add_months_clamped(paid, months_step, target_dom=dom), mode=weekend_mode
+    )
 
-    if anchor_type == "FIXED_MONTH_DAY" and periodicity == "ANNUAL":
-        dom = anchor_value % 100 if anchor_value >= 100 else last_date.day
-        dom = max(1, min(31, dom))
-        return adjust_weekend_tink(
-            add_months_clamped(last_date, 12, target_dom=dom), mode=weekend_mode
-        )
 
-    dom = max(1, min(31, anchor_value or last_date.day))
-    nxt_base = add_months_clamped(last_date, months_step, target_dom=dom)
-    if periodicity == "MONTHLY" and (nxt_base - last_date).days > 45:
-        same_month_cand = date(
-            last_date.year,
-            last_date.month,
-            min(dom, last_day_of_month(last_date.year, last_date.month)),
-        )
-        if (same_month_cand - last_date).days >= 20:
-            nxt_base = same_month_cand
-    return adjust_weekend_tink(nxt_base, mode=weekend_mode)
+# Product rule: two payments never confirm a series, whatever its periodicity.
+AUTO_CONFIRM_MIN_PAYMENTS = 3
+AUTO_CONFIRM_MIN_CONFIDENCE = 0.76
+
+
+def has_enough_evidence(payments: int, confidence: float) -> bool:
+    """True if a series can be active without the user confirming it."""
+    return (
+        payments >= AUTO_CONFIRM_MIN_PAYMENTS
+        and confidence >= AUTO_CONFIRM_MIN_CONFIDENCE
+    )
 
 
 def lifecycle_thresholds(periodicity: str, base_status: str) -> tuple[int, int]:
@@ -316,14 +358,17 @@ def apply_lifecycle_status(
     next_expected: date,
     as_of: date,
 ) -> SeriesStatus:
-    """Compute suggested/active -> overdue -> ended based on overdue days."""
+    """Compute active -> overdue -> ended based on overdue days.
+
+    Nobody has confirmed a suggestion, so it is never overdue: it waits, and then ends.
+    """
     grace, lapse = lifecycle_thresholds(periodicity, base_status)
     overdue_days = (as_of - next_expected).days
     if overdue_days > lapse:
         return "ended"
-    if overdue_days > grace:
-        return "overdue"
-    return "active" if base_status == "active" else "suggested"
+    if base_status != "active":
+        return "suggested"
+    return "overdue" if overdue_days > grace else "active"
 
 
 # ── Internal math & filters ──────────────────────────────────────────────────
@@ -787,13 +832,7 @@ def _infer_anchor_and_next_date(
 
     if spec.months_step == 0:
         dow = Counter(d.weekday() for d in dates).most_common(1)[0][0]
-        step = round(spec.target_days)
-        nxt = last + timedelta(days=step)
-        diff = (dow - nxt.weekday()) % 7
-        if diff == 1:
-            nxt += timedelta(days=1)
-        elif diff == 6:
-            nxt -= timedelta(days=1)
+        nxt = compute_next_date_from_rule(last, spec.name, "FIXED_DOW", dow)
         return "FIXED_DOW", dow, "none", nxt
 
     if spec.name == "ANNUAL":
@@ -845,7 +884,7 @@ def _infer_anchor_and_next_date(
     shifted_after = 0
     shifted_before = 0
     for d in dates:
-        nom = date(d.year, d.month, min(anchor_dom, last_day_of_month(d.year, d.month)))
+        nom = covered_cycle(d, spec.name, "FIXED_DOM", anchor_dom)
         if not is_business_day(nom):
             delta = (d - nom).days
             if 1 <= delta <= 3:
@@ -854,16 +893,6 @@ def _infer_anchor_and_next_date(
                 shifted_before += 1
         elif d.day <= 3 and anchor_dom >= 28:
             shifted_after += 1
-
-    nxt_base = add_months_clamped(last, spec.months_step, target_dom=anchor_dom)
-    if spec.name == "MONTHLY" and (nxt_base - last).days > 45:
-        same_month_cand = date(
-            last.year,
-            last.month,
-            min(anchor_dom, last_day_of_month(last.year, last.month)),
-        )
-        if (same_month_cand - last).days >= 20:
-            nxt_base = same_month_cand
 
     mode: WeekendMode
     if shifted_after > shifted_before:
@@ -875,7 +904,7 @@ def _infer_anchor_and_next_date(
     else:
         mode = "none"
 
-    nxt = adjust_weekend_tink(nxt_base, mode=mode)
+    nxt = compute_next_date_from_rule(last, spec.name, "FIXED_DOM", anchor_dom, mode)
     return "FIXED_DOM", anchor_dom, mode, nxt
 
 
@@ -1023,32 +1052,16 @@ def _build_series_from_chain(
     if confidence < 0.52:
         return None
 
-    can_auto_confirm = (
-        (
-            occ >= 3
-            and confidence >= 0.76
-            and (
-                cv_eur <= 0.12
-                or (
-                    signals is not None
-                    and (signals.is_direct_debit or signals.is_salary_or_grant)
-                )
-            )
-        )
-        or (occ >= 4 and confidence >= 0.72)
+    # With exactly three payments, a very variable amount still needs the user.
+    steady = (
+        occ > AUTO_CONFIRM_MIN_PAYMENTS
+        or cv_eur <= 0.12
         or (
-            occ == 2
-            and spec.name in {"QUARTERLY", "SEMIANNUAL", "ANNUAL"}
-            and cv_eur <= 0.03
-            and confidence >= 0.75
-        )
-        or (
-            occ == 2
-            and signals is not None
-            and signals.is_standing_order
-            and confidence >= 0.78
+            signals is not None
+            and (signals.is_direct_debit or signals.is_salary_or_grant)
         )
     )
+    can_auto_confirm = has_enough_evidence(occ, confidence) and steady
     base_status = "active" if can_auto_confirm else "suggested"
 
     anchor_type, anchor_value, weekend_mode, next_dt = _infer_anchor_and_next_date(
@@ -1088,6 +1101,7 @@ def _build_series_from_chain(
         price_change_pct=price_change_pct,
         price_changed_at=price_changed_at,
         signals=signals.labels() if signals else [],
+        auto_confirmed=can_auto_confirm,
     )
 
 
