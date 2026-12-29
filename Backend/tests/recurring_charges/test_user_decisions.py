@@ -763,6 +763,34 @@ async def test_a_reactivated_plan_that_was_paid_is_no_longer_a_plan(
     assert (series.status, series.is_installment) == ("active", False)
 
 
+async def test_correcting_the_number_of_payments_reopens_the_plan(world: World) -> None:
+    """Four payments of a plan that had 12 and was written down as 4."""
+    movements = await world.pay("TIENDA DE SOFAS", "-50.00", monthly(2026, 1, 4, 10))
+    await world.sync(date(2026, 4, 12))
+    plan = await world.only()
+    await svc.set_installment(world.db, world.user_id, plan.id, 4)
+    await world.sync(date(2026, 4, 13))
+    plan = await world.only()
+    assert (plan.status, plan.end_reason) == ("ended", "installment_completed")
+
+    # Neither saving it again nor synchronising opens it
+    await svc.set_installment(world.db, world.user_id, plan.id, 4)
+    assert (await world.only()).status == "ended"
+
+    await svc.set_installment(world.db, world.user_id, plan.id, 12)
+    await world.sync(date(2026, 4, 14), times=2)
+    plan = await world.only()
+    assert (plan.status, plan.end_reason, plan.ended_at) == ("active", None, None)
+    assert (plan.installment_paid, plan.installment_total) == (4, 12)
+    assert plan.next_predicted_date == date(2026, 5, 10)
+
+    # The same from the other side: a payment that was not of the plan
+    await svc.set_installment(world.db, world.user_id, plan.id, 4)
+    await svc.unlink_transaction(world.db, world.user_id, plan.id, movements[0])
+    plan = await world.only()
+    assert (plan.status, plan.installment_paid) == ("active", 3)
+
+
 async def test_other_purchases_do_not_pay_a_plan_of_the_same_shop(
     world: World,
 ) -> None:

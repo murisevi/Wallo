@@ -209,8 +209,15 @@ def _update_status(
         rc.status = "active"
         rc.paused_at = None
         rc.end_reason = None
+    elif rc.status == "ended" and rc.end_reason == "installment_completed":
+        if _installments_completed(rc, paid):
+            return
+        # The plan was corrected, or a payment was not one of its own: more to come.
+        rc.status = resume_status(rc)
+        rc.ended_at = None
+        rc.end_reason = None
     elif rc.status == "ended":
-        if not arrived or rc.end_reason in ("merged", "installment_completed"):
+        if not arrived or rc.end_reason == "merged":
             return
         if rc.end_reason == "user_cancelled":
             if rc.ended_at is not None and paid[-1] <= rc.ended_at:
