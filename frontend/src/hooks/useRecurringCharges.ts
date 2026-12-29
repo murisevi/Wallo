@@ -1,12 +1,35 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { recurringApi } from '@/lib/api';
+import { recurringApi, type RecurringListParams } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
+import type {
+  RecurringCreatePayload,
+  RecurringMergePayload,
+  RecurringUpdatePayload,
+} from '@/types/recurring';
 
 export function useRecurringCharges() {
   return useQuery(queries.recurringCharges());
+}
+
+export function useRecurringList(params: RecurringListParams = { include_ended: true }) {
+  return useQuery(queries.recurringList(params));
+}
+
+export function useRecurringDetail(id: string | null) {
+  return useQuery({
+    ...queries.recurringDetail(id ?? ''),
+    enabled: Boolean(id),
+  });
+}
+
+export function useRecurringColdStartHints(enabled = true) {
+  return useQuery({
+    ...queries.recurringColdStartHints(),
+    enabled,
+  });
 }
 
 export function useRecurringChargeActions() {
@@ -16,21 +39,92 @@ export function useRecurringChargeActions() {
     void invalidateAfter(queryClient, 'recurringCharges');
   };
 
+  const create = useMutation({
+    mutationFn: (data: RecurringCreatePayload) => recurringApi.create(data),
+    onSuccess,
+  });
+
+  const update = useMutation({
+    mutationFn: ({ id, data }: { id: string; data: RecurringUpdatePayload }) =>
+      recurringApi.update(id, data),
+    onSuccess,
+  });
+
   const confirm = useMutation({
     mutationFn: (id: string) => recurringApi.confirm(id),
     onSuccess,
   });
 
-  const dismiss = useMutation({
-    mutationFn: (id: string) => recurringApi.dismiss(id),
+  const reject = useMutation({
+    mutationFn: (id: string) => recurringApi.reject(id),
+    onSuccess,
+  });
+
+  const dismiss = reject;
+
+  const end = useMutation({
+    mutationFn: (id: string) => recurringApi.end(id),
+    onSuccess,
+  });
+
+  const pause = useMutation({
+    mutationFn: (id: string) => recurringApi.pause(id),
+    onSuccess,
+  });
+
+  const resume = useMutation({
+    mutationFn: (id: string) => recurringApi.resume(id),
     onSuccess,
   });
 
   const setInstallment = useMutation({
-    mutationFn: ({ id, total }: { id: string; total: number }) =>
-      recurringApi.setInstallment(id, total),
+    mutationFn: ({
+      id,
+      total,
+      startDate,
+    }: {
+      id: string;
+      total: number;
+      startDate?: string | null;
+    }) => recurringApi.setInstallment(id, total, startDate),
     onSuccess,
   });
 
-  return { confirm, dismiss, setInstallment };
+  const linkOccurrence = useMutation({
+    mutationFn: ({ chargeId, transactionId }: { chargeId: string; transactionId: string }) =>
+      recurringApi.linkOccurrence(chargeId, transactionId),
+    onSuccess,
+  });
+
+  const unlinkOccurrence = useMutation({
+    mutationFn: ({ chargeId, transactionId }: { chargeId: string; transactionId: string }) =>
+      recurringApi.unlinkOccurrence(chargeId, transactionId),
+    onSuccess,
+  });
+
+  const merge = useMutation({
+    mutationFn: (data: RecurringMergePayload) => recurringApi.merge(data),
+    onSuccess,
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => recurringApi.delete(id),
+    onSuccess,
+  });
+
+  return {
+    create,
+    update,
+    confirm,
+    reject,
+    dismiss,
+    end,
+    pause,
+    resume,
+    setInstallment,
+    linkOccurrence,
+    unlinkOccurrence,
+    merge,
+    remove,
+  };
 }

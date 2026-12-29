@@ -1,0 +1,335 @@
+'use client';
+
+import { Suspense, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import {
+  Calendar,
+  List,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import { useAuth } from '@/providers/auth-provider';
+import { useDashboard } from '@/hooks/useDashboard';
+import {
+  useRecurringChargeActions,
+  useRecurringList,
+} from '@/hooks/useRecurringCharges';
+import { RecurringCalendar } from '@/components/features/recurring/RecurringCalendar';
+import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
+import { RecurringDetailDrawer } from '@/components/features/recurring/RecurringDetailDrawer';
+import { RecurringList } from '@/components/features/recurring/RecurringList';
+import { RecurringReviewQueue } from '@/components/features/recurring/RecurringReviewQueue';
+import { RecurringSummaryCards } from '@/components/features/recurring/RecurringSummaryCards';
+import RecurringLoading from './loading';
+
+type TabKey = 'active' | 'suggested' | 'archive';
+type ViewMode = 'list' | 'calendar';
+
+interface UndoToastState {
+  message: string;
+  undoChargeId?: string;
+}
+
+function parseTab(raw: string | null): TabKey {
+  if (raw === 'suggested' || raw === 'archive') return raw;
+  return 'active';
+}
+
+function RecurringContent() {
+  const { user } = useAuth();
+  const searchParams = useSearchParams();
+  const urlTab = parseTab(searchParams.get('tab'));
+  const urlId = searchParams.get('id');
+  const urlKey = `${urlTab}|${urlId ?? ''}`;
+
+  const [lastUrlKey, setLastUrlKey] = useState(urlKey);
+  const [tab, setTab] = useState<TabKey>(urlTab);
+  const [selectedId, setSelectedId] = useState<string | null>(urlId);
+  if (lastUrlKey !== urlKey) {
+    setLastUrlKey(urlKey);
+    setTab(urlTab);
+    if (urlId) setSelectedId(urlId);
+  }
+
+  const [viewMode, setViewMode] = useState<ViewMode>('list');
+  const [showCreate, setShowCreate] = useState(false);
+  const [toast, setToast] = useState<UndoToastState | null>(null);
+
+  const { data, isLoading, isError, refetch } = useRecurringList({
+    include_ended: true,
+  });
+  const { data: dashboard } = useDashboard();
+  const actions = useRecurringChargeActions();
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  function notify(message: string, undoChargeId?: string) {
+    setToast({ message, undoChargeId });
+  }
+
+  function handleUndo() {
+    if (!toast?.undoChargeId) return;
+    const id = toast.undoChargeId;
+    setToast(null);
+    actions.resume.mutate(id, {
+      onSuccess: () => notify('Acción deshecha'),
+    });
+  }
+
+  if (isLoading) return <RecurringLoading />;
+
+  if (isError || !data) {
+    return (
+      <div className="rounded-2xl bg-white px-8 py-12 text-center shadow-card-md">
+        <p className="text-sm font-medium text-red-600">
+          No se pudieron cargar tus pagos y cobros recurrentes.
+        </p>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90"
+        >
+          <RefreshCw size={14} />
+          Reintentar
+        </button>
+      </div>
+    );
+  }
+
+  const mainCurrency = data.summary.currency || user?.currency || 'EUR';
+  const activeItems = data.items.filter(
+    (c) => c.status === 'active' || c.status === 'overdue',
+  );
+  const suggestedItems = data.items.filter((c) => c.status === 'suggested');
+  const archiveItems = data.items.filter(
+    (c) =>
+      c.status === 'paused' ||
+      c.status === 'ended' ||
+      c.status === 'rejected' ||
+      c.status === 'suspended',
+  );
+
+  return (
+    <div className="space-y-6 pb-16">
+      {/* Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
+            Pagos y cobros recurrentes
+          </h1>
+          <p className="mt-1 text-sm text-[#5d605f]">
+            Suscripciones, suministros, alquileres, plazos e ingresos periódicos bajo control.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setShowCreate(true)}
+          className="inline-flex items-center justify-center gap-2 self-start rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-90"
+        >
+          <Plus size={16} />
+          Añadir recurrente
+        </button>
+      </div>
+
+      {/* KPI Summary Cards */}
+      <RecurringSummaryCards
+        summary={data.summary}
+        availableBalance={dashboard?.available_balance ?? null}
+      />
+
+      {/* Tabs + View switcher */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex flex-wrap gap-1 rounded-2xl bg-white p-1.5 shadow-card self-start">
+          <button
+            type="button"
+            onClick={() => setTab('active')}
+            className={`rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+              tab === 'active'
+                ? 'bg-[#0060ad] text-white shadow-sm'
+                : 'text-[#5d605f] hover:text-[#303333]'
+            }`}
+          >
+            Activos ({activeItems.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('suggested')}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+              tab === 'suggested'
+                ? 'bg-[#0060ad] text-white shadow-sm'
+                : 'text-[#5d605f] hover:text-[#303333]'
+            }`}
+          >
+            Por revisar
+            {suggestedItems.length > 0 && (
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                  tab === 'suggested'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {suggestedItems.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('archive')}
+            className={`rounded-xl px-4 py-2 text-xs font-bold transition-all ${
+              tab === 'archive'
+                ? 'bg-[#0060ad] text-white shadow-sm'
+                : 'text-[#5d605f] hover:text-[#303333]'
+            }`}
+          >
+            Archivo ({archiveItems.length})
+          </button>
+        </div>
+
+        {tab === 'active' && (
+          <div className="inline-flex rounded-xl bg-white p-1 shadow-card self-start">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'list'
+                  ? 'bg-[#e8f0f8] text-[#0060ad]'
+                  : 'text-[#5d605f] hover:text-[#303333]'
+              }`}
+            >
+              <List size={14} />
+              Lista
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('calendar')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all ${
+                viewMode === 'calendar'
+                  ? 'bg-[#e8f0f8] text-[#0060ad]'
+                  : 'text-[#5d605f] hover:text-[#303333]'
+              }`}
+            >
+              <Calendar size={14} />
+              Calendario
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Tab Content */}
+      {tab === 'active' &&
+        (viewMode === 'list' ? (
+          <RecurringList
+            items={activeItems}
+            mainCurrency={mainCurrency}
+            mode="active"
+            onSelect={(charge) => setSelectedId(charge.id)}
+          />
+        ) : (
+          <RecurringCalendar
+            items={activeItems}
+            mainCurrency={mainCurrency}
+            onSelect={(charge) => setSelectedId(charge.id)}
+          />
+        ))}
+
+      {tab === 'suggested' && (
+        <RecurringReviewQueue
+          items={suggestedItems}
+          mainCurrency={mainCurrency}
+          isBusy={actions.confirm.isPending || actions.reject.isPending}
+          onConfirm={(charge) =>
+            actions.confirm.mutate(charge.id, {
+              onSuccess: () => notify(`«${charge.display_name}» confirmado`),
+            })
+          }
+          onReject={(charge) =>
+            actions.reject.mutate(charge.id, {
+              onSuccess: () =>
+                notify(`«${charge.display_name}» descartado`, charge.id),
+            })
+          }
+          onInspect={(charge) => setSelectedId(charge.id)}
+        />
+      )}
+
+      {tab === 'archive' && (
+        <RecurringList
+          items={archiveItems}
+          mainCurrency={mainCurrency}
+          mode="archive"
+          onSelect={(charge) => setSelectedId(charge.id)}
+          isResuming={actions.resume.isPending}
+          onResume={(charge) =>
+            actions.resume.mutate(charge.id, {
+              onSuccess: () => notify(`«${charge.display_name}» reactivado`),
+            })
+          }
+        />
+      )}
+
+      {/* Detail Drawer */}
+      {selectedId && (
+        <RecurringDetailDrawer
+          chargeId={selectedId}
+          mainCurrency={mainCurrency}
+          allSeries={data.items}
+          onClose={() => setSelectedId(null)}
+          onActionMessage={notify}
+        />
+      )}
+
+      {/* Manual Create Modal */}
+      {showCreate && (
+        <RecurringCreateModal
+          defaultCurrency={mainCurrency}
+          onClose={() => setShowCreate(false)}
+          onCreated={(msg) => notify(msg)}
+        />
+      )}
+
+      {/* Toast with 6-second Undo */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-2xl bg-[#1a3a1a] px-5 py-3.5 text-sm font-medium text-white shadow-lg"
+        >
+          <span>{toast.message}</span>
+          {toast.undoChargeId && (
+            <button
+              type="button"
+              onClick={handleUndo}
+              className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/25"
+            >
+              <RotateCcw size={12} />
+              Deshacer
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Cerrar aviso"
+            className="opacity-70 hover:opacity-100"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function RecurringPage() {
+  return (
+    <Suspense fallback={<RecurringLoading />}>
+      <RecurringContent />
+    </Suspense>
+  );
+}

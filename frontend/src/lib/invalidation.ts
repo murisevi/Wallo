@@ -22,7 +22,7 @@ const AFFECTED = {
   transfers: ['transactions', 'dashboard', 'budgets', 'reports', 'goals'],
   budgets: ['budgets', 'budget-copy-source'],
   goals: ['goals', 'dashboard'],
-  recurringCharges: ['recurring-charges', 'dashboard'],
+  recurringCharges: ['recurring-charges', 'dashboard', 'transactions'],
   /** The main currency decides what the balances are converted to. */
   profile: ['dashboard', 'accounts'],
 } as const;
