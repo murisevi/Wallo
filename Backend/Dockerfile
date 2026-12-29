@@ -21,15 +21,12 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 COPY app ./app
 COPY scripts ./scripts
-# The base data and, if there is one, the trained model.
-COPY data ./data
 
 
 FROM code AS prod
 
-# The model is trained again from the user's corrections, so its folder is writable.
 RUN useradd --uid 1000 --create-home wallo
-RUN python -m compileall -q app alembic && mkdir -p data/models && chown -R wallo data/models
+RUN python -m compileall -q app alembic
 USER wallo
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=1s --retries=3 \

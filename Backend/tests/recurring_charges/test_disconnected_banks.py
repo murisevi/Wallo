@@ -63,9 +63,16 @@ async def charges(db: AsyncSession) -> dict[str, RecurringCharge]:
     return {row.merchant_key: row for row in rows}
 
 
+async def statuses(db: AsyncSession, merchant: str) -> list[str]:
+    rows = await db.scalars(
+        select(RecurringCharge.status).where(RecurringCharge.merchant_key == merchant)
+    )
+    return sorted(rows)
+
+
 async def shown(db: AsyncSession, user_id: uuid.UUID) -> set[str]:
-    upcoming = await svc.get_upcoming(db, user_id)
-    return {charge.display_name.upper() for charge in upcoming}
+    upcoming = await svc.get_upcoming_feed(db, user_id, days=400)
+    return {charge.display_name.upper() for charge in upcoming.items}
 
 
 async def disconnect(db: AsyncSession, banks: Banks) -> None:
@@ -99,7 +106,7 @@ async def test_a_confirmed_charge_survives_losing_its_regularity(
     after = (await charges(db))[GYM]
     assert (after.id, after.status, after.user_confirmed) == (
         before.id,
-        "confirmed",
+        "active",
         True,
     )
     assert GYM in await shown(db, banks.user_id)
@@ -117,11 +124,11 @@ async def test_a_charge_without_movements_is_not_deleted(
             amount=Decimal("30.00"),
             currency="EUR",
             periodicity="MONTHLY",
-            status="confirmed",
+            status="active",
             user_confirmed=True,
             occurrence_count=4,
-            next_predicted_date=FIRST_DAY,
-            last_seen_date=FIRST_DAY,
+            next_predicted_date=FIRST_DAY + timedelta(days=110),
+            last_seen_date=FIRST_DAY + timedelta(days=80),
         )
     )
     await db.commit()
@@ -143,11 +150,13 @@ async def test_the_charges_of_a_bank_leave_and_come_back_with_it(
 
     assert await shown(db, banks.user_id) == {SHARED}
     stored = await charges(db)
-    assert {key: (row.id, row.status) for key, row in stored.items()} == {
-        GYM: (before[GYM].id, "suspended"),
-        SHARED: (before[SHARED].id, "confirmed"),
-        CINEMA: (before[CINEMA].id, "dismissed"),
-    }
+    assert (stored[GYM].id, stored[GYM].status) == (before[GYM].id, "suspended")
+    assert (stored[CINEMA].id, stored[CINEMA].status) == (
+        before[CINEMA].id,
+        "rejected",
+    )
+    # Each bank paid its own, so only one of them leaves.
+    assert await statuses(db, SHARED) == ["active", "suspended"]
     # Pressing the button on a page that was already open does not bring it back.
     await svc.confirm(db, banks.user_id, before[GYM].id)
     assert await shown(db, banks.user_id) == {SHARED}
@@ -164,7 +173,8 @@ async def test_the_charges_of_a_bank_leave_and_come_back_with_it(
     stored = await charges(db)
     assert stored[GYM].id == before[GYM].id
     assert stored[GYM].user_confirmed
-    assert stored[CINEMA].status == "dismissed"
+    assert await statuses(db, SHARED) == ["active", "active"]
+    assert stored[CINEMA].status == "rejected"
 
 
 @pytest.mark.parametrize("broken", ["detection", "everything"])
@@ -179,9 +189,9 @@ async def test_a_failure_does_not_leave_the_charges_of_the_bank_on_screen(
         raise RuntimeError(f"PRIVATE {GYM}")
 
     with monkeypatch.context() as patch, caplog.at_level(logging.DEBUG, logger="app"):
-        patch.setattr(svc, "detect_recurring", fail)
+        patch.setattr(svc, "detect_option_c", fail)
         if broken == "everything":
-            patch.setattr(svc, "_merchant_keys", fail)
+            patch.setattr(svc, "_suspend_without_detecting", fail)
         await disconnect(db, banks)
 
     status = await db.scalar(

@@ -176,14 +176,15 @@ async def main(accounts: int, movements: int, delay: float) -> None:
         await db.commit()
     user_id = user.id
     try:
-        # The first prediction loads the model: leave it out of the measurements.
-        await asyncio.to_thread(categories.get_categorizer)
         for name in ("first sync", "second sync"):
             async with _step(name, user_id, bank), AsyncSessionLocal() as db:
                 await BankingService(db, bank).sync_all(user_id)  # type: ignore[arg-type]
                 await db.commit()
-        async with _step("recategorize all", user_id, bank), AsyncSessionLocal() as db:
-            await categories.recategorize_all_transactions(db, user_id)
+        async with _step("categorize all", user_id, bank), AsyncSessionLocal() as db:
+            stored = await db.scalars(
+                select(Transaction).where(Transaction.user_id == user_id)
+            )
+            await categories.categorize_batch(db, list(stored), user_id)
             await db.commit()
         async with AsyncSessionLocal() as db:
             ids = list(

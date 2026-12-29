@@ -28,6 +28,8 @@ export interface TransactionWithCategory {
   merchant_category_code: string | null;
   status: string;
   account_iban: string | null;
+  /** Whether a correction can reach others of the same shop or person. */
+  has_merchant: boolean;
   // Categorization fields
   category_id: string | null;
   category: Category | null;
@@ -38,8 +40,8 @@ export interface TransactionWithCategory {
     | 'merchant_map'
     | 'mcc'
     | 'global_dict'
+    | 'merchant_profile'
     | 'keyword_rule'
-    | 'ml_auto'
     | 'manual'
     | null;
   confidence_score: number | null;
@@ -48,7 +50,7 @@ export interface TransactionWithCategory {
   suggested_category: Category | null;
   suggested_category_name: string | null;
   suggested_category_icon: string | null;
-  suggested_categorization_method: 'ml_suggested' | 'keyword_suggested' | null;
+  suggested_categorization_method: 'keyword_suggested' | 'merchant_suggested' | null;
   suggested_confidence_score: number | null;
 }
 
@@ -57,5 +59,26 @@ export interface CategoryCorrectionResponse {
   old_category_id: string | null;
   new_category_id: string;
   confidence_score: number;
+  also_updated: number;
+}
+
+/** A shop without a category. Correcting its movement settles all the others. */
+export interface UnconfirmedMerchant {
+  transaction_id: string;
+  name: string;
+  movements: number;
+  suggested_category: Category | null;
+}
+
+/** Goes with what the user saw: the server skips it if it is no longer the same. */
+export interface SeenSuggestion {
+  transaction_id: string;
+  category_id: string;
+}
+
+export interface AcceptSuggestionsResponse {
+  accepted: number;
+  /** Decided meanwhile, or with another suggestion now. */
+  skipped: number;
   also_updated: number;
 }

@@ -1,11 +1,19 @@
 ﻿'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
-import { RefreshCw, PlusCircle, Calendar, TrendingDown, TrendingUp, CheckCircle, XCircle, X, CreditCard } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowRight,
+  ArrowUpRight,
+  Calendar,
+  PlusCircle,
+  RefreshCw,
+  TrendingDown,
+  TrendingUp,
+} from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
-import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
 import { AccountCard } from '@/components/features/AccountCard';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankNotices } from '@/components/features/banking/BankNotices';
@@ -19,7 +27,13 @@ import {
   formatPercent,
 } from '@/components/features/investments/format';
 import { Amount, Money } from '@/components/features/amounts';
-import { formatDate } from '@/lib/format';
+import { formatDate, parseLocalDate } from '@/lib/format';
+import {
+  overdueDays,
+  periodicityLabel,
+  projectedMonthEndBalance,
+  recentPriceChangePct,
+} from '@/lib/recurring';
 import type { RecurringCharge } from '@/types';
 
 // ---------------------------------------------------------------------------
@@ -58,23 +72,6 @@ function SkeletonRow() {
 export default function DashboardPage() {
   const { user } = useAuth();
   const { data, isLoading, isError, refetch } = useDashboard();
-  const { confirm, dismiss, setInstallment } = useRecurringChargeActions();
-  const [installmentTarget, setInstallmentTarget] = useState<string | null>(null);
-  const [installmentInput, setInstallmentInput] = useState('');
-
-  function handleSetInstallment(id: string) {
-    const total = parseInt(installmentInput, 10);
-    if (!total || total < 1) return;
-    setInstallment.mutate(
-      { id, total },
-      {
-        onSuccess: () => {
-          setInstallmentTarget(null);
-          setInstallmentInput('');
-        },
-      },
-    );
-  }
 
   const firstName = user?.name?.split(' ')[0] ?? '';
   const accountCount = data?.accounts.length ?? 0;
@@ -301,143 +298,178 @@ export default function DashboardPage() {
             )}
           </div>
 
-          {/* Próximos cobros */}
+          {/* Próximos pagos y cobros */}
           <div className="rounded-2xl bg-white p-6 shadow-card-md">
-            <h2 className="mb-5 text-base font-bold text-[#303333]">Próximos cobros</h2>
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#303333]">
+                Próximos pagos y cobros
+              </h2>
+              <Link
+                href="/recurring"
+                className="text-xs font-semibold text-[#0060ad] hover:text-[#68abff] transition-colors"
+              >
+                Ver todo
+              </Link>
+            </div>
 
-            {(data?.upcoming_charges.length ?? 0) === 0 ? (
-              <div className="flex flex-col items-center justify-center py-8 text-center">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3f4f3]">
-                  <Calendar size={22} className="text-[#5d605f]" />
-                </div>
-                <p className="mt-3 text-sm text-[#5d605f]">No hay cobros próximos detectados.</p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {data?.upcoming_charges.map((charge: RecurringCharge) => (
-                  <div
-                    key={charge.id}
-                    className="rounded-xl border border-[#f0f1f0] p-3"
-                  >
-                    {/* Row: name + date + amount */}
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <CreditCard size={13} className="shrink-0 text-[#5d605f]" />
-                          <span className="truncate text-sm font-semibold text-[#303333]">
-                            {charge.display_name}
+            {(() => {
+              const remExp = parseFloat(data?.recurring_remaining_expenses ?? '0');
+              const remInc = parseFloat(data?.recurring_remaining_income ?? '0');
+              const suggestedCount = data?.recurring_suggested_count ?? 0;
+              const projected = projectedMonthEndBalance(
+                data?.available_balance,
+                data?.recurring_remaining_expenses,
+                data?.recurring_remaining_income,
+              );
+              const upcomingItems = (data?.upcoming_charges ?? []).slice(0, 6);
+
+              return (
+                <>
+                  {(remExp > 0 || remInc > 0) && (
+                    <div className="mb-4 rounded-xl bg-[#f7f8f7] px-3.5 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+                        <span className="font-semibold text-[#5d605f]">
+                          Quedan este mes:
+                        </span>
+                        {remExp > 0 && (
+                          <span className="font-bold text-[#303333]">
+                            -<Amount value={remExp} currency={userCurrency} /> pagos
                           </span>
-                          {charge.status === 'possible' ? (
-                            <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-700">
-                              Posible
-                            </span>
-                          ) : (
-                            <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold text-green-700">
-                              Confirmado
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-xs text-[#5d605f]">
-                          {formatDate(new Date(charge.next_predicted_date), {
-                            day: 'numeric',
-                            month: 'short',
-                          })}
-                          {' · '}
-                          {charge.periodicity === 'MONTHLY'
-                            ? 'mensual'
-                            : charge.periodicity === 'WEEKLY'
-                              ? 'semanal'
-                              : 'anual'}
+                        )}
+                        {remInc > 0 && (
+                          <span className="font-bold text-[#1a6b3c]">
+                            +<Amount value={remInc} currency={userCurrency} /> cobros
+                          </span>
+                        )}
+                      </div>
+                      {projected !== null && (
+                        <p className="mt-1 tabular-nums text-[11px] text-[#5d605f]">
+                          Tras pagos/cobros previstos este mes:{' '}
+                          <strong className="font-semibold text-[#303333]">
+                            <Amount value={projected} currency={userCurrency} />
+                          </strong>
                         </p>
-                        {charge.is_installment &&
-                          charge.installment_total != null &&
-                          charge.installment_paid != null && (
-                            <p className="mt-0.5 text-xs font-medium text-[#0060ad]">
-                              {charge.installment_paid} / {charge.installment_total} pagos
-                            </p>
-                          )}
-                      </div>
-                      <span className="shrink-0 text-sm font-bold tabular-nums text-[#303333]">
-                        <Amount value={charge.amount} currency={charge.currency} />
-                      </span>
+                      )}
                     </div>
+                  )}
 
-                    {/* Installment input */}
-                    {installmentTarget === charge.id && (
-                      <div className="mt-2 flex items-center gap-2">
-                        <input
-                          type="number"
-                          min={1}
-                          placeholder="Nº de plazos"
-                          value={installmentInput}
-                          onChange={(e) => setInstallmentInput(e.target.value)}
-                          className="w-28 rounded-lg border border-[#d0d1d0] px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[#0060ad]"
-                        />
-                        <button
-                          onClick={() => handleSetInstallment(charge.id)}
-                          className="rounded-lg bg-[#0060ad] px-2 py-1 text-xs font-semibold text-white hover:opacity-90"
-                        >
-                          Guardar
-                        </button>
-                        <button
-                          onClick={() => {
-                            setInstallmentTarget(null);
-                            setInstallmentInput('');
-                          }}
-                          className="text-xs text-[#5d605f] hover:text-[#303333]"
-                        >
-                          Cancelar
-                        </button>
+                  {upcomingItems.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f3f4f3]">
+                        <Calendar size={22} className="text-[#5d605f]" />
                       </div>
-                    )}
-
-                    {/* Action buttons */}
-                    {!charge.is_installment && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {charge.status === 'possible' && (
-                          <>
-                            <button
-                              onClick={() => confirm.mutate(charge.id)}
-                              className="flex items-center gap-1 rounded-lg bg-green-50 px-2 py-1 text-xs font-semibold text-green-700 hover:bg-green-100 transition-colors"
-                            >
-                              <CheckCircle size={11} />
-                              Confirmar
-                            </button>
-                            <button
-                              onClick={() => dismiss.mutate(charge.id)}
-                              className="flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-100 transition-colors"
-                            >
-                              <XCircle size={11} />
-                              No es recurrente
-                            </button>
-                          </>
-                        )}
-                        {charge.status === 'confirmed' && (
-                          <>
-                            <button
-                              onClick={() => dismiss.mutate(charge.id)}
-                              className="flex items-center gap-1 rounded-lg bg-[#f3f4f3] px-2 py-1 text-xs font-semibold text-[#5d605f] hover:bg-[#edeeed] transition-colors"
-                            >
-                              <X size={11} />
-                              Me he dado de baja
-                            </button>
-                            {installmentTarget !== charge.id && (
-                              <button
-                                onClick={() => setInstallmentTarget(charge.id)}
-                                className="flex items-center gap-1 rounded-lg bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition-colors"
+                      <p className="mt-3 text-sm text-[#5d605f]">
+                        No hay pagos ni cobros próximos previstos.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      {upcomingItems.map((charge: RecurringCharge) => {
+                        const isCredit = charge.direction === 'CRDT';
+                        const overdue =
+                          charge.status === 'overdue' ? overdueDays(charge) : 0;
+                        const pricePct = recentPriceChangePct(charge);
+                        const showOriginal =
+                          charge.currency !== userCurrency && charge.converted_amount != null;
+                        return (
+                          <Link
+                            key={charge.id}
+                            href={`/recurring?id=${charge.id}`}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-[#f0f1f0] p-3 transition-colors hover:border-[#0060ad]/25 hover:bg-[#fafbfc]"
+                          >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <div
+                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                                  isCredit
+                                    ? 'bg-[#e8f5ee] text-[#1a6b3c]'
+                                    : 'bg-[#f3f4f3] text-[#5d605f]'
+                                }`}
                               >
-                                <CreditCard size={11} />
-                                Es un plazo
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+                                {isCredit ? (
+                                  <ArrowDownLeft size={16} />
+                                ) : (
+                                  <ArrowUpRight size={16} />
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-sm font-semibold text-[#303333]">
+                                    {charge.display_name}
+                                  </span>
+                                  {charge.status === 'overdue' && (
+                                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-600">
+                                      <AlertCircle size={10} />
+                                      Atrasado{overdue > 0 ? ` ${overdue} d` : ''}
+                                    </span>
+                                  )}
+                                  {pricePct !== null && (
+                                    <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                                      {pricePct > 0 ? '+' : ''}
+                                      {pricePct}%
+                                    </span>
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-xs text-[#5d605f]">
+                                  {formatDate(parseLocalDate(charge.next_predicted_date), {
+                                    day: 'numeric',
+                                    month: 'short',
+                                  })}
+                                  {' · '}
+                                  {periodicityLabel(charge.periodicity).toLowerCase()}
+                                  {charge.is_installment &&
+                                    charge.installment_total != null &&
+                                    charge.installment_paid != null && (
+                                      <span className="ml-1.5 font-medium text-[#0060ad]">
+                                        · {charge.installment_paid}/{charge.installment_total}
+                                      </span>
+                                    )}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="shrink-0 text-right tabular-nums">
+                              <span
+                                className={`block text-sm font-bold ${
+                                  isCredit ? 'text-[#1a6b3c]' : 'text-[#303333]'
+                                }`}
+                              >
+                                {isCredit ? '+' : ''}
+                                {charge.converted_amount != null ? (
+                                  <Amount value={charge.converted_amount} currency={userCurrency} />
+                                ) : (
+                                  <Amount value={charge.amount} currency={charge.currency} />
+                                )}
+                              </span>
+                              {showOriginal && (
+                                <span className="block text-[10px] text-[#5d605f]">
+                                  <Amount value={charge.amount} currency={charge.currency} />
+                                </span>
+                              )}
+                            </div>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {suggestedCount > 0 && (
+                    <Link
+                      href="/recurring?tab=suggested"
+                      className="mt-4 flex items-center justify-between gap-2 rounded-xl bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100"
+                    >
+                      <span>
+                        Tienes {suggestedCount}{' '}
+                        {suggestedCount === 1
+                          ? 'posible recurrente'
+                          : 'posibles recurrentes'}{' '}
+                        por revisar
+                      </span>
+                      <ArrowRight size={14} className="shrink-0" />
+                    </Link>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
       )}

@@ -20,6 +20,7 @@ browser.
 | Open Banking | Enable Banking |
 | Exchange rates | European Central Bank daily reference rates (no key needed) |
 | Investments | Interactive Brokers Flex Web Service (`ibflex`), Tiingo (optional benchmark) |
+| Categories | Rules, and Claude for the shops that they do not know (optional) |
 | Local development/deployment | Docker Compose, nginx, pgAdmin (optional) |
 
 ## Requirements
@@ -209,6 +210,65 @@ python -m app.transfers.backfill --apply   # Links it
 python -m app.transfers.backfill --undo    # Removes the links that Wallo made
 ```
 
+## Categories
+
+A wrong category is worse than none, so Wallo leaves a movement without one when it is
+not sure. It takes the first answer of this list:
+
+1. What you have said about that shop or person, in any of your accounts. Their
+   expenses and what they pay you are learned apart.
+2. The kind of movement that the bank gives: payments to people, cash, fees, income.
+3. What you have said about another shop of the same chain.
+4. A list of well-known shops, and words that leave no doubt, such as "pharmacy".
+5. The profile of the shop: what it sells, according to Claude.
+6. The category code of the card payment.
+
+A doubtful answer is only a suggestion. The transactions page starts with those shops,
+"Por confirmar", and one answer settles all their movements. When you correct a
+movement you can also choose "Solo este movimiento", which teaches nothing. It is the
+only choice if the text of the bank does not tell which shop it is.
+
+Claude is asked once for each new shop, in the background and after the sync, and only
+if Wallo has to decide one of its movements. It gets the cleaned name of the shop, and
+whether it was a card payment or a direct debit. Nothing else of the movement leaves
+Wallo. The only number that a name can have is one of up to three digits in its first
+word, because some brands do: any other word with a number is taken away first. In doubt,
+the name does not leave either, and you will see that shop in "Por confirmar". That is
+when:
+
+- the text looks like a payment to a person, whatever the code of the bank says;
+- the name has a word of the name of the account holder;
+- the bank wrote an account next to the name, or a masked card or an email address, or
+  the first word has more digits than that;
+- no word in the name says that it is a business, and it was paid through a terminal for
+  small sellers, such as SumUp or Zettle, or it is a bill with two words or more.
+
+There is one case that Wallo cannot tell apart: somebody who works alone and charges in
+their own name with an ordinary card terminal looks like any other shop.
+
+The answers are kept for all users and deleted 30 days after the last movement of that
+shop is gone.
+
+It needs `MERCHANT_MODEL_API_KEY`, an Anthropic API key. Without it everything else
+works, and the unknown shops stay without a category. A year of shops costs a few
+cents.
+
+New rules do not change what is already stored until you ask for it. This covers the
+booked movements of the connected accounts, except for the transfers and what you have
+decided. The reports leave a few categories out, such as investments: the preview says
+which movements enter them or leave them. What you undo stays undone until you apply
+again.
+
+```bash
+cd Backend
+python -m app.categories.history             # Shows what would change
+python -m app.categories.history --apply     # Changes it, and says its number
+python -m app.categories.history --undo 1    # Gives back what there was
+python -m app.categories.quality             # Whether the categories get worse
+```
+
+The server also writes the last one in its log once a week, only with counts.
+
 ## Three Ways to Run It in Docker
 
 | | Development | Isolated Demo | Production mode |
@@ -295,11 +355,6 @@ make prod-up     # docker compose -p wallo-prod -f docker-compose.prod.yml up -d
 Nginx binds strictly to `127.0.0.1:3000` (remote access should go through your own
 authorized private channel). `make prod-logs` and `make prod-ps` show its state. Run
 `make prod-up` again after changing code: the images contain a compiled copy.
-
-The categorization model has its own volume, `wallo-prod_model_data`, so an update
-keeps what it learned. The volume is filled from `Backend/data/models/` only when it
-is created. To start again from those files, run `make prod-down`, then
-`docker volume rm wallo-prod_model_data`, then `make prod-up`.
 
 Its database starts empty. To **replace the production-mode database** with a
 trusted development copy, stop the development app first (`make down`). Run the
@@ -611,7 +666,7 @@ schedule, and on manual dispatch. Four jobs run in parallel without project secr
   full pytest suite against PostgreSQL 16 and Redis 7 (`WALLO_TEST_POSTGRES_URL`,
   `WALLO_TEST_REDIS_URL`).
 - **`backend-image`:** builds the production backend and nginx images from a clean
-  checkout, checks unprivileged `data/models` write access, and verifies HTTPS redirects.
+  checkout, checks that it runs without privileges, and verifies HTTPS redirects.
 - **`frontend`:** runs `npm ci`, `npm audit --omit=dev --audit-level=high`, `npm run lint`,
   `npm test`, and `npm run build` under Node 22.
 
@@ -643,6 +698,7 @@ so run `make lint-backend` and `make format-check` locally on modified files.
 | `ENABLE_BANKING_ENVIRONMENT` | Usually `sandbox` during development, `demo` in isolated demo. |
 | `ENABLE_BANKING_REDIRECT_URL` | Authorized URL where Enable Banking returns the `code`. |
 | `BANKING_AUTO_SYNC` | Download new bank data early every day (default `true`). |
+| `MERCHANT_MODEL_API_KEY` | Optional Anthropic API key, to find out what the unknown shops sell. Use one of its own, with a low spending limit. |
 | `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend outside Docker. Docker sets it to `/api/v1`. |
 | `WALLO_PORT` | Port of production mode on `127.0.0.1` (default `3000`). |
 | `CORS_ORIGINS` | Origins allowed by FastAPI, separated by commas. |

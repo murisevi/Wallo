@@ -5,105 +5,80 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import threading
 import uuid
 from collections import defaultdict
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
+from decimal import Decimal
+from itertools import batched
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.categories.keyword_rules import match_keyword_rule
 from app.categories.mcc_mapping import match_mcc_category
 from app.categories.merchant_dictionary import match_known_merchant
-from app.categories.merchant_mapping import MerchantMapping
-from app.categories.ml_categorizer import TransactionCategorizer
-from app.categories.models import Category, CategoryCorrection
-from app.categories.schemas import CategoryResponse
-from app.categories.text_cleaner import (
-    clean_bank_description,
-    detect_transaction_type,
-    extract_merchant_key,
-    normalize_text,
+from app.categories.merchant_model import MIN_CONFIDENCE
+from app.categories.merchant_name import (
+    Party,
+    fold,
+    is_specific,
+    merchant_key,
+    names_only_a_gateway,
+    read_party,
 )
+from app.categories.models import (
+    Category,
+    CategoryCorrection,
+    LearnedCategory,
+    Merchant,
+)
+from app.categories.schemas import CategoryResponse
 from app.transactions.models import Transaction
 
 logger = logging.getLogger(__name__)
 
-# Confidence thresholds:
-# >= 0.70 -> confirmed ML category
-# 0.40..0.70 -> suggestion only (does not affect reports/budgets)
-# < 0.40 -> uncategorised, no suggestion
+# A keyword below this only suggests: it does not affect reports or budgets.
 THRESHOLD_AUTO = 0.70
-THRESHOLD_SUGGEST = 0.40
-THRESHOLD_AUTO_MARGIN = 0.12
-
-BLOCKED_MERCHANT_KEYS: frozenset[str] = frozenset(
-    {
-        "",
-        "K",
-        "K 2",
-        "SAN JUAN",
-        "SERVICIOS",
-        "CAMPANA",
-        "CAMPANA CONTRATO",
-    }
-)
-
-_categorizer: TransactionCategorizer | None = None
-_categorizer_lock = threading.Lock()
-
-
-def get_categorizer() -> TransactionCategorizer:
-    """Return the process-level ML categoriser, loading it from disk on first call.
-
-    The first call also imports scikit-learn (seconds, not milliseconds), so async
-    code must make it from a worker thread.
-    """
-    global _categorizer
-    categorizer = _categorizer
-    if categorizer is None:
-        with _categorizer_lock:
-            categorizer = _categorizer
-            if categorizer is None:
-                categorizer = _load_categorizer()
-                _categorizer = categorizer
-    return categorizer
-
-
-def _load_categorizer() -> TransactionCategorizer:
-    """Load the model from disk, or an untrained categoriser if that fails."""
-    try:
-        return TransactionCategorizer.load()
-    except FileNotFoundError:
-        logger.warning(
-            "No trained model found. Run scripts/train_base_model.py first. "
-            "Categorisation will be skipped until a model is available."
-        )
-    except Exception as exc:
-        logger.warning(
-            "Could not load trained categorisation model (%s). "
-            "Categorisation will skip ML until the model is retrained.",
-            exc,
-        )
-    return TransactionCategorizer()
-
-
-def reload_categorizer() -> None:
-    """Force a reload of the model from disk (call after retraining)."""
-    global _categorizer
-    with _categorizer_lock:
-        _categorizer = _load_categorizer()
+# Values in each query: PostgreSQL does not accept more than 32767.
+QUERY_SIZE = 1000
 
 
 @dataclass(frozen=True, slots=True)
 class _Item:
     """What the cascade needs to know about a transaction."""
 
-    text: str
-    amount: float
-    bank_transaction_code: str | None
-    merchant_category_code: str | None
+    description: str
+    creditor: str
+    debtor: str
+    bank_code: str | None
+    mcc: str | None
+    amount: Decimal
+
+    @classmethod
+    def of(cls, transaction: Transaction) -> _Item:
+        return cls(
+            description=transaction.description or "",
+            creditor=transaction.creditor_name or "",
+            debtor=transaction.debtor_name or "",
+            bank_code=transaction.bank_transaction_code,
+            mcc=transaction.merchant_category_code,
+            amount=transaction.amount or Decimal(0),
+        )
+
+    @property
+    def text(self) -> str:
+        return fold(f"{self.description} {self.creditor} {self.debtor}")
+
+    def party(self) -> Party:
+        return read_party(
+            description=self.description,
+            creditor=self.creditor,
+            debtor=self.debtor,
+            bank_code=self.bank_code,
+            mcc=self.mcc,
+            is_income=self.amount > 0,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,17 +89,41 @@ class _Decision:
     suggestion: bool = False
 
 
+# The key of a merchant, and whether it is about its income.
+_Taught = tuple[str, bool]
+# The brand and what it sells. Two chains can have the same name.
+_Chain = tuple[str, uuid.UUID | None]
+
+
+def _chain_of(brand: str | None, sells: uuid.UUID | None) -> _Chain | None:
+    return (brand, sells) if brand and is_specific(merchant_key(brand)) else None
+
+
+@dataclass(frozen=True, slots=True)
+class _Profile:
+    """What a shop sells, for everyone."""
+
+    category_id: uuid.UUID | None
+    confidence: float
+    chain: _Chain | None
+
+
 @dataclass(frozen=True)
 class _Catalogue:
-    """The categories and learned merchants of a user, for a whole batch."""
+    """The categories and merchants of a user, for a whole batch."""
 
     # (name, type) → id
     by_name: dict[tuple[str, str], uuid.UUID]
-    types: dict[uuid.UUID, str]
-    merchants: dict[str, uuid.UUID]
+    # What the user taught about a merchant, its expenses and its income apart. The
+    # expenses also tell about the other shops of its chain.
+    learned: dict[_Taught, uuid.UUID]
+    chains: dict[_Chain, uuid.UUID]
+    profiles: dict[str, _Profile]
 
 
-async def _load_catalogue(db: AsyncSession, user_id: uuid.UUID) -> _Catalogue:
+async def _load_catalogue(
+    db: AsyncSession, user_id: uuid.UUID, shops: set[str]
+) -> _Catalogue:
     categories = (
         await db.execute(
             select(Category.id, Category.name, Category.type)
@@ -133,113 +132,138 @@ async def _load_catalogue(db: AsyncSession, user_id: uuid.UUID) -> _Catalogue:
             .order_by(Category.user_id.is_(None), Category.created_at)
         )
     ).all()
-    merchants = await db.execute(
-        select(MerchantMapping.merchant_name, MerchantMapping.category_id).where(
-            MerchantMapping.user_id == user_id,
-            MerchantMapping.is_ambiguous.is_(False),
+    rules = (
+        await db.execute(
+            select(LearnedCategory, Merchant.brand, Merchant.category_id)
+            .outerjoin(Merchant, Merchant.key == LearnedCategory.merchant_key)
+            .where(LearnedCategory.user_id == user_id)
         )
-    )
+    ).all()
+    of_chain: dict[_Chain, list[LearnedCategory]] = defaultdict(list)
+    for rule, brand, sells in rules:
+        if not rule.is_income and (chain := _chain_of(brand, sells)):
+            of_chain[chain].append(rule)
+    profiles: dict[str, _Profile] = {}
+    for keys in batched(sorted(shops), QUERY_SIZE):
+        for key, category_id, confidence, brand in await db.execute(
+            select(
+                Merchant.key, Merchant.category_id, Merchant.confidence, Merchant.brand
+            ).where(Merchant.key.in_(keys), Merchant.status.in_(("done", "unknown")))
+        ):
+            chain = _chain_of(brand, category_id)
+            profiles[key] = _Profile(category_id, confidence or 0.0, chain)
     return _Catalogue(
         by_name={(name, kind): id_ for id_, name, kind in categories},
-        types={id_: kind for id_, _, kind in categories},
-        merchants={name: category_id for name, category_id in merchants},
+        learned={
+            (rule.merchant_key, rule.is_income): rule.category_id
+            for rule, _, _ in rules
+            if not rule.is_ambiguous
+        },
+        chains={
+            chain: category_id
+            for chain, taught in of_chain.items()
+            if (category_id := _agreed_category(taught))
+        },
+        profiles=profiles,
     )
 
 
-def _decide_by_rules(item: _Item, catalogue: _Catalogue) -> _Decision | None:
-    """Deterministic layers, from most to least reliable. None if none applies."""
-    category_type = _category_type_for_amount(item.amount)
-    cleaned = clean_bank_description(item.text)
-    merchant_key = extract_merchant_key(cleaned)
-    tx_type = detect_transaction_type(item.text)
+def _agreed_category(rules: Collection[LearnedCategory]) -> uuid.UUID | None:
+    """The category of a chain, or None if the user chose several."""
+    chosen = {None if rule.is_ambiguous else rule.category_id for rule in rules}
+    return chosen.pop() if len(chosen) == 1 else None
 
-    def decide(
-        name: str, confidence: float, method: str, kind: str = category_type
-    ) -> _Decision | None:
-        category_id = catalogue.by_name.get((name, kind))
+
+def _decide(item: _Item, party: Party, catalogue: _Catalogue) -> _Decision | None:
+    """The first layer that answers, from most to least reliable. None if none does."""
+    category_type = "income" if item.amount > 0 else "expense"
+
+    def decide(name: str | None, confidence: float, method: str) -> _Decision | None:
+        category_id = catalogue.by_name.get((name, category_type)) if name else None
         return _Decision(category_id, confidence, method) if category_id else None
 
-    income_rule = _income_rule_category_name(item.text, item.amount, tx_type)
-    if income_rule is not None and (
-        decision := decide(income_rule, 0.88, "rule_based", "income")
-    ):
-        return decision
+    # Without a key there is nothing learned.
+    if taught := catalogue.learned.get((party.key, item.amount > 0)):
+        return _Decision(taught, 1.0, "merchant_map")
 
-    if tx_type == "bizum_received" and (
-        decision := decide("Transferencias recibidas", 0.85, "rule_based", "income")
-    ):
-        return decision
+    if category_type == "income":
+        return decide(_income_category(item.text, party), 0.88, "rule_based")
+    # Elsewhere, the names of shops only cause mistakes: "Ana Netflix" is a person.
+    if party.type not in ("card", "direct_debit"):
+        return decide(_expense_category(item.text, party), 0.85, "rule_based")
 
-    if tx_type in ("bizum_sent", "cash") and (
-        decision := decide("Otros gastos", 0.85, "rule_based", "expense")
-    ):
-        return decision
+    profile = catalogue.profiles.get(party.key)
+    if profile and profile.chain and (taught := catalogue.chains.get(profile.chain)):
+        return _Decision(taught, 1.0, "merchant_map")
 
-    if _can_use_merchant_key(merchant_key):
-        mapped = catalogue.merchants.get(merchant_key)
-        if mapped is not None and catalogue.types.get(mapped) == category_type:
-            return _Decision(mapped, 1.0, "merchant_map")
-
-    mcc_match = match_mcc_category(item.merchant_category_code)
-    if mcc_match and (decision := decide(*mcc_match, "mcc")):
-        return decision
-
-    dict_match = match_known_merchant(cleaned)
+    dict_match = match_known_merchant(party.name)
     if dict_match and (decision := decide(*dict_match, "global_dict")):
         return decision
 
-    kw_match = match_keyword_rule(cleaned)
-    if kw_match and (decision := decide(*kw_match, "keyword_rule")):
-        if decision.confidence >= THRESHOLD_AUTO:
-            return decision
-        return replace(decision, method="keyword_suggested", suggestion=True)
-    return None
+    kw_match = match_keyword_rule(party.name)
+    word = decide(*kw_match, "keyword_rule") if kw_match else None
+    if word and word.confidence >= THRESHOLD_AUTO:
+        return word
+
+    sold = None
+    if profile and profile.category_id:
+        sold = _Decision(profile.category_id, profile.confidence, "merchant_profile")
+        if sold.confidence >= MIN_CONFIDENCE:
+            return sold
+
+    # The code of a bill that only names the gateway is the one of the gateway.
+    is_blind = party.type == "direct_debit" and names_only_a_gateway(party.name)
+    mcc_match = None if is_blind else match_mcc_category(item.mcc)
+    if mcc_match and (decision := decide(*mcc_match, "mcc")):
+        return decision
+
+    suggestions = [
+        replace(decision, method=method, suggestion=True)
+        for decision, method in (
+            (sold, "merchant_suggested"),
+            (word, "keyword_suggested"),
+        )
+        if decision
+    ]
+    return max(suggestions, key=lambda each: each.confidence, default=None)
 
 
-def _classify(items: list[_Item], catalogue: _Catalogue) -> list[_Decision | None]:
-    """Run the cascade. CPU-bound: call it from a worker thread.
-
-    The first use of the model also imports scikit-learn and loads it from disk.
-    """
-    decisions = [_decide_by_rules(item, catalogue) for item in items]
-    undecided = [i for i, decision in enumerate(decisions) if decision is None]
-    if not undecided:
-        return decisions
-    categorizer = get_categorizer()
-    if not categorizer.is_trained:
-        return decisions
-
-    predictions = categorizer.predict_many(
-        [
-            (
-                items[i].text,
-                items[i].amount,
-                items[i].bank_transaction_code,
-                items[i].merchant_category_code,
-            )
-            for i in undecided
-        ]
-    )
-    for i, (name, confidence, margin) in zip(undecided, predictions, strict=True):
-        category_type = _category_type_for_amount(items[i].amount)
-        category_id = catalogue.by_name.get((name, category_type))
-        if category_id is None:
-            continue
-        if confidence >= THRESHOLD_AUTO and margin >= THRESHOLD_AUTO_MARGIN:
-            decisions[i] = _Decision(category_id, confidence, "ml_auto")
-        elif confidence >= THRESHOLD_SUGGEST:
-            decisions[i] = _Decision(category_id, confidence, "ml_suggested", True)
-    return decisions
+def _classify(
+    items: list[_Item], parties: list[Party], catalogue: _Catalogue
+) -> list[_Decision | None]:
+    """Run the cascade. CPU-bound: call it from a worker thread."""
+    return [
+        _decide(item, party, catalogue)
+        for item, party in zip(items, parties, strict=True)
+    ]
 
 
-async def categorize_transaction(
-    db: AsyncSession,
-    transaction: Transaction,
-    user_id: uuid.UUID,
-) -> Transaction:
-    """Categorise a single transaction using deterministic layers before ML."""
-    await categorize_batch(db, [transaction], user_id)
-    return transaction
+def read_merchant(transaction: Transaction) -> Party:
+    """Who is on the other side of a transaction."""
+    return _Item.of(transaction).party()
+
+
+async def read_merchants(transactions: Collection[Transaction]) -> list[Party]:
+    """Who is on the other side of each one."""
+    items = [_Item.of(tx) for tx in transactions]
+    return await asyncio.to_thread(lambda: [item.party() for item in items])
+
+
+def shop_key(party: Party) -> str | None:
+    """The merchant whose profile says what was bought, if it was a purchase."""
+    return (party.key or None) if party.is_purchase else None
+
+
+async def _decide_all(
+    db: AsyncSession, transactions: Collection[Transaction], user_id: uuid.UUID
+) -> tuple[list[str | None], list[_Decision | None]]:
+    """The shop and the category of each one, without changing them."""
+    # Plain values only: the worker thread must not touch the session's objects.
+    items = [_Item.of(tx) for tx in transactions]
+    parties = await asyncio.to_thread(lambda: [item.party() for item in items])
+    shops = [shop_key(party) for party in parties]
+    catalogue = await _load_catalogue(db, user_id, {shop for shop in shops if shop})
+    return shops, await asyncio.to_thread(_classify, items, parties, catalogue)
 
 
 async def categorize_batch(
@@ -249,23 +273,13 @@ async def categorize_batch(
 ) -> list[Transaction]:
     """Categorise a list of transactions. Returns the same list mutated in-place.
 
-    Costs two queries and at most one model prediction, whatever the size.
+    Costs three queries, and one more for every QUERY_SIZE shops.
     """
     if not transactions:
         return transactions
-    catalogue = await _load_catalogue(db, user_id)
-    # Plain values only: the worker thread must not touch the session's objects.
-    items = [
-        _Item(
-            text=_categorization_text(tx),
-            amount=float(tx.amount or 0),
-            bank_transaction_code=tx.bank_transaction_code,
-            merchant_category_code=tx.merchant_category_code,
-        )
-        for tx in transactions
-    ]
-    decisions = await asyncio.to_thread(_classify, items, catalogue)
-    for transaction, decision in zip(transactions, decisions, strict=True):
+    shops, decisions = await _decide_all(db, transactions, user_id)
+    for transaction, shop, decision in zip(transactions, shops, decisions, strict=True):
+        transaction.merchant_key = shop
         if decision is None:
             _clear_category_and_suggestion(transaction)
         elif decision.suggestion:
@@ -284,20 +298,41 @@ async def categorize_batch(
     return transactions
 
 
+def not_by_hand() -> ColumnElement[bool]:
+    """Movements that the user has not decided one by one: only those can follow."""
+    return and_(
+        Transaction.is_manually_corrected.is_(False),
+        Transaction.categorization_method.is_distinct_from("manual"),
+    )
+
+
+async def lock_corrections(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Teach the merchants of a user one at a time, until the caller commits.
+
+    Two corrections change many movements, and could wait for each other forever. It is
+    not the lock of the row of the user: a sync takes that one after writing movements.
+    """
+    if db.get_bind().dialect.name == "postgresql":
+        name = func.hashtextextended(f"corrections {user_id}", 0)
+        await db.execute(select(func.pg_advisory_xact_lock(name)))
+
+
 async def correct_category(
     db: AsyncSession,
     user_id: uuid.UUID,
     transaction_id: uuid.UUID,
     new_category_id: uuid.UUID,
 ) -> tuple[Transaction, int]:
-    """Process a user correction and teach the merchant mapping layer.
+    """Correct a movement and the others of its merchant, also the next ones.
 
-    Raises ValueError if the transaction or the category is not the user's.
+    Returns how many others changed. Raises ValueError if the transaction or the
+    category is not the user's.
     """
+    await lock_corrections(db, user_id)
     transaction = await db.scalar(
-        select(Transaction).where(
-            Transaction.id == transaction_id, Transaction.user_id == user_id
-        )
+        select(Transaction)
+        .where(Transaction.id == transaction_id, Transaction.user_id == user_id)
+        .with_for_update()  # The background task must not write at the same time
     )
     if transaction is None:
         raise ValueError(f"Transaction {transaction_id} not found")
@@ -310,9 +345,7 @@ async def correct_category(
     if category_id is None:
         raise ValueError(f"Category {new_category_id} not found")
 
-    corrections = await _Corrections.load(db, user_id, [transaction])
-    also_updated = corrections.apply(transaction, category_id)
-    await corrections.save()
+    also_updated = await _correct(db, user_id, [(transaction, category_id)])
 
     logger.info(
         "Category corrected: tx=%s -> category=%s (%d additional updated)",
@@ -324,311 +357,318 @@ async def correct_category(
 
 
 async def accept_suggestions(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    transaction_ids: list[uuid.UUID],
+    db: AsyncSession, user_id: uuid.UUID, seen: Mapping[uuid.UUID, uuid.UUID]
 ) -> dict[str, int]:
-    """Accept suggested categories for a bounded list of transactions."""
-    transactions = {
-        tx.id: tx
-        for tx in await db.scalars(
-            select(Transaction).where(
-                Transaction.id.in_(transaction_ids), Transaction.user_id == user_id
-            )
-        )
-    }
-    corrections = await _Corrections.load(
-        db,
-        user_id,
-        [tx for tx in transactions.values() if tx.suggested_category_id is not None],
-    )
-    accepted = also_updated = 0
-    for transaction_id in transaction_ids:
-        transaction = transactions.get(transaction_id)
-        # Accepting one also settles the others of its merchant, which then have no
-        # suggestion left.
-        if transaction is None or transaction.suggested_category_id is None:
-            continue
-        also_updated += corrections.apply(
-            transaction, transaction.suggested_category_id
-        )
-        accepted += 1
-    await corrections.save()
+    """Accept the category that the user saw as a suggestion for each movement.
 
+    Meanwhile it may have changed, or the user may have decided it somewhere else.
+    """
+    await lock_corrections(db, user_id)
+    transactions = await db.scalars(
+        select(Transaction)
+        .where(
+            Transaction.id.in_(seen),
+            Transaction.user_id == user_id,
+            not_by_hand(),
+        )
+        .order_by(Transaction.id)
+        .with_for_update()
+    )
+    choices = [
+        (transaction, seen[transaction.id])
+        for transaction in transactions
+        if transaction.suggested_category_id == seen[transaction.id]
+    ]
+    also_updated = await _correct(db, user_id, choices)
     return {
-        "accepted": accepted,
-        "skipped": len(transaction_ids) - accepted,
+        "accepted": len(choices),
+        "skipped": len(seen) - len(choices),
         "also_updated": also_updated,
     }
 
 
-class _Corrections:
-    """Applies corrections one after another, in memory, and saves them together.
+async def _correct(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    choices: Sequence[tuple[Transaction, uuid.UUID]],
+) -> int:
+    """Do what the user says of some movements, and learn it for the others.
 
-    Every correction sees the effect of the previous ones, as if each had been saved,
-    but the number of queries does not depend on how many there are.
+    First everything that the user said, and then what follows from all of it together:
+    that way no choice changes another one. Returns how many others changed.
     """
-
-    def __init__(
-        self,
-        db: AsyncSession,
-        user_id: uuid.UUID,
-        keys: dict[uuid.UUID, str],
-        corrected: dict[str, set[uuid.UUID]],
-        mappings: dict[str, MerchantMapping],
-        same_merchant: dict[str, set[uuid.UUID]],
-        loaded: dict[uuid.UUID, Transaction],
-    ) -> None:
-        self._db = db
-        self._user_id = user_id
-        # Merchant of each transaction to correct, "" if it says nothing useful.
-        self._keys = keys
-        # Categories that the user has chosen for each merchant.
-        self._corrected = corrected
-        self._mappings = mappings
-        # Transactions of each merchant that the user has not corrected.
-        self._same_merchant = same_merchant
-        self._loaded = loaded
-        self._propagated: dict[uuid.UUID, uuid.UUID] = {}
-
-    @classmethod
-    async def load(
-        cls, db: AsyncSession, user_id: uuid.UUID, transactions: list[Transaction]
-    ) -> _Corrections:
-        keys = {}
-        for tx in transactions:
-            key = extract_merchant_key(clean_bank_description(_categorization_text(tx)))
-            keys[tx.id] = key if _can_use_merchant_key(key) else ""
-        merchants = set(keys.values()) - {""}
-        corrected: dict[str, set[uuid.UUID]] = defaultdict(set)
-        mappings: dict[str, MerchantMapping] = {}
-        same_merchant: dict[str, set[uuid.UUID]] = {}
-        if merchants:
-            for merchant, category_id in await db.execute(
-                select(
-                    CategoryCorrection.cleaned_merchant,
-                    CategoryCorrection.corrected_category_id,
-                )
-                .where(
-                    CategoryCorrection.user_id == user_id,
-                    CategoryCorrection.cleaned_merchant.in_(merchants),
-                )
-                .distinct()
-            ):
-                corrected[merchant].add(category_id)
-            mappings = {
-                mapping.merchant_name: mapping
-                for mapping in await db.scalars(
-                    select(MerchantMapping).where(
-                        MerchantMapping.user_id == user_id,
-                        MerchantMapping.merchant_name.in_(merchants),
-                    )
-                )
-            }
-            rows = (
-                await db.execute(
-                    select(
-                        Transaction.id,
-                        Transaction.description,
-                        Transaction.creditor_name,
-                        Transaction.debtor_name,
-                        Transaction.bank_transaction_code,
-                    ).where(
-                        Transaction.user_id == user_id,
-                        Transaction.is_manually_corrected.is_(False),
-                    )
-                )
-            ).all()
-            same_merchant = await asyncio.to_thread(
-                _group_by_merchant,
-                [(id_, _join_text_parts(*parts)) for id_, *parts in rows],
-                merchants,
+    types = {
+        id_: kind
+        for id_, kind in await db.execute(
+            select(Category.id, Category.type).where(
+                Category.id.in_({category_id for _, category_id in choices})
             )
-        return cls(
-            db,
-            user_id,
-            keys,
-            corrected,
-            mappings,
-            same_merchant,
-            {tx.id: tx for tx in transactions},
         )
-
-    def apply(self, transaction: Transaction, category_id: uuid.UUID) -> int:
-        """Correct one transaction. Returns how many others follow it."""
-        merchant = self._keys[transaction.id]
-        text = _categorization_text(transaction)
-        self._db.add(
+    }
+    said: dict[_Taught, dict[uuid.UUID, uuid.UUID]] = defaultdict(dict)
+    for transaction, category_id in choices:
+        party = read_merchant(transaction)
+        is_income = transaction.amount > 0
+        # A refund can go to a category of expenses, but only that one: Wallo does not
+        # give those categories to what comes in.
+        teaches = party.key and is_income == (types[category_id] == "income")
+        db.add(
             CategoryCorrection(
-                user_id=self._user_id,
+                user_id=user_id,
                 transaction_id=transaction.id,
-                original_description=transaction.description or text,
-                cleaned_merchant=(
-                    merchant or extract_merchant_key(clean_bank_description(text))
-                ),
+                original_description=transaction.description or party.name,
+                merchant_key=party.key or None,
                 amount=transaction.amount or 0,
                 predicted_category_id=(
                     transaction.category_id or transaction.suggested_category_id
                 ),
+                previous_method=transaction.categorization_method,
                 corrected_category_id=category_id,
+                is_one_off=not teaches,
             )
         )
         _assign_category(transaction, category_id, 1.0, "manual")
         transaction.is_manually_corrected = True
-        self._propagated.pop(transaction.id, None)
-        if not merchant:
-            return 0
+        if teaches:
+            said[party.key, is_income][transaction.id] = category_id
+    await db.flush()
+    if not said:
+        return 0
+    await _learn(db, user_id, said)
+    return await _apply_to_the_others(db, user_id, set(said))
 
+
+async def _learn(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    said: dict[_Taught, dict[uuid.UUID, uuid.UUID]],
+) -> None:
+    """Keep what the user has just said of each merchant."""
+    keys = {key for key, _ in said}
+    # Only the last choice of each movement counts, also if it is just for that one.
+    last: dict[uuid.UUID, tuple[_Taught, uuid.UUID] | None] = {}
+    for transaction_id, key, kind, category_id, is_one_off in await db.execute(
+        select(
+            CategoryCorrection.transaction_id,
+            CategoryCorrection.merchant_key,
+            Category.type,
+            CategoryCorrection.corrected_category_id,
+            CategoryCorrection.is_one_off,
+        )
+        .outerjoin(Category, Category.id == CategoryCorrection.corrected_category_id)
+        .where(
+            CategoryCorrection.user_id == user_id,
+            CategoryCorrection.merchant_key.in_(keys),
+        )
+        .order_by(CategoryCorrection.created_at)
+    ):
+        taught = ((key, kind == "income"), category_id)
+        last[transaction_id] = None if is_one_off else taught
+    for merchant, now in said.items():
+        last |= {id_: (merchant, category_id) for id_, category_id in now.items()}
+    chosen: dict[_Taught, set[uuid.UUID]] = defaultdict(set)
+    for choice in last.values():
+        if choice:
+            merchant, category_id = choice
+            chosen[merchant].add(category_id)
+    rules = {
+        (rule.merchant_key, rule.is_income): rule
+        for rule in await db.scalars(
+            select(LearnedCategory).where(
+                LearnedCategory.user_id == user_id,
+                LearnedCategory.merchant_key.in_(keys),
+            )
+        )
+    }
+    for merchant, now in said.items():
+        rule = rules.get(merchant)
+        if rule is None:
+            key, is_income = merchant
+            rule = LearnedCategory(
+                user_id=user_id, merchant_key=key, is_income=is_income
+            )
+            db.add(rule)
+        rule.category_id = list(now.values())[-1]
         # Contradictory corrections mean that the merchant does not tell the category.
-        is_ambiguous = bool(self._corrected[merchant] - {category_id})
-        self._corrected[merchant].add(category_id)
-        self._learn(merchant, category_id, is_ambiguous=is_ambiguous)
+        rule.is_ambiguous = len(chosen[merchant]) > 1
+    await db.flush()
 
-        others = self._same_merchant.get(merchant, set())
-        others.discard(transaction.id)
-        if is_ambiguous:
-            return 0
-        for other_id in others:
-            if other := self._loaded.get(other_id):
-                _assign_category(other, category_id, 1.0, "merchant_map")
-            else:
-                self._propagated[other_id] = category_id
-        return len(others)
 
-    def _learn(
-        self, merchant: str, category_id: uuid.UUID, *, is_ambiguous: bool
-    ) -> None:
-        """Create or update the merchant -> category mapping."""
-        mapping = self._mappings.get(merchant)
-        if mapping is None:
-            mapping = MerchantMapping(
-                user_id=self._user_id,
-                merchant_name=merchant,
-                category_id=category_id,
-                confidence=0 if is_ambiguous else 1,
-                is_ambiguous=is_ambiguous,
+async def _apply_to_the_others(
+    db: AsyncSession, user_id: uuid.UUID, taught: set[_Taught]
+) -> int:
+    """Give the category of a merchant to its other movements. Returns how many."""
+    chain_mates = await _load_chain_mates(db, {key for key, _ in taught})
+    affected = {key for key, _ in taught}.union(*chain_mates.values())
+    rules = {
+        (rule.merchant_key, rule.is_income): rule
+        for rule in await db.scalars(
+            select(LearnedCategory).where(
+                LearnedCategory.user_id == user_id,
+                LearnedCategory.merchant_key.in_(affected),
             )
-            self._db.add(mapping)
-            self._mappings[merchant] = mapping
-        elif is_ambiguous:
-            mapping.is_ambiguous = True
-            mapping.confidence = 0
-        else:
-            mapping.category_id = category_id
-            mapping.confidence += 1
-            mapping.is_ambiguous = False
+        )
+    }
+    categories: dict[_Taught, uuid.UUID] = {}
+    for key, is_income in taught:
+        rule = rules[key, is_income]
+        if rule.is_ambiguous:
+            continue
+        categories[key, is_income] = rule.category_id
+        # The other shops of its chain, except those that the user taught apart.
+        shops = set() if is_income else chain_mates.get(key, set())
+        apart = {shop for shop in shops if (shop, False) in rules}
+        if _agreed_category([rules[shop, False] for shop in apart]):
+            for shop in shops - apart:
+                categories[shop, False] = rule.category_id
+    if not categories:
+        return 0
 
-    async def save(self) -> None:
-        await self._db.flush()
-        by_category: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
-        for transaction_id, category_id in self._propagated.items():
-            by_category[category_id].append(transaction_id)
-        for category_id, transaction_ids in by_category.items():
-            await self._db.execute(
-                update(Transaction)
-                .where(Transaction.id.in_(transaction_ids))
-                .values(
-                    category_id=category_id,
-                    confidence_score=1.0,
-                    categorization_method="merchant_map",
-                    suggested_category_id=None,
-                    suggested_confidence_score=None,
-                    suggested_categorization_method=None,
-                )
-            )
+    rows = await db.execute(
+        select(
+            Transaction.id,
+            Transaction.merchant_key,
+            Transaction.description,
+            Transaction.creditor_name,
+            Transaction.debtor_name,
+            Transaction.bank_transaction_code,
+            Transaction.merchant_category_code,
+            Transaction.amount,
+        ).where(
+            Transaction.user_id == user_id,
+            not_by_hand(),
+            # People and income have no key, nor do old movements.
+            or_(
+                Transaction.merchant_key.is_(None),
+                Transaction.merchant_key.in_(affected),
+            ),
+        )
+    )
+    groups = await asyncio.to_thread(
+        _group_by_merchant,
+        [
+            (id_, key, _Item(name or "", creditor or "", debtor or "", *codes))
+            for id_, key, name, creditor, debtor, *codes in rows
+        ],
+        affected,
+    )
+    to_change: dict[uuid.UUID, set[uuid.UUID]] = defaultdict(set)
+    for merchant, category_id in categories.items():
+        to_change[category_id] |= groups.get(merchant, set())
+    return await _give_categories(db, user_id, to_change)
+
+
+async def _give_categories(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    to_change: Mapping[uuid.UUID, Collection[uuid.UUID]],
+    *,
+    skip_locked: bool = False,
+) -> int:
+    """``to_change`` has the movements that follow each category."""
+    changed = 0
+    for category_id, transaction_ids in to_change.items():
+        for ids in batched(sorted(transaction_ids), QUERY_SIZE):
+            changed += await _follow(db, user_id, ids, category_id, skip_locked)
+    return changed
+
+
+async def _follow(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    transaction_ids: Sequence[uuid.UUID],
+    category_id: uuid.UUID,
+    skip_locked: bool,
+) -> int:
+    """The user may have decided some of them since they were read: those stay."""
+    # Always in the same order, so that a sync and this one do not block each other.
+    locked = await db.scalars(
+        select(Transaction.id)
+        .where(
+            Transaction.id.in_(transaction_ids),
+            Transaction.user_id == user_id,
+            not_by_hand(),
+        )
+        .order_by(Transaction.id)
+        .with_for_update(skip_locked=skip_locked)
+    )
+    changed = await db.scalars(
+        update(Transaction)
+        .where(Transaction.id.in_(locked.all()))
+        .values(
+            category_id=category_id,
+            confidence_score=1.0,
+            categorization_method="merchant_map",
+            suggested_category_id=None,
+            suggested_confidence_score=None,
+            suggested_categorization_method=None,
+        )
+        .returning(Transaction.id)
+    )
+    return len(changed.all())
+
+
+async def follow_what_was_taught(
+    db: AsyncSession, user_id: uuid.UUID, transactions: Collection[Transaction]
+) -> int:
+    """Give these the category that the user taught, if any. Returns how many change.
+
+    Take ``lock_corrections`` before reading them.
+    """
+    _, decisions = await _decide_all(db, transactions, user_id)
+    to_change: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
+    for transaction, decision in zip(transactions, decisions, strict=True):
+        if decision and decision.method == "merchant_map":
+            taught = (decision.category_id, decision.method)
+            if taught != (transaction.category_id, transaction.categorization_method):
+                to_change[decision.category_id].append(transaction.id)
+    # What somebody else is writing is for the next time: the corrections of the user
+    # are waiting for this one.
+    return await _give_categories(db, user_id, to_change, skip_locked=True)
+
+
+async def _load_chain_mates(
+    db: AsyncSession, merchants: set[str]
+) -> dict[str, set[str]]:
+    """The merchants of the same chain as each one, itself included."""
+    brands = select(Merchant.brand).where(Merchant.key.in_(merchants))
+    chains: dict[_Chain, set[str]] = defaultdict(set)
+    for key, brand, sells in await db.execute(
+        select(Merchant.key, Merchant.brand, Merchant.category_id).where(
+            Merchant.brand.in_(brands)
+        )
+    ):
+        if chain := _chain_of(brand, sells):
+            chains[chain].add(key)
+    return {key: mates for mates in chains.values() for key in mates & merchants}
 
 
 def _group_by_merchant(
-    texts: list[tuple[uuid.UUID, str]], merchants: set[str]
-) -> dict[str, set[uuid.UUID]]:
-    """Transactions of each given merchant. CPU-bound: call it from a worker thread.
+    movements: list[tuple[uuid.UUID, str | None, _Item]], merchants: set[str]
+) -> dict[tuple[str, bool], set[uuid.UUID]]:
+    """Movements of each given merchant, income apart. CPU-bound: call it from a thread.
 
-    Cleaning a description takes some hundred regular expressions, so it is left for
-    those that contain the words of a merchant, and done once per distinct text.
+    Most of them already have their key. For the others, reading who was paid takes some
+    regular expressions, so it is left for those that contain the words of a merchant,
+    and done once per distinct movement.
     """
     wanted = [key.split() for key in merchants]
-    key_of: dict[str, str | None] = {}
-    groups: dict[str, set[uuid.UUID]] = {key: set() for key in merchants}
-    for transaction_id, text in texts:
-        if text not in key_of:
-            plain = normalize_text(text)
-            candidate = any(all(word in plain for word in words) for words in wanted)
-            key_of[text] = (
-                extract_merchant_key(clean_bank_description(text))
-                if candidate
-                else None
-            )
-        key = key_of[text]
-        if key in groups:
-            groups[key].add(transaction_id)
+    key_of: dict[_Item, str] = {}
+    groups: dict[tuple[str, bool], set[uuid.UUID]] = defaultdict(set)
+    for transaction_id, known_key, item in movements:
+        is_income = item.amount > 0
+        if known_key:
+            groups[known_key, is_income].add(transaction_id)
+            continue
+        # The amount does not change who was paid.
+        same = replace(item, amount=Decimal(1 if is_income else -1))
+        if same not in key_of:
+            text = same.text
+            candidate = any(all(word in text for word in words) for words in wanted)
+            key_of[same] = same.party().key if candidate else ""
+        if key_of[same] in merchants:
+            groups[key_of[same], is_income].add(transaction_id)
     return groups
-
-
-async def recategorize_all_transactions(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-) -> dict:
-    """Re-run the categorization cascade on all non-manual transactions."""
-    stmt = select(Transaction).where(
-        Transaction.user_id == user_id,
-        Transaction.is_manually_corrected.is_(False),
-    )
-    result = await db.execute(stmt)
-    transactions = list(result.scalars().all())
-
-    if not transactions:
-        return {
-            "total": 0,
-            "rule_based": 0,
-            "merchant_map": 0,
-            "mcc": 0,
-            "global_dict": 0,
-            "keyword_rule": 0,
-            "keyword_suggested": 0,
-            "ml_auto": 0,
-            "ml_suggested": 0,
-            "uncategorized": 0,
-        }
-
-    await categorize_batch(db, transactions, user_id)
-    await db.flush()
-
-    summary = {
-        "total": len(transactions),
-        "rule_based": sum(
-            1 for t in transactions if t.categorization_method == "rule_based"
-        ),
-        "merchant_map": sum(
-            1 for t in transactions if t.categorization_method == "merchant_map"
-        ),
-        "mcc": sum(1 for t in transactions if t.categorization_method == "mcc"),
-        "global_dict": sum(
-            1 for t in transactions if t.categorization_method == "global_dict"
-        ),
-        "keyword_rule": sum(
-            1 for t in transactions if t.categorization_method == "keyword_rule"
-        ),
-        "ml_auto": sum(1 for t in transactions if t.categorization_method == "ml_auto"),
-        "ml_suggested": sum(
-            1
-            for t in transactions
-            if t.suggested_categorization_method == "ml_suggested"
-        ),
-        "keyword_suggested": sum(
-            1
-            for t in transactions
-            if t.suggested_categorization_method == "keyword_suggested"
-        ),
-        "uncategorized": sum(1 for t in transactions if t.category_id is None),
-    }
-
-    logger.info(
-        "Recategorized %d transactions for user %s: %s",
-        summary["total"],
-        user_id,
-        summary,
-    )
-    return summary
 
 
 async def get_user_categories(
@@ -668,58 +708,34 @@ async def create_custom_category(
     return category
 
 
-def _category_type_for_amount(amount: float) -> str:
-    return "income" if amount > 0 else "expense"
+_BROKER = re.compile(r"\b(?:INTERACTIVE\s+BROKERS|IBKR)\b")
+_PAYROLL = re.compile(r"\b(?:NOMINA|SALARIO)\b")
+_REFUND = re.compile(
+    r"\b(?:DEVOLUCION|REEMBOLSO|RETROCESION|BONIFICACION|LIQUIDACION)\b"
+)
 
 
-def _join_text_parts(*parts: object) -> str:
-    return " ".join(str(part).strip() for part in parts if part)
-
-
-def _categorization_text(transaction: Transaction) -> str:
-    """Build the richest safe text available for categorisation."""
-    return _join_text_parts(
-        transaction.description,
-        transaction.creditor_name,
-        transaction.debtor_name,
-        transaction.bank_transaction_code,
-        transaction.merchant_category_code,
-    )
-
-
-def _can_use_merchant_key(merchant_key: str) -> bool:
-    normalized = normalize_text(merchant_key)
-    if normalized in BLOCKED_MERCHANT_KEYS:
-        return False
-    words = normalized.split()
-    return any(len(word) > 2 for word in words)
-
-
-def _income_rule_category_name(
-    raw_desc: str,
-    amount: float,
-    tx_type: str,
-) -> str | None:
-    """Return a deterministic income category for unambiguous patterns."""
-    if amount <= 0:
-        return None
-
-    normalized = normalize_text(raw_desc)
-    if re.search(
-        r"(?<![A-Z0-9])(?:INTERACTIVE\s+BROKERS|IBKR)(?![A-Z0-9])", normalized
-    ):
+def _income_category(text: str, party: Party) -> str | None:
+    if _BROKER.search(text):
         return "Retirada de inversión"
-    if re.search(r"\b(?:ABONO\s+)?NOMINA\b|\bSALARIO\b", normalized):
+    if party.type == "payroll" or _PAYROLL.search(text):
         return "Nómina"
-    if re.search(
-        r"\b(?:DEVOLUCION|REEMBOLSO|RETROCESION|BONIFICACION|LIQUIDACION)\b",
-        normalized,
-    ):
+    if party.type in ("refund", "card") or _REFUND.search(text):
         return "Devoluciones"
-    if tx_type in {"transfer", "bizum_received"} or re.search(
-        r"\bTRANSFERENCIA\b", normalized
-    ):
+    if party.type in ("transfer", "person") or "TRANSFERENCIA" in text.split():
         return "Transferencias recibidas"
+    return None
+
+
+def _expense_category(text: str, party: Party) -> str | None:
+    """For what is neither a card payment nor a direct debit."""
+    if party.type in ("transfer", "person"):
+        if _BROKER.search(text):
+            return "Inversión"
+        # A company sells something, but the transfer does not say what.
+        return "Pagos a personas" if party.is_person else None
+    if party.type in ("cash", "fee", "interest"):
+        return "Otros gastos"
     return None
 
 

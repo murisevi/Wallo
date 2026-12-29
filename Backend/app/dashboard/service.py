@@ -8,7 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -27,7 +27,10 @@ from app.dashboard.schemas import (
 from app.exchange_rates.service import converted_balance, load_rates
 from app.goals.service import get_active_goal_and_reserved_with_status
 from app.investments.portfolio import get_dashboard_summary
-from app.recurring_charges.service import get_upcoming as get_upcoming_charges
+from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
+from app.recurring_charges.service import (
+    get_upcoming_feed as get_upcoming_recurring_feed,
+)
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
 from app.transactions.service import AMOUNT_EUR
@@ -39,8 +42,9 @@ logger = logging.getLogger(__name__)
 _CACHE_TTL = 120  # seconds (2 min)
 # Increase it when the entries change their content or what they may show. The ones of
 # another version are computed again instead of served until they expire: before v1 they
-# had whole account numbers; v2 added Revolut savings balances.
-_CACHE_VERSION = 2
+# had whole account numbers; v2 added Revolut savings balances; v3 adds recurring v2
+# upcoming summary fields and transaction recurring links.
+_CACHE_VERSION = 3
 _CACHE_PREFIX = f'{{"cache_version":{_CACHE_VERSION},'
 SuggestedCategory = aliased(Category)
 
@@ -159,7 +163,14 @@ class DashboardService:
         """Load the 5 most recent transactions across all connected accounts."""
         txn_stmt = (
             select(
-                Transaction, BankAccount.iban, AMOUNT_EUR, Category, SuggestedCategory
+                Transaction,
+                BankAccount.iban,
+                AMOUNT_EUR,
+                Category,
+                SuggestedCategory,
+                RecurringCharge.id,
+                RecurringCharge.display_name,
+                RecurringCharge.status,
             )
             .join(BankAccount, Transaction.account_id == BankAccount.id)
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
@@ -167,6 +178,20 @@ class DashboardService:
             .outerjoin(
                 SuggestedCategory,
                 Transaction.suggested_category_id == SuggestedCategory.id,
+            )
+            .outerjoin(
+                RecurringOccurrence,
+                and_(
+                    RecurringOccurrence.transaction_id == Transaction.id,
+                    RecurringOccurrence.user_id == Transaction.user_id,
+                ),
+            )
+            .outerjoin(
+                RecurringCharge,
+                and_(
+                    RecurringOccurrence.charge_id == RecurringCharge.id,
+                    RecurringCharge.status != "rejected",
+                ),
             )
             .where(
                 Transaction.user_id == user_id,
@@ -187,11 +212,23 @@ class DashboardService:
         )
 
         recent: list[TransactionResponse] = []
-        for txn, iban, amount_eur, category, suggested_category in txn_rows:
+        for (
+            txn,
+            iban,
+            amount_eur,
+            category,
+            suggested_category,
+            rec_id,
+            rec_name,
+            rec_status,
+        ) in txn_rows:
             resp = TransactionResponse.model_validate(txn)
             resp.account_iban = mask_iban(iban)
             resp.amount_eur = amount_eur
             resp.transfer = transfers.get(txn.id)
+            resp.recurring_charge_id = rec_id
+            resp.recurring_display_name = rec_name
+            resp.recurring_status = rec_status
             if category is not None:
                 resp.category_name = category.name
                 resp.category_icon = category.icon
@@ -232,7 +269,9 @@ class DashboardService:
                 Decimal(0),
             )
             recent_transactions = await self._fetch_recent_transactions(user_id)
-            upcoming_charges = await get_upcoming_charges(self._db, user_id)
+            upcoming_feed = await get_upcoming_recurring_feed(
+                self._db, user_id, user_currency
+            )
             (
                 active_goal,
                 reserved_for_goals,
@@ -251,15 +290,19 @@ class DashboardService:
                 )
                 degraded = True
 
-            unconverted = {
-                account.currency
-                for account in accounts
-                if account.balance is not None and account.converted_balance is None
-            } | {
-                product.currency
-                for product in savings
-                if product.converted_balance is None
-            }
+            unconverted = (
+                {
+                    account.currency
+                    for account in accounts
+                    if account.balance is not None and account.converted_balance is None
+                }
+                | {
+                    product.currency
+                    for product in savings
+                    if product.converted_balance is None
+                }
+                | set(upcoming_feed.unconverted_currencies)
+            )
             net_worth = total_balance
             if investments is not None:
                 source, today = investments.currency, date.today()
@@ -279,7 +322,10 @@ class DashboardService:
                 savings=savings,
                 recent_transactions=recent_transactions,
                 last_synced_at=last_synced_at,
-                upcoming_charges=upcoming_charges,
+                upcoming_charges=upcoming_feed.items,
+                recurring_suggested_count=upcoming_feed.suggested_count,
+                recurring_remaining_expenses=upcoming_feed.remaining_this_month_expenses,
+                recurring_remaining_income=upcoming_feed.remaining_this_month_income,
                 active_goal=active_goal,
                 investments=investments,
                 net_worth=net_worth,

@@ -75,10 +75,9 @@ async def _amount_spent_by_category(
     """Sum DBIT transactions of the month for each given category, in one query.
 
     Transactions from disconnected bank connections and transfers between accounts of
-    the user are excluded. Matches on the category_id FK set by the ML categorization
-    pipeline. Categories without spending are missing from the result. Track the
-    comparable part of the month separately so future debits never affect the pace
-    comparison.
+    the user are excluded. Matches on the category_id of each movement. Categories
+    without spending are missing from the result. Track the comparable part of the month
+    separately so future debits never affect the pace comparison.
     """
     if not category_ids:
         return {}

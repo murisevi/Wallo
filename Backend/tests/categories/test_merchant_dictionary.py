@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from app.categories.merchant_dictionary import KNOWN_MERCHANTS, match_known_merchant
+from app.categories.merchant_name import clean_name
 
 
 class TestMatchKnownMerchant:
@@ -70,6 +71,17 @@ class TestMatchKnownMerchant:
         result = match_known_merchant("ENDESA ENERGIA")
         assert result is not None
         assert result[0] == "Suministros"
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("Basic-Fit", "Ocio"),
+            ("APPLE.COM/BILL", "Otros gastos"),
+            ("www.booking.com", "Viajes"),
+        ],
+    )
+    def test_names_with_punctuation(self, text: str, expected: str) -> None:
+        assert match_known_merchant(clean_name(text)) == (expected, 0.90)
 
     def test_dia_short_key_word_boundary(self) -> None:
         """'DIA' must match as a standalone word."""

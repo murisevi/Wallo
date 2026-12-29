@@ -1,0 +1,196 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { Link2, PlusCircle, Repeat, Unlink } from 'lucide-react';
+import {
+  useRecurringChargeActions,
+  useRecurringList,
+} from '@/hooks/useRecurringCharges';
+import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { buildSeedCreateValues, periodicityLabel, recurringLinkLabel } from '@/lib/recurring';
+import { activeTransfer } from '@/lib/transfers';
+import type { Transaction } from '@/types';
+
+interface TransactionRecurringActionProps {
+  transaction: Transaction;
+  onDone: (message: string) => void;
+}
+
+/**
+ * Action bar rendered inside the expanded transaction details row.
+ * Hidden for active transfers and 0.00 authorizations.
+ */
+export function TransactionRecurringAction({
+  transaction,
+  onDone,
+}: TransactionRecurringActionProps) {
+  const [creating, setCreating] = useState(false);
+  const [linking, setLinking] = useState(false);
+  const [selectedChargeId, setSelectedChargeId] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { amount: formatAmountText } = useAmountText();
+
+  const isTransfer = Boolean(activeTransfer(transaction));
+  const isZero = Number(transaction.amount) === 0;
+  const actions = useRecurringChargeActions();
+
+  // Only fetch series list when the user opens the "Link to existing" picker
+  const { data: recurringData, isLoading: loadingSeries } = useRecurringList(
+    { include_ended: false },
+    linking,
+  );
+
+  if (isTransfer || isZero) return null;
+
+  if (transaction.recurring_charge_id) {
+    const chargeId = transaction.recurring_charge_id;
+    const isSuggested = transaction.recurring_status === 'suggested';
+    return (
+      <div
+        className={`flex flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 ${
+          isSuggested ? 'bg-amber-50' : 'bg-[#e8f5ee]'
+        }`}
+      >
+        <Link
+          href={`/recurring?id=${chargeId}`}
+          className={`inline-flex items-center gap-1.5 text-xs font-bold hover:underline ${
+            isSuggested ? 'text-amber-800' : 'text-[#1a6b3c]'
+          }`}
+        >
+          <Repeat size={13} />
+          {recurringLinkLabel(transaction)}
+        </Link>
+        <button
+          type="button"
+          disabled={actions.unlinkOccurrence.isPending}
+          onClick={() => {
+            setErrorMsg(null);
+            actions.unlinkOccurrence.mutate(
+              { chargeId, transactionId: transaction.id },
+              {
+                onSuccess: () => onDone('Movimiento desvinculado de la serie recurrente'),
+                onError: (err) =>
+                  setErrorMsg(
+                    err instanceof Error ? err.message : 'No se pudo desvincular.',
+                  ),
+              },
+            );
+          }}
+          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#5d605f] hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+        >
+          <Unlink size={12} />
+          Desvincular de esta serie
+        </button>
+        {errorMsg && (
+          <p role="alert" className="w-full text-xs text-red-600">
+            {errorMsg}
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  const candidateSeries = (recurringData?.items ?? []).filter(
+    (s) =>
+      (s.status === 'active' || s.status === 'overdue' || s.status === 'suggested') &&
+      s.direction === transaction.credit_debit_indicator,
+  );
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#e8f5ee] px-3.5 py-2 text-xs font-bold text-[#1a6b3c] transition-colors hover:bg-[#d8efe2]"
+        >
+          <PlusCircle size={13} />
+          Marcar como recurrente
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setErrorMsg(null);
+            setLinking((v) => !v);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333] transition-colors hover:bg-[#edeeed]"
+        >
+          <Link2 size={13} />
+          Vincular a serie existente
+        </button>
+      </div>
+
+      {linking && (
+        <div className="rounded-xl border border-[#e5e7eb] bg-white p-3 space-y-2">
+          <p className="text-xs font-semibold text-[#303333]">
+            Selecciona una serie existente
+          </p>
+          {loadingSeries ? (
+            <p className="text-xs text-[#5d605f]">Cargando series…</p>
+          ) : candidateSeries.length === 0 ? (
+            <p className="text-xs text-[#5d605f]">
+              No hay series activas del mismo tipo. Puedes crear una nueva arriba.
+            </p>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={selectedChargeId}
+                onChange={(e) => setSelectedChargeId(e.target.value)}
+                className="min-w-[200px] flex-1 rounded-lg border border-[#d0d1d0] bg-[#faf9f8] px-2.5 py-1.5 text-xs text-[#303333]"
+              >
+                <option value="">Elige una serie…</option>
+                {candidateSeries.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.display_name} ({formatAmountText(s.amount, s.currency)} ·{' '}
+                    {periodicityLabel(s.periodicity)})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={!selectedChargeId || actions.linkOccurrence.isPending}
+                onClick={() => {
+                  setErrorMsg(null);
+                  actions.linkOccurrence.mutate(
+                    { chargeId: selectedChargeId, transactionId: transaction.id },
+                    {
+                      onSuccess: () => {
+                        setLinking(false);
+                        setSelectedChargeId('');
+                        onDone('Movimiento vinculado a la serie recurrente');
+                      },
+                      onError: (err) =>
+                        setErrorMsg(
+                          err instanceof Error ? err.message : 'No se pudo vincular.',
+                        ),
+                    },
+                  );
+                }}
+                className="rounded-lg bg-[#0060ad] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                Vincular
+              </button>
+            </div>
+          )}
+          {errorMsg && (
+            <p role="alert" className="text-xs text-red-600">
+              {errorMsg}
+            </p>
+          )}
+        </div>
+      )}
+
+      {creating && (
+        <RecurringCreateModal
+          defaultCurrency={transaction.currency}
+          initialValues={buildSeedCreateValues(transaction)}
+          onClose={() => setCreating(false)}
+          onCreated={(msg) => onDone(msg)}
+        />
+      )}
+    </div>
+  );
+}

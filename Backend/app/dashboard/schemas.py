@@ -48,6 +48,9 @@ class DashboardResponse(BaseModel):
     recent_transactions: list[TransactionResponse]
     last_synced_at: datetime | None
     upcoming_charges: list[RecurringChargeResponse] = []
+    recurring_suggested_count: int = 0
+    recurring_remaining_expenses: Decimal = Decimal("0")
+    recurring_remaining_income: Decimal = Decimal("0")
     active_goal: GoalResponse | None = None
     investments: InvestmentSummary | None = None
     net_worth: Decimal

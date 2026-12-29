@@ -104,6 +104,10 @@ async function collectScreen(page) {
       .map(normalize)
       .filter(Boolean);
 
+    const optionTexts = [...document.querySelectorAll('option')]
+      .map((el) => normalize(el.textContent ?? ''))
+      .filter(Boolean);
+
     const dataAmountDigits = [...document.querySelectorAll('[data-amount]')]
       .map((el) => normalize(el.textContent ?? ''))
       .filter((txt) => /\d/.test(txt));
@@ -115,11 +119,11 @@ async function collectScreen(page) {
         if (document.activeElement === input) return false;
         const val = input.value.trim();
         if (!val || !/\d/.test(val)) return false;
-        // Skip non-monetary inputs (dates, text search, installment counts, emails, passwords)
+        // Skip non-monetary inputs (dates, text search, integer installment counts, emails, passwords)
         const isAmountInput = input.hasAttribute('data-amount-input');
         const looksLikeMoneyField =
           isAmountInput ||
-          input.type === 'number' ||
+          (input.type === 'number' && input.step === '0.01') ||
           input.inputMode === 'decimal';
         if (!looksLikeMoneyField) return false;
         const style = getComputedStyle(input);
@@ -164,6 +168,7 @@ async function collectScreen(page) {
       svgTexts,
       titles,
       ariaLabels,
+      optionTexts,
       dataAmountDigits,
       exposedMoneyInputs,
       quantityDigits,
@@ -190,6 +195,7 @@ function scanLeaks(screenName, data) {
   checkMatches('svg', data.svgTexts);
   checkMatches('title', data.titles);
   checkMatches('aria-label', data.ariaLabels);
+  checkMatches('option', data.optionTexts);
 
   for (const digits of data.dataAmountDigits) {
     leaks.push(`${screenName} [data-amount] digits left in DOM: "${digits}"`);
@@ -373,6 +379,15 @@ try {
     }
   }
 
+  // Open "Vincular a serie existente" dropdown inside expanded transaction details if available
+  const linkSeriesBtn = page.getByRole('button', { name: 'Vincular a serie existente' }).first();
+  if ((await linkSeriesBtn.count()) > 0) {
+    await linkSeriesBtn.scrollIntoViewIfNeeded();
+    await linkSeriesBtn.click();
+    await page.waitForTimeout(350);
+    await capture(page, 'transactions:link-recurring-picker');
+  }
+
   // Open Edit category modal on the first editable transaction
   const editTxnBtn = page.locator('button[title="Editar categoría"]').first();
   if ((await editTxnBtn.count()) > 0) {
@@ -388,6 +403,78 @@ try {
     await dkkAccountTab.click();
     await waitQuiet(page);
     await capture(page, 'transactions:account-dkk');
+  }
+
+  // ── 2b. Recurring ──────────────────────────────────────────────────────────
+  await page.goto(`${base}/recurring`, { waitUntil: 'networkidle' });
+  await waitQuiet(page);
+  await capture(page, 'recurring:active-list');
+
+  // Switch to Calendar view
+  const calendarBtn = page.getByRole('button', { name: 'Calendario' }).first();
+  if ((await calendarBtn.count()) > 0) {
+    await calendarBtn.click();
+    await waitQuiet(page);
+    await capture(page, 'recurring:calendar');
+  }
+
+  // Back to List and open first detail drawer (also check Edit + Es un plazo)
+  const listBtn = page.getByRole('button', { name: 'Lista' }).first();
+  if ((await listBtn.count()) > 0) {
+    await listBtn.click();
+    await page.waitForTimeout(200);
+  }
+  const firstSeriesBtn = page.locator('main button[aria-label^="Ver detalles de "]').first();
+  if ((await firstSeriesBtn.count()) > 0) {
+    await firstSeriesBtn.click();
+    await waitQuiet(page);
+    await capture(page, 'recurring:detail-drawer');
+
+    const editSeriesBtn = page.locator('dialog[open] button', { hasText: /^Editar$/ }).first();
+    if ((await editSeriesBtn.count()) > 0) {
+      await editSeriesBtn.click();
+      await page.waitForTimeout(200);
+      await capture(page, 'recurring:detail-edit');
+      const cancelEdit = page.locator('dialog[open] button', { hasText: /^Cancelar$/ }).first();
+      if ((await cancelEdit.count()) > 0) await cancelEdit.click();
+      await page.waitForTimeout(150);
+    }
+
+    const installmentBtn = page.locator('dialog[open] button', { hasText: /Es un plazo/ }).first();
+    if ((await installmentBtn.count()) > 0) {
+      await installmentBtn.click();
+      await page.waitForTimeout(200);
+      await capture(page, 'recurring:detail-installment');
+    }
+
+    const closeDrawer = page.locator('dialog[open] button[aria-label="Cerrar panel"]').first();
+    if ((await closeDrawer.count()) > 0) await closeDrawer.click();
+    await page.waitForTimeout(200);
+  }
+
+  // Check Por revisar & Archivo tabs
+  const suggestedTab = page.locator('main button', { hasText: /Por revisar/ }).first();
+  if ((await suggestedTab.count()) > 0) {
+    await suggestedTab.click();
+    await waitQuiet(page);
+    await capture(page, 'recurring:suggested');
+  }
+  const archiveTab = page.locator('main button', { hasText: /Archivo/ }).first();
+  if ((await archiveTab.count()) > 0) {
+    await archiveTab.click();
+    await waitQuiet(page);
+    await capture(page, 'recurring:archive');
+  }
+
+  // Check manual create modal
+  const addRecurringBtn = page.getByRole('button', { name: 'Añadir recurrente' }).first();
+  if ((await addRecurringBtn.count()) > 0) {
+    await addRecurringBtn.click();
+    await page.waitForTimeout(200);
+    await capture(page, 'recurring:create-modal');
+    const closeCreate = page.locator('dialog[open] button[aria-label="Cerrar modal"]').first();
+    if ((await closeCreate.count()) > 0) await closeCreate.click();
+    await page.waitForTimeout(200);
   }
 
   // ── 3. Budgets ─────────────────────────────────────────────────────────────

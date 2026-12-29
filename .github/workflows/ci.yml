@@ -162,7 +162,7 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build --target prod -t wallo-backend-test Backend
-      - run: docker run --rm --network none wallo-backend-test sh -c 'test "$(id -u)" != 0 && test -w data/models && touch data/models/check'
+      - run: docker run --rm --network none wallo-backend-test sh -c 'test "$(id -u)" != 0 && test ! -w /app'
       - name: Check HTTPS redirects with development proxy trust
         run: |
           docker build -t wallo-nginx-test nginx

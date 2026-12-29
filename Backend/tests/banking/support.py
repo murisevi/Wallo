@@ -18,7 +18,7 @@ from app.transactions.models import Transaction
 Sessions = async_sessionmaker[AsyncSession]
 
 JTI = "test-session-jti"
-FIRST_DAY = date(2026, 1, 15)
+FIRST_DAY = date.today() - timedelta(days=95)
 
 
 def make_bank() -> Any:

@@ -14,7 +14,7 @@ NON_SPENDING_CATEGORIES: frozenset[str] = frozenset(
 )
 
 DEFAULT_CATEGORIES: list[dict] = [
-    # --- GASTOS (15) -------------------------------------------------------
+    # --- GASTOS (17) -------------------------------------------------------
     {
         "name": "Alimentación",
         "icon": "shopping-cart",
@@ -28,6 +28,7 @@ DEFAULT_CATEGORIES: list[dict] = [
         "type": "expense",
     },
     {"name": "Transporte", "icon": "car", "color": "#3B82F6", "type": "expense"},
+    {"name": "Viajes", "icon": "plane", "color": "#0284C7", "type": "expense"},
     {"name": "Vivienda", "icon": "home", "color": "#8B5CF6", "type": "expense"},
     {"name": "Suministros", "icon": "zap", "color": "#EAB308", "type": "expense"},
     {"name": "Salud", "icon": "heart-pulse", "color": "#EF4444", "type": "expense"},
@@ -47,6 +48,12 @@ DEFAULT_CATEGORIES: list[dict] = [
         "name": "Inversión",
         "icon": "trending-up",
         "color": "#0F766E",
+        "type": "expense",
+    },
+    {
+        "name": "Pagos a personas",
+        "icon": "users",
+        "color": "#0891B2",
         "type": "expense",
     },
     {

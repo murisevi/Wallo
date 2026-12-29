@@ -36,6 +36,7 @@ APP_SECRETS = {
     "JWT_SECRET_KEY",
     "ENABLE_BANKING_APP_ID",
     "INVESTMENTS_ENCRYPTION_KEY",
+    "MERCHANT_MODEL_API_KEY",
     "TIINGO_API_TOKEN",
 }
 OTHER_SECRETS = {"DEV_POSTGRES_PASSWORD", "PGADMIN_DEFAULT_PASSWORD"}
@@ -622,16 +623,14 @@ class ImageInputTests(unittest.TestCase):
             and path.endswith(".py")
         ]
         needed += ["requirements.txt", "constraints.txt", "alembic.ini"]
-        needed += ["alembic/script.py.mako", "data/training_data.csv"]
-        # Los datos de ML siguen entrando (T3.3 aplazada).
-        needed += ["data/models/base_model.joblib"]
+        needed += ["alembic/script.py.mako"]
         for path in needed:
             self.assertFalse(docker_ignores(ignore, path), path)
         for path in (
             ".env", ".env.local", "app/.env", "app/.env.prod", "keys/private.pem",
             "app/x.pem", "app/keys/a.txt", "scripts/tls.key", "scripts/init_db_roles.sql",
             "scripts/copy.dump", "app/debug.log", "data/diagnostico_x.csv",
-            "data/models/diagnostico_x.csv", "data/export.csv", "backups/a.age",
+            "data/models/model.joblib", "data/export.csv", "backups/a.age",
             "exports/a.csv", "tests/conftest.py", ".venv/bin/python", "note.txt",
             "app/__pycache__/main.cpython-312.pyc", "docs/plan.md",
         ):  # fmt: skip
@@ -668,7 +667,7 @@ class ImageInputTests(unittest.TestCase):
         self.assertEqual(
             sources,
             {"requirements.txt", "constraints.txt", "alembic.ini"}
-            | {"alembic", "app", "scripts", "data"},
+            | {"alembic", "app", "scripts"},
         )
 
     def test_watch_only_syncs_what_the_images_contain(self) -> None:

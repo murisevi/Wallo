@@ -65,7 +65,6 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
             <CategoryBadge
               name={transaction.category.name}
               color={transaction.category.color}
-              confidence={transaction.confidence_score}
               method={transaction.categorization_method}
             />
           ) : transaction.category_name ? (
@@ -76,7 +75,6 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
             <CategoryBadge
               name={`Sugerida: ${transaction.suggested_category.name}`}
               color={transaction.suggested_category.color}
-              confidence={transaction.suggested_confidence_score}
               method={transaction.suggested_categorization_method}
             />
           ) : transaction.suggested_category_name ? (

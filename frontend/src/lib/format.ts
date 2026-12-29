@@ -72,6 +72,13 @@ export function relativeTime(iso: string | null): string {
   return days === 1 ? 'Hace 1 día' : `Hace ${days} días`;
 }
 
+/** Parse an ISO calendar date (`YYYY-MM-DD`) in local time without UTC day shift. */
+export function parseLocalDate(isoDate: string): Date {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(isoDate);
+  if (!match) return new Date(isoDate);
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+}
+
 /** `value.toLocaleDateString('es-ES', options)` with a reused formatter. */
 export function formatDate(value: Date, options: Intl.DateTimeFormatOptions): string {
   const key = JSON.stringify(options);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { accountLabel, convertedLabel, formatCurrency, maskIban } from '@/lib/format';
+import { accountLabel, convertedLabel, formatCurrency, maskIban, parseLocalDate } from '@/lib/format';
 
 /** Intl separates the amount and the currency with a non-breaking space. */
 const plain = (text: string | null) => text?.replace(/\u00a0/g, ' ');
@@ -37,4 +37,11 @@ it('masks full IBANs and preserves already-masked dashboard IBANs', () => {
   assert.equal(maskIban('**** 1234'), '**** 1234');
   assert.equal(maskIban('   '), '—');
   assert.equal(maskIban(null), '—');
+});
+
+it('parses YYYY-MM-DD in local time without UTC shift', () => {
+  const parsed = parseLocalDate('2026-05-01');
+  assert.equal(parsed.getFullYear(), 2026);
+  assert.equal(parsed.getMonth(), 4);
+  assert.equal(parsed.getDate(), 1);
 });

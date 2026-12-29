@@ -37,7 +37,7 @@ from app.core.cache import cached_response, invalidate_key
 from app.dependencies import get_db, get_redis
 from app.main import app
 from app.recurring_charges.models import RecurringCharge
-from app.recurring_charges.service import detect_and_upsert, get_upcoming
+from app.recurring_charges.service import detect_and_upsert, get_upcoming_feed
 from app.transactions.models import Transaction
 from tests.conftest import TestSessionLocal
 
@@ -522,7 +522,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
             db.add_all([acc1a, acc1b, acc2])
             await db.flush()
 
-            base = date(2025, 1, 15)
+            base = date.today() - timedelta(days=120)
             # Exclusive recurring charge ONLY on Connection A (with formula payload!)
             for i in range(4):
                 db.add(
@@ -566,7 +566,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
                     status="BOOK",
                 )
             )
-            # Dismissed charge on User 1 (must stay dismissed, not deleted)
+            # Rejected charge on User 1 (must stay rejected, not deleted)
             db.add(
                 RecurringCharge(
                     user_id=u1_id,
@@ -575,7 +575,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
                     amount=Decimal("5.00"),
                     currency="EUR",
                     periodicity="MONTHLY",
-                    status="dismissed",
+                    status="rejected",
                     occurrence_count=3,
                     next_predicted_date=base + timedelta(days=120),
                     last_seen_date=base + timedelta(days=90),
@@ -601,7 +601,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
 
         # Verify both exclusive & shared recurring charges exist before disconnect
         async with TestSessionLocal() as db:
-            upcoming_before = await get_upcoming(db, u1_id)
+            upcoming_before = (await get_upcoming_feed(db, u1_id)).items
             names_before = {c.display_name.upper() for c in upcoming_before}
             assert any("GYM" in k for k in names_before)
             assert any("NETFLIX" in k for k in names_before)
@@ -652,7 +652,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
 
         # 4. Exclusive recurring charge removed, shared & dismissed preserved!
         async with TestSessionLocal() as db:
-            upcoming_after = await get_upcoming(db, u1_id)
+            upcoming_after = (await get_upcoming_feed(db, u1_id)).items
             names_after = {c.display_name.upper() for c in upcoming_after}
             assert not any("GYM" in k for k in names_after)
             assert any("NETFLIX" in k for k in names_after)
@@ -664,7 +664,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
                     )
                 )
             ).one()
-            assert dismissed_row.status == "dismissed"
+            assert dismissed_row.status == "rejected"
 
         # 5. Private CSV download of preserved disconnected history works & sanitizes
         csv_resp = await client.get(
