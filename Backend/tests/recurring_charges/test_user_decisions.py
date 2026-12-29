@@ -479,6 +479,28 @@ async def test_the_rest_of_a_series_is_not_another_one(world: World) -> None:
     assert (await world.only()).id == radio.id
 
 
+async def test_payments_renamed_by_the_bank_do_not_take_their_series_along(
+    world: World,
+) -> None:
+    """Two payments in common out of five are not enough to be the same series."""
+    telecom, cloud = "TELECOM FICTICIA", "NUBE FICTICIA"
+    [_, *renamed] = await world.pay(telecom, "-60.00", monthly(2026, 1, 3, 6))
+    await world.sync(date(2026, 3, 10))
+    series = await world.only()
+    await svc.confirm(world.db, world.user_id, series.id)
+
+    for payment in renamed:
+        movement = await world.db.get_one(Transaction, payment)
+        movement.description = movement.creditor_name = cloud
+    await world.pay(cloud, "-60.00", monthly(2026, 4, 3, 6))
+    await world.sync(date(2026, 6, 10), times=2)
+
+    [same] = [row for row in await world.series() if row.id == series.id]
+    assert (same.merchant_key, same.display_name) == (telecom, series.display_name)
+    [other] = [row for row in await world.series() if row.id != series.id]
+    assert (other.merchant_key, other.occurrence_count) == (cloud, 3)
+
+
 # ---------------------------------------------------------------------------
 # Unlinking
 # ---------------------------------------------------------------------------
