@@ -294,6 +294,19 @@ async def test_a_series_does_not_merge_into_one_out_of_use(world: World) -> None
     assert error.value.status_code == 409
 
 
+async def test_a_reactivated_series_is_no_longer_merged(world: World) -> None:
+    await world.pay("NUBE FICTICIA", "-5.00", monthly(2026, 1, 3, 3))
+    await world.pay(STREAM, "-12.00", monthly(2026, 1, 3, 12))
+    await world.sync(date(2026, 3, 20))
+    cloud, stream = await world.series()
+    await svc.merge_series(world.db, world.user_id, cloud.id, stream.id)
+    await svc.resume(world.db, world.user_id, cloud.id)
+
+    [payment] = await world.pay("OTRO TEXTO DEL BANCO", "-5.00", [date(2026, 4, 3)])
+    await svc.link_transaction(world.db, world.user_id, cloud.id, payment)
+    assert await world.movements(cloud) == {payment}
+
+
 # ---------------------------------------------------------------------------
 # Creating by hand
 # ---------------------------------------------------------------------------
@@ -422,6 +435,48 @@ async def test_an_overdue_series_is_active_as_soon_as_its_payment_is_linked(
     await world.sync(date(2026, 5, 15), times=2)
     assert (series.status, series.occurrence_count) == ("active", 5)
     assert series.next_predicted_date == date(2026, 6, 5)
+
+
+async def test_a_payment_linked_by_hand_does_not_turn_the_series_into_its_merchant(
+    world: World,
+) -> None:
+    """That merchant is detected with two payments, and one of them was already here."""
+    telecom, cloud = "TELECOM FICTICIA", "NUBE FICTICIA"
+    [unlinked, *_] = await world.pay(telecom, "-60.00", monthly(2026, 3, 2, 6))
+    await world.pay(telecom, "-72.00", [date(2026, 5, 6)])
+    [linked] = await world.pay(cloud, "-77.00", [date(2026, 2, 11)])
+    await world.sync(date(2026, 5, 10))
+    series = await world.only()
+    await svc.confirm(world.db, world.user_id, series.id)
+    await svc.link_transaction(world.db, world.user_id, series.id, linked)
+    await svc.unlink_transaction(world.db, world.user_id, series.id, unlinked)
+
+    await world.pay(cloud, "-77.00", [date(2026, 5, 11)])
+    await world.sync(date(2026, 6, 2), times=2)
+
+    rows = await world.series()
+    [same] = [row for row in rows if row.id == series.id]
+    assert (same.merchant_key, same.status) == (telecom, "active")
+    assert linked in await world.movements(same)
+    for row in rows:
+        assert unlinked not in await world.movements(row)
+
+
+async def test_the_rest_of_a_series_is_not_another_one(world: World) -> None:
+    """The user linked most of the payments of a school to the series of the radio."""
+    await world.pay("RADIO FICTICIA", "-9.00", monthly(2026, 1, 3, 3))
+    await world.sync(date(2026, 3, 10))
+    radio = await world.only()
+    for payment in await world.pay(
+        "COLEGIO INVENTADO", "-15.00", monthly(2026, 1, 3, 18)
+    ):
+        await svc.link_transaction(world.db, world.user_id, radio.id, payment)
+
+    await world.pay("RADIO FICTICIA", "-9.00", monthly(2026, 4, 3, 3))
+    await world.pay("COLEGIO INVENTADO", "-15.00", monthly(2026, 4, 2, 18))
+    await world.sync(date(2026, 6, 5), times=2)
+
+    assert (await world.only()).id == radio.id
 
 
 # ---------------------------------------------------------------------------
@@ -610,6 +665,46 @@ async def test_an_edited_series_follows_a_charge_that_changes_its_day(
 
     assert len(await world.series()) == 1
     assert await world.monthly() == Decimal("30.00")
+
+
+async def test_a_payment_on_the_date_that_the_user_wrote_is_linked(
+    world: World,
+) -> None:
+    """Even with another payment a few days before."""
+    [seed] = await world.pay("ACADEMIA INVENTADA", "-50.00", [date(2026, 5, 20)])
+    Clock.now = date(2026, 5, 21)
+    academy = await svc.create_manual(
+        world.db,
+        world.user_id,
+        create("Academia", "50", date(2026, 6, 20), seed_transaction_id=seed),
+    )
+    await svc.update_charge(
+        world.db,
+        world.user_id,
+        academy.id,
+        RecurringUpdateRequest(next_predicted_date=date(2026, 5, 29)),
+    )
+    [payment] = await world.pay("ACADEMIA INVENTADA", "-50.00", [date(2026, 5, 29)])
+    await world.sync(date(2026, 5, 30), times=2)
+
+    assert await world.movements(await world.only()) == {seed, payment}
+
+
+@pytest.mark.parametrize("periodicity", ["BIMONTHLY", "QUARTERLY"])
+async def test_an_edited_periodicity_stays(world: World, periodicity: str) -> None:
+    await world.pay(STREAM, "-40.00", monthly(2026, 1, 4, 5))
+    await world.sync(date(2026, 4, 10))
+    series = await world.only()
+    await svc.update_charge(
+        world.db,
+        world.user_id,
+        series.id,
+        RecurringUpdateRequest.model_validate({"periodicity": periodicity}),
+    )
+    await world.pay(STREAM, "-40.00", [date(2026, 5, 5)])
+    await world.sync(date(2026, 5, 10), times=2)
+
+    assert (await world.only()).periodicity == periodicity
 
 
 # ---------------------------------------------------------------------------
@@ -962,6 +1057,39 @@ async def test_late_payments_bring_back_a_series_that_seemed_over(
     assert (series.end_reason, series.ended_at) == (None, None)
 
 
+async def test_a_payment_of_the_day_of_the_pause_does_not_end_it(world: World) -> None:
+    await world.pay(STREAM, "-30.00", monthly(2026, 1, 3, 10))
+    await world.sync(date(2026, 4, 10))
+    series = await world.only()
+    await svc.pause(world.db, world.user_id, series.id)
+
+    await world.pay(STREAM, "-30.00", [date(2026, 4, 10)])
+    await world.sync(date(2026, 4, 11))
+    assert (await world.only()).status == "paused"
+
+
+async def test_a_rejected_series_comes_back_when_another_one_has_its_key(
+    world: World,
+) -> None:
+    gone = await world.pay(STREAM, "-9.00", monthly(2026, 1, 3, 5))
+    await world.sync(date(2026, 3, 10))
+    old = await world.only()
+    await svc.dismiss(world.db, world.user_id, old.id)
+    # The bank no longer sends the old payments.
+    await world.db.execute(
+        delete(RecurringOccurrence).where(RecurringOccurrence.transaction_id.in_(gone))
+    )
+    await world.db.execute(delete(Transaction).where(Transaction.id.in_(gone)))
+    await world.pay(STREAM, "-60.00", monthly(2026, 4, 6, 17))
+    await world.sync(date(2026, 9, 20))
+    [first, second] = await world.series()
+    assert first.series_key == second.series_key
+
+    await svc.resume(world.db, world.user_id, old.id)
+    [first, second] = await world.series()
+    assert first.series_key != second.series_key
+
+
 # ---------------------------------------------------------------------------
 # Suggestions
 # ---------------------------------------------------------------------------
@@ -1057,6 +1185,25 @@ async def test_a_manual_series_does_not_leave_with_its_bank(world: World) -> Non
 
     assert (await world.only()).status == "active"
     assert await world.monthly() == Decimal("30.00")
+
+
+async def test_a_series_of_another_bank_does_not_take_a_suspended_one(
+    world: World,
+) -> None:
+    """Both were charged during the same months, so they are two contracts."""
+    insurance = "SEGUROS INVENTADOS"
+    await world.pay(insurance, "-40.00", monthly(2026, 1, 4, 5))
+    await world.sync(date(2026, 4, 10))
+    old = await world.only()
+    _bank, other = await world.add_bank()
+    world.bank.status = "disconnected"
+    await world.db.flush()
+    await world.pay(insurance, "-42.00", monthly(2026, 1, 4, 20), account=other)
+    await world.sync(date(2026, 4, 25), times=2)
+
+    suspended, active = await world.series()
+    assert (suspended.id, suspended.status) == (old.id, "suspended")
+    assert (suspended.amount, active.amount) == (Decimal("40.00"), Decimal("42.00"))
 
 
 # ---------------------------------------------------------------------------

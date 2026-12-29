@@ -217,16 +217,25 @@ class Matcher:
 
     def _shared_payments(self) -> list[tuple[int, RecurringCharge]]:
         """Pairs with payments in common, the ones that share more of them first."""
+        by_hand = {
+            link.occurrence.transaction_id
+            for links in self.ledger.links.values()
+            for link in links
+            if link.occurrence.match_method != "auto"
+        }
         found: list[tuple[int, bool, int, RecurringCharge]] = []
         for index, d in enumerate(self.detected):
             owners: Counter[uuid.UUID] = Counter()
-            for transaction_id in d.transaction_ids:
-                owner = self.ledger.owner.get(uuid.UUID(transaction_id))
-                if owner is not None:
+            for transaction_id in map(uuid.UUID, d.transaction_ids):
+                owner = self.ledger.owner.get(transaction_id)
+                # What the user linked does not make another merchant the same one.
+                if owner is not None and (
+                    transaction_id not in by_hand or self._same_payee(owner, d)
+                ):
                     owners[owner.id] += 1
             for charge_id, shared in owners.items():
                 rc = self.ledger.by_id[charge_id]
-                # One payment linked by hand does not make another merchant the same.
+                # A few payments in common do not make another merchant the same.
                 if rc.direction == d.direction and (
                     self._same_payee(rc, d) or shared * 2 >= len(d.transaction_ids)
                 ):
