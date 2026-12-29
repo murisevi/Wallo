@@ -201,6 +201,11 @@ class Settings(BaseSettings):
     # ── Redis (optional for MVP) ──────────────────────────────────────────────
     redis_url: str = "redis://localhost:6379/0"
 
+    # ── Categories ────────────────────────────────────────────────────────────
+    # Anthropic API key to ask what a shop sells. Optional: without it, nothing is
+    # sent and the shops that Wallo does not know stay without a category.
+    merchant_model_api_key: str = ""
+
     # ── Investments (Interactive Brokers) ─────────────────────────────────────
     # Fernet key that encrypts the users' Flex tokens. Connecting needs it.
     investments_encryption_key: str = ""
@@ -350,6 +355,8 @@ class Settings(BaseSettings):
             violations.append("EXCHANGE_RATES_MODE must be 'demo'")
         if self.tiingo_api_token:
             violations.append("TIINGO_API_TOKEN must be empty in isolated demo")
+        if self.merchant_model_api_key:
+            violations.append("MERCHANT_MODEL_API_KEY must be empty in isolated demo")
         if self.banking_auto_sync:
             violations.append("BANKING_AUTO_SYNC must be false in isolated demo")
         if violations:

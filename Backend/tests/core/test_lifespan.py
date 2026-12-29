@@ -40,6 +40,8 @@ async def test_banking_maintenance_runs_without_a_provider(
         ),
         patch("app.banking.sync.run_banking_maintenance", maintenance),
         patch("app.banking.sync.run_daily_syncs", daily),
+        patch("app.categories.merchant_profiles.run_merchant_profiles", AsyncMock()),
+        patch("app.categories.quality.run_quality_checks", AsyncMock()),
         patch("app.exchange_rates.service.run_rate_updates", AsyncMock()),
         patch("app.database.AsyncSessionLocal", session_factory),
         patch(

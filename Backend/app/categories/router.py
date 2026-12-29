@@ -1,10 +1,8 @@
-"""Categories API router — CRUD for categories + active-learning correction endpoint."""
+"""Categories API router — categories, corrections and suggestions."""
 
 from __future__ import annotations
 
-import asyncio
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import APIRouter, HTTPException, status
 
@@ -16,13 +14,11 @@ from app.categories.schemas import (
     CategoryCorrectionResponse,
     CategoryCreate,
     CategoryResponse,
-    RecategorizeResponse,
+    UnconfirmedMerchant,
 )
+from app.categories.unconfirmed import list_unconfirmed
 from app.core.cache import commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
-
-# One-thread executor so training never blocks the event loop
-_retrain_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="retrain")
 
 router = APIRouter(prefix="/categories", tags=["categories"])
 
@@ -65,7 +61,7 @@ async def correct_transaction_category(
     db: DbSession,
     redis: RedisClient,
 ) -> CategoryCorrectionResponse:
-    """Correct the category for a transaction (active-learning feedback loop).
+    """Correct the category for a transaction.
 
     Records a CategoryCorrection and updates the merchant mapping so the same
     merchant is auto-categorised on subsequent syncs.
@@ -92,6 +88,15 @@ async def correct_transaction_category(
     return response
 
 
+@router.get("/unconfirmed", response_model=list[UnconfirmedMerchant])
+async def list_unconfirmed_merchants(
+    current_user: CurrentUser,
+    db: DbSession,
+) -> list[UnconfirmedMerchant]:
+    """Shops whose category only the user can tell, the most repeated first."""
+    return await list_unconfirmed(db, current_user.id)
+
+
 @router.post("/suggestions/accept", response_model=AcceptSuggestionsResponse)
 async def accept_category_suggestions(
     data: AcceptSuggestionsRequest,
@@ -99,52 +104,14 @@ async def accept_category_suggestions(
     db: DbSession,
     redis: RedisClient,
 ) -> AcceptSuggestionsResponse:
-    """Accept suggested categories in bulk via the active-learning path."""
+    """Accept the suggestions that the user saw, as if each were a correction.
+
+    One that is no longer the same is skipped, because the user has not seen it.
+    """
     summary = await service.accept_suggestions(
         db=db,
         user_id=current_user.id,
-        transaction_ids=data.transaction_ids,
+        seen={each.transaction_id: each.category_id for each in data.suggestions},
     )
     await commit_and_invalidate_dashboard(db, redis, current_user.id)
     return AcceptSuggestionsResponse(**summary)
-
-
-@router.post("/recategorize", response_model=RecategorizeResponse)
-async def recategorize_transactions(
-    current_user: CurrentUser,
-    db: DbSession,
-    redis: RedisClient,
-) -> RecategorizeResponse:
-    """Re-run the categorization cascade on all non-manually-corrected transactions.
-
-    Skips any transaction where ``is_manually_corrected=True`` to preserve
-    user corrections used as active-learning training data.
-    """
-    summary = await service.recategorize_all_transactions(
-        db=db, user_id=current_user.id
-    )
-    await commit_and_invalidate_dashboard(db, redis, current_user.id)
-    return RecategorizeResponse(**summary)
-
-
-@router.post(
-    "/admin/retrain",
-    include_in_schema=False,  # hidden from public OpenAPI docs
-    status_code=status.HTTP_200_OK,
-)
-async def trigger_retrain(
-    current_user: CurrentUser,
-) -> dict:
-    """Manually trigger ML model retraining (MVP admin endpoint).
-
-    Runs the CPU-bound training in a thread pool so the async event loop
-    is never blocked.  Returns the training metrics when complete.
-
-    This endpoint is intentionally excluded from the public OpenAPI schema.
-    Replace with a Celery task when Celery is configured.
-    """
-    from app.categories.tasks import retrain_model
-
-    loop = asyncio.get_running_loop()
-    metrics: dict = await loop.run_in_executor(_retrain_executor, retrain_model)
-    return {"status": "ok", "metrics": metrics}

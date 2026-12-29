@@ -15,11 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
-from app.categories.text_cleaner import clean_bank_description, extract_merchant_key
 from app.core.logging_utils import opaque_ref
 from app.recurring_charges.detector import DetectedCharge, detect_recurring
 from app.recurring_charges.models import RecurringCharge
 from app.recurring_charges.schemas import RecurringChargeResponse
+from app.recurring_charges.text_cleaner import (
+    clean_bank_description,
+    extract_merchant_key,
+)
 from app.transactions.models import Transaction
 
 logger = logging.getLogger(__name__)

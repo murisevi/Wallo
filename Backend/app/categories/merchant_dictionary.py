@@ -1,6 +1,6 @@
 """Static merchant-to-category dictionary for Spanish bank transactions.
 
-Keys are uppercase substrings as they appear after clean_bank_description().
+Keys are uppercase words of a name returned by merchant_name.clean_name().
 Matching uses word-boundary regex so short keys like "DIA", "BP", "HM" are
 protected against false positives (e.g. "DIGI" does not match "DIGITAL OCEAN").
 Lookup tries the longest key first so "UBER EATS" wins over "UBER".
@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 # ── Known merchants organised by category ─────────────────────────────────────
-# Keys: uppercase, as returned by clean_bank_description().
+# Keys: uppercase, as returned by merchant_name.clean_name().
 # Values: exact category name matching seed.py DEFAULT_CATEGORIES.
 # Longest key always wins — do NOT move keys without understanding the order.
 
@@ -54,7 +54,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "PRIMAPRIX": "Alimentación",
     "COSTCO": "Alimentación",
     "MARKET": "Alimentación",
-    "CASH": "Alimentación",
     "DIA": "Alimentación",          # short — word boundary essential
     "CARNICERIA": "Alimentación",
     "PANADERIA": "Alimentación",
@@ -118,24 +117,17 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "METRO BILBAO": "Transporte",
     "SABA APARCAMIENTO": "Transporte",
     "INDIGO PARK": "Transporte",
-    "WIZZ AIR": "Transporte",
     "REPSOL GAS": "Transporte",     # before REPSOL (longer key wins)
     "BLABLACAR": "Transporte",
     "PETRONOR": "Transporte",
     "GASOLINERA": "Transporte",
     "AUTOPISTA": "Transporte",
     "AUTOLAVADO": "Transporte",
-    "WIZZAIR": "Transporte",
     "RODALIES": "Transporte",
     "VOLTERRA": "Transporte",
-    "RYANAIR": "Transporte",
-    "VUELING": "Transporte",
-    "EASYJET": "Transporte",
-    "VOLOTEA": "Transporte",
     "PLENOIL": "Transporte",
     "CAMPSA": "Transporte",
     "CABIFY": "Transporte",
-    "IBERIA": "Transporte",
     "RENFE": "Transporte",
     "REPSOL": "Transporte",
     "CEPSA": "Transporte",
@@ -155,6 +147,24 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "PEAJE": "Transporte",
     "PARKING": "Transporte",
 
+    # ── Viajes ────────────────────────────────────────────────────────────────
+    "ATRAPALO": "Viajes",
+    "NH HOTELES": "Viajes",
+    "PARADORES": "Viajes",
+    "WIZZ AIR": "Viajes",
+    "VUELING": "Viajes",
+    "EASYJET": "Viajes",
+    "VOLOTEA": "Viajes",
+    "RYANAIR": "Viajes",
+    "WIZZAIR": "Viajes",
+    "TRIVAGO": "Viajes",
+    "BARCELO": "Viajes",
+    "BOOKING": "Viajes",
+    "CAMPING": "Viajes",
+    "IBERIA": "Viajes",
+    "AIRBNB": "Viajes",
+    "MELIA": "Viajes",
+
     # ── Vivienda ──────────────────────────────────────────────────────────────
     "LEROY MERLIN": "Vivienda",
     "BRICOMART": "Vivienda",
@@ -163,8 +173,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "HABITACLIA": "Vivienda",
     "FOTOCASA": "Vivienda",
     "BAUHAUS": "Vivienda",
-    "AIRBNB": "Vivienda",
-    "BOOKING": "Vivienda",
     "IKEA": "Vivienda",
     "AKI": "Vivienda",
 
@@ -231,7 +239,7 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "PORTAVENTURA": "Ocio",
     "EPIC GAMES": "Ocio",
     "TICKETMASTER": "Ocio",
-    "ENTRADAS COM": "Ocio",
+    "ENTRADAS": "Ocio",
     "INTERSPORT": "Ocio",
     "SPORT ZONE": "Ocio",
     "BASICFIT": "Ocio",
@@ -241,7 +249,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "KINEPOLIS": "Ocio",
     "VUE CINE": "Ocio",
     "DECATHLON": "Ocio",
-    "ATRAPALO": "Ocio",
     "CIVITATIS": "Ocio",
     "ALTAFIT": "Ocio",
     "AREAFIT": "Ocio",
@@ -252,17 +259,9 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "PLAYSTATION": "Ocio",
     "NINTENDO": "Ocio",
     "GIMNASIO": "Ocio",
-    "PARADORES": "Ocio",
-    "NH HOTELES": "Ocio",
-    "BARCELO": "Ocio",
-    "MELIA": "Ocio",
-    "TRIVAGO": "Ocio",
-    "CAMPING": "Ocio",
     "MUSEO": "Ocio",
     "CINES": "Ocio",
     "XBOX": "Ocio",
-    "FLYING TIGER": "Ocio",
-    "NORMAL": "Ocio",
 
     # ── Ropa ──────────────────────────────────────────────────────────────────
     "PULL AND BEAR": "Ropa",
@@ -388,15 +387,16 @@ KNOWN_MERCHANTS: dict[str, str] = {
 
     # ── Otros gastos ──────────────────────────────────────────────────────────
     "AGENCIA TRIBUTARIA": "Otros gastos",
-    "APPLE COM BILL": "Otros gastos",
+    "APPLE BILL": "Otros gastos",
     "APPLE STORE": "Otros gastos",
     "EL CORTE INGLES": "Otros gastos",
     "CORTE INGLES": "Otros gastos",
+    "FLYING TIGER": "Otros gastos",
+    "NORMAL": "Otros gastos",
     "PCCOMPONENTES": "Otros gastos",
     "MEDIAMARKT": "Otros gastos",
     "ALIEXPRESS": "Otros gastos",
     "AMAZON": "Otros gastos",
-    "PAYPAL": "Otros gastos",
     "HACIENDA": "Otros gastos",
     "NOTARIA": "Otros gastos",
     "NOTARIO": "Otros gastos",
@@ -442,12 +442,13 @@ def match_known_merchant(
     substrings ("UBER").  Uses word-boundary matching to avoid false positives.
 
     Args:
-        cleaned_description: Output of clean_bank_description() — uppercase ASCII.
+        cleaned_description: Output of merchant_name.clean_name().
 
     Returns:
         ``(category_name, 0.90)`` on a match, ``None`` otherwise.
     """
+    text = re.sub(r"[-.]", " ", cleaned_description)
     for key in _SORTED_KEYS:
-        if _word_match(cleaned_description, key):
+        if _word_match(text, key):
             return KNOWN_MERCHANTS[key], 0.90
     return None

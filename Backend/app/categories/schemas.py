@@ -45,41 +45,29 @@ class CategoryCorrectionResponse(BaseModel):
     also_updated: int
 
 
+class UnconfirmedMerchant(BaseModel):
+    """A shop without a category."""
+
+    # One of its movements. Correcting it settles all of them.
+    transaction_id: uuid.UUID
+    name: str
+    movements: int
+    suggested_category: CategoryResponse | None
+
+
+class SeenSuggestion(BaseModel):
+    """What the user saw next to the button that confirms it."""
+
+    transaction_id: uuid.UUID
+    category_id: uuid.UUID
+
+
 class AcceptSuggestionsRequest(BaseModel):
-    transaction_ids: list[uuid.UUID] = Field(..., min_length=1, max_length=100)
+    suggestions: list[SeenSuggestion] = Field(..., min_length=1, max_length=100)
 
 
 class AcceptSuggestionsResponse(BaseModel):
     accepted: int
+    # Decided meanwhile, or with another suggestion now.
     skipped: int
     also_updated: int
-
-
-# ── Categorisation Stats ──────────────────────────────────────────────────
-
-
-class CategorizationStatsResponse(BaseModel):
-    total_transactions: int
-    auto_categorized: int
-    manually_corrected: int
-    uncategorized: int
-    merchant_map_coverage: float  # 0.0 - 1.0
-    model_accuracy: float | None
-
-
-# ── Recategorize ──────────────────────────────────────────────────────────
-
-
-class RecategorizeResponse(BaseModel):
-    """Summary returned by the bulk recategorization endpoint."""
-
-    total: int
-    rule_based: int = 0
-    merchant_map: int
-    mcc: int = 0
-    global_dict: int = 0
-    keyword_rule: int = 0
-    keyword_suggested: int = 0
-    ml_auto: int
-    ml_suggested: int
-    uncategorized: int

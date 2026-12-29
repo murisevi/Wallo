@@ -16,9 +16,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.banking.models import BankAccount, BankConnection
-from app.categories.models import Category
+from app.categories.models import Category, CategoryCorrection
 from app.categories.schemas import CategoryResponse
-from app.categories.service import categorize_batch
+from app.categories.service import categorize_batch, read_merchant
 from app.core.logging_utils import opaque_ref
 from app.exchange_rates.service import converted
 from app.transactions.models import Transaction
@@ -93,6 +93,7 @@ def _transaction_response(
     resp.transfer = transfer
     resp.account_iban = iban
     resp.amount_eur = amount_eur
+    resp.has_merchant = bool(read_merchant(txn).key)
     if category is not None:
         resp.category_name = category.name
         resp.category_icon = category.icon
@@ -426,15 +427,17 @@ async def update_transaction_category(
     transaction_id: uuid.UUID,
     data: TransactionCategoryUpdate,
 ) -> TransactionResponse:
-    """Assign or clear the category for a single transaction.
+    """Assign or clear the category for a single transaction, and no other.
 
-    Validates that the requested category exists and belongs to the user or
-    is a system category (user_id IS NULL).
+    Unlike a correction, it teaches nothing about the merchant. Validates that the
+    requested category exists and belongs to the user or is a system category
+    (user_id IS NULL).
     """
     # Fetch the transaction owned by this user
-    txn_stmt = select(Transaction).where(
-        Transaction.id == transaction_id,
-        Transaction.user_id == user_id,
+    txn_stmt = (
+        select(Transaction)
+        .where(Transaction.id == transaction_id, Transaction.user_id == user_id)
+        .with_for_update()  # The background task must not write at the same time
     )
     txn = (await db.execute(txn_stmt)).scalar_one_or_none()
     if txn is None:
@@ -443,6 +446,17 @@ async def update_transaction_category(
             detail="Transaction not found",
         )
 
+    correction = CategoryCorrection(
+        user_id=user_id,
+        transaction_id=txn.id,
+        original_description=txn.description or "",
+        merchant_key=read_merchant(txn).key or None,
+        amount=txn.amount,
+        predicted_category_id=txn.category_id or txn.suggested_category_id,
+        previous_method=txn.categorization_method,
+        corrected_category_id=data.category_id,
+        is_one_off=True,
+    )
     if data.category_id is not None:
         # Validate category exists and is accessible by this user
         cat_stmt = select(Category).where(
@@ -463,6 +477,9 @@ async def update_transaction_category(
         txn.confidence_score = 0.0
         txn.categorization_method = None
         category = None
+    # Clearing it is also a decision, which nothing automatic can change.
+    txn.is_manually_corrected = True
+    db.add(correction)
     txn.suggested_category_id = None
     txn.suggested_confidence_score = None
     txn.suggested_categorization_method = None

@@ -81,6 +81,14 @@ export const queries = {
       queryFn: ({ signal }) => transfersApi.getCandidates(transactionId, { signal }),
     }),
 
+  /** Under "transactions", for the same reason. */
+  unconfirmedMerchants: () =>
+    queryOptions({
+      queryKey: ['transactions', 'unconfirmed'],
+      queryFn: ({ signal }) => categoryApi.getUnconfirmed({ signal }),
+      staleTime: MINUTE_MS,
+    }),
+
   categories: () =>
     queryOptions({
       queryKey: ['categories'],

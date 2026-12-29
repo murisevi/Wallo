@@ -45,6 +45,7 @@ def test_isolated_demo_rejects_external_provider_before_connecting() -> None:
         {"ibkr_flex_environment": "production"},
         {"exchange_rates_mode": "ecb"},
         {"tiingo_api_token": "real-looking-token"},
+        {"merchant_model_api_key": "real-looking-key"},
         {"banking_auto_sync": True},
     ]
     base_kwargs = {

@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 # At INFO/DEBUG, HTTP and DB driver loggers can emit URLs, tokens, or SQL params.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+# At DEBUG, the client of the model writes the names of the shops.
+logging.getLogger("anthropic").setLevel(logging.WARNING)
+logging.getLogger("httpx2").setLevel(logging.WARNING)
+logging.getLogger("httpcore2").setLevel(logging.WARNING)
 logging.getLogger("aiosqlite").setLevel(logging.WARNING)
 logging.getLogger("asyncpg").setLevel(logging.WARNING)
 logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
@@ -39,6 +43,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.banking.demo import DemoEnableBankingClient
     from app.banking.exceptions import EnableBankingAuthError
     from app.banking.sync import run_banking_maintenance, run_daily_syncs
+    from app.categories.merchant_model import build_merchant_model
+    from app.categories.merchant_profiles import run_merchant_profiles
+    from app.categories.quality import run_quality_checks
     from app.categories.seed import seed_default_categories
     from app.config import settings
     from app.database import AsyncSessionLocal
@@ -66,6 +73,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     app.state.flex_client = build_flex_client()
     app.state.benchmark_provider = build_benchmark_provider()
+    merchant_model = build_merchant_model()
 
     # Seed system categories (idempotent — no-op if already present)
     async with AsyncSessionLocal() as db:
@@ -102,6 +110,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         asyncio.create_task(
             run_banking_maintenance(AsyncSessionLocal, app.state.eb_client)
         ),
+        asyncio.create_task(
+            run_merchant_profiles(AsyncSessionLocal, merchant_model, app.state.redis)
+        ),
+        asyncio.create_task(run_quality_checks(AsyncSessionLocal)),
     ]
     if app.state.eb_client is not None and settings.banking_auto_sync:
         background.append(
@@ -119,6 +131,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if getattr(app.state, "eb_client", None) is not None:
         await app.state.eb_client.close()
     await app.state.flex_client.close()
+    if merchant_model is not None:
+        await merchant_model.close()
     if app.state.benchmark_provider is not None:
         await app.state.benchmark_provider.close()
     if getattr(app.state, "redis", None) is not None:

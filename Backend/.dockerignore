@@ -7,10 +7,6 @@
 !alembic/
 !app/
 !scripts/
-# De data/, solo los datos base y el modelo entrenado, que el contenedor necesita (T3.3
-# aplazada). Los diagnósticos se escriben en la misma carpeta y se quedan fuera (T1.4).
-!data/training_data.csv
-!data/models/
 
 # Lo que nunca debe entrar, aunque esté dentro de las carpetas anteriores. Las claves las
 # monta compose en /app/keys.

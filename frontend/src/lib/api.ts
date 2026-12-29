@@ -1,5 +1,11 @@
 import type { Budget, BudgetCreate, BudgetSummary, BudgetUpdate, CopySource } from '@/types/budget';
-import type { Category, CategoryCorrectionResponse } from '@/types/categories';
+import type {
+  AcceptSuggestionsResponse,
+  Category,
+  CategoryCorrectionResponse,
+  SeenSuggestion,
+  UnconfirmedMerchant,
+} from '@/types/categories';
 import type {
   ContributionCreate,
   GoalContribution,
@@ -354,7 +360,7 @@ export const categoryApi = {
     return api.post<Category>('/categories/', data);
   },
 
-  /** Submit an active-learning correction for a transaction's category. */
+  /** Correct a movement and teach it for all those of the same merchant. */
   correctTransactionCategory(
     transactionId: string,
     categoryId: string,
@@ -365,15 +371,14 @@ export const categoryApi = {
     );
   },
 
-  /** Accept visible suggested categories through the active-learning endpoint. */
-  acceptSuggestions(transactionIds: string[]): Promise<{
-    accepted: number;
-    skipped: number;
-    also_updated: number;
-  }> {
-    return api.post('/categories/suggestions/accept', {
-      transaction_ids: transactionIds,
-    });
+  /** Shops whose category only the user can tell, the most repeated first. */
+  getUnconfirmed(options?: GetOptions): Promise<UnconfirmedMerchant[]> {
+    return api.get<UnconfirmedMerchant[]>('/categories/unconfirmed', options);
+  },
+
+  /** Accept the suggestions that the user saw, as if each were a correction. */
+  acceptSuggestions(suggestions: SeenSuggestion[]): Promise<AcceptSuggestionsResponse> {
+    return api.post('/categories/suggestions/accept', { suggestions });
   },
 };
 

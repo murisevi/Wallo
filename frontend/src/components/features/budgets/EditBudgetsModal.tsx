@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import {
-  ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, HelpCircle,
+  ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, Plane, Users, HelpCircle,
 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
 import type { Budget } from '@/types/budget';
@@ -17,6 +17,8 @@ const ICON_MAP: Record<string, React.ElementType> = {
   shirt: Shirt,
   book: BookOpen,
   repeat: Repeat,
+  plane: Plane,
+  users: Users,
 };
 
 const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
@@ -28,6 +30,8 @@ const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
   shirt:           { bg: 'bg-purple-100', icon: 'text-purple-600' },
   book:            { bg: 'bg-indigo-100', icon: 'text-indigo-600' },
   repeat:          { bg: 'bg-violet-100', icon: 'text-violet-600' },
+  plane:           { bg: 'bg-sky-100',    icon: 'text-sky-600' },
+  users:           { bg: 'bg-cyan-100',   icon: 'text-cyan-600' },
 };
 
 interface EditBudgetsModalProps {

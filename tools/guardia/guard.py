@@ -488,8 +488,8 @@ def scan_blob(
         # Archivo binario con procedencia aprobada y huella exacta -> aceptado sin texto
         if is_binary:
             return findings
-        # Si es texto (ej. statement.xml o training_data.csv), sigue el analisis de texto
-        # salvo datos aplazados T3.3 congelados por huella exacta en procedencia.json
+        # Si es texto (ej. statement.xml), sigue el analisis de texto, salvo datos
+        # aplazados que esten congelados por huella exacta en procedencia.json
         if approved_entry.get("estado") == "aplazado_t3_3":
             return findings
     else:

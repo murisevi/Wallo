@@ -1,75 +1,72 @@
 """Tests for bank description text cleaner.
 
-Covers real bank transaction description formats as seen in production data
-from Enable Banking (BBVA sandbox / Mock ASPSP).
+The formats are those of the banks. The shops and the people are invented.
 """
 
 import pytest
 
-from app.categories.text_cleaner import (
+from app.recurring_charges.text_cleaner import (
     clean_bank_description,
-    detect_transaction_type,
     extract_merchant_key,
 )
-
 
 # ── clean_bank_description ────────────────────────────────────────────────────
 
 
 class TestCleanBankDescription:
-    """Real-world bank description formats."""
+    """The formats of the banks."""
 
     @pytest.mark.parametrize(
         "raw, expected",
         [
             # ── PAGO MOVIL EN ──────────────────────────────────────────────
             (
-                "PAGO MOVIL EN MERCADONA CASIN, TOMARES ES, TARJ. :*554444",
-                "MERCADONA CASIN",
+                "PAGO MOVIL EN ZUNEXA NORTE, VILLANUBE ES, TARJ. :*554444",
+                "ZUNEXA NORTE",
             ),
             (
-                "PAGO MOVIL EN COFFE GALOS, SEVILLA ES, TARJ. :*554444",
-                "COFFE GALOS",
+                "PAGO MOVIL EN CAFE NUBIX, VILLANUBE ES, TARJ. :*554444",
+                "CAFE NUBIX",
             ),
             (
-                "PAGO MOVIL EN METRO SEVILLA, SEVILLA ES, TARJ. :*554444",
-                "METRO SEVILLA",
+                "PAGO MOVIL EN TRANVIA VILLANUBE, VILLANUBE ES, TARJ. :*554444",
+                "TRANVIA VILLANUBE",
             ),
             (
-                "PAGO MOVIL EN LIDL JUAN DE AZ, SAN JUAN DE AES, TARJ. :*554444",
-                "LIDL JUAN DE AZ",
+                "PAGO MOVIL EN ZUNEXA PLAZA DE OL, VILLA NUBE DE AES, TARJ. :*554444",
+                "ZUNEXA PLAZA DE OL",
             ),
             # ── COMPRA INTERNET EN ────────────────────────────────────────
             (
-                "COMPRA INTERNET EN AREAFIT MAIRENA, VILLAVERDE DEES, TARJ.",
-                "AREAFIT MAIRENA",
+                "COMPRA INTERNET EN GIMNASIO VELTOR, VILLANUBE DEES, TARJ.",
+                "GIMNASIO VELTOR",
             ),
             # ── COMPRA (generic) ──────────────────────────────────────────
             (
-                "COMPRA FERMENTO, Sevilla, TARJETA 5555555555554444, COMISION 0.00",
-                "FERMENTO",
+                "COMPRA TAHONIX, Villanube, TARJETA 5555555555554444, COMISION 0.00",
+                "TAHONIX",
             ),
             (
-                "COMPRA CLAUDE.AI SUBSCRIPTION, SAN FRANCISCO, TARJETA 5555555555554444",
-                "CLAUDE AI SUBSCRIPTION",
+                "COMPRA NUBIX.AI SUBSCRIPTION, PUERTO NUBE, TARJETA 5555555555554444",
+                "NUBIX AI SUBSCRIPTION",
             ),
             # ── BIZUM A FAVOR DE ─────────────────────────────────────────
             (
-                "BIZUM A FAVOR DE LAURA GOMEZ LOPEZ CONCEPTO: Sin concepto",
-                "LAURA GOMEZ LOPEZ",
+                "BIZUM A FAVOR DE ADA UNO INVENTADA CONCEPTO: Sin concepto",
+                "ADA UNO INVENTADA",
             ),
             (
-                "BIZUM A FAVOR DE Javier Torres Castro CONCEPTO: sierra nevada",
-                "JAVIER TORRES CASTRO",
+                "BIZUM A FAVOR DE Leo Dos Inventado CONCEPTO: una nube",
+                "LEO DOS INVENTADO",
             ),
             # ── BIZUM DE ─────────────────────────────────────────────────
             (
-                "BIZUM DE Carlos Perez Romero CONCEPTO b",
-                "CARLOS PEREZ ROMERO",
+                "BIZUM DE Leo Tres Inventado CONCEPTO b",
+                "LEO TRES INVENTADO",
             ),
             (
-                "BIZUM DE ELENA DEL CAMPO GARCIA CONCEPTO Pizzi",
-                "ELENA DEL CAMPO GARCIA",
+                "BIZUM DE ADA DEL CUATRO INVENTADA CONCEPTO Cosas",
+                "ADA DEL CUATRO INVENTADA",
             ),
             # ── RECIBO ───────────────────────────────────────────────────
             (
@@ -86,13 +83,13 @@ class TestCleanBankDescription:
                 "PAYPAL",
             ),
             (
-                "TRANSFERENCIA DE GARCIA NAVARRO MARIA TERESA, CONCEPTO test",
-                "GARCIA NAVARRO MARIA TERESA",
+                "TRANSFERENCIA DE INVENTADA CINCO ADA, CONCEPTO test",
+                "INVENTADA CINCO ADA",
             ),
             # ── Legacy / other formats (kept working) ──────────────────
             (
-                "COMPRA TARJ 4921*****1234 MERCADONA S.A. SEVILLA",
-                "MERCADONA SEVILLA",
+                "COMPRA TARJ 4921*****1234 ZUNEXA S.A. VILLANUBE",
+                "ZUNEXA VILLANUBE",
             ),
             (
                 "ADEUDO DIRECTO SEPA NETFLIX",
@@ -116,131 +113,51 @@ class TestCleanBankDescription:
     def test_pago_movil_no_leading_en(self) -> None:
         """The word 'EN' must not survive as the first word after cleaning."""
         result = clean_bank_description(
-            "PAGO MOVIL EN MERCADONA CASIN, TOMARES ES, TARJ. :*554444"
+            "PAGO MOVIL EN ZUNEXA NORTE, VILLANUBE ES, TARJ. :*554444"
         )
         assert not result.startswith("EN "), f"Leading 'EN' not removed: {result!r}"
 
     def test_no_city_code_es(self) -> None:
         """City + 'ES' country codes must be stripped."""
         result = clean_bank_description(
-            "PAGO MOVIL EN LIDL MAIRENA AL, MAIRENA DEL AES, TARJ. :*554444"
+            "PAGO MOVIL EN ZUNEXA NUBE AL, NUBE DEL AES, TARJ. :*554444"
         )
         assert "ES" not in result.split(), f"Country code 'ES' survived: {result!r}"
 
     def test_no_tarj_fragment(self) -> None:
         """TARJ / TARJETA fragments must be stripped."""
         result = clean_bank_description(
-            "COMPRA eDreams, Madrid, TARJETA 5555555555554444, COMISION 0.00"
+            "COMPRA zUnexa, Villanube, TARJETA 5555555555554444, COMISION 0.00"
         )
         assert "TARJ" not in result, f"TARJ fragment survived: {result!r}"
 
     def test_no_concepto(self) -> None:
         """CONCEPTO field must not appear in the cleaned output."""
-        result = clean_bank_description(
-            "BIZUM DE Carlos Perez Romero CONCEPTO comida"
-        )
+        result = clean_bank_description("BIZUM DE Leo Tres Inventado CONCEPTO comida")
         assert "CONCEPTO" not in result, f"CONCEPTO survived: {result!r}"
 
     def test_no_commission(self) -> None:
         """COMISION amounts must be stripped."""
         result = clean_bank_description(
-            "COMPRA eDreams, Madrid, TARJETA 5555555555554444, COMISION 0.00"
+            "COMPRA zUnexa, Villanube, TARJETA 5555555555554444, COMISION 0.00"
         )
         assert "COMISION" not in result, f"COMISION survived: {result!r}"
-
-
-# ── detect_transaction_type ───────────────────────────────────────────────────
-
-
-class TestDetectTransactionType:
-
-    @pytest.mark.parametrize(
-        "raw, expected_type",
-        [
-            # Bizum sent (outgoing)
-            (
-                "BIZUM A FAVOR DE LAURA GOMEZ LOPEZ CONCEPTO: Sin concepto",
-                "bizum_sent",
-            ),
-            (
-                "BIZUM A FAVOR DE Javier Torres Castro CONCEPTO: sierra nevada",
-                "bizum_sent",
-            ),
-            # Bizum received (incoming)
-            (
-                "BIZUM DE Carlos Perez Romero CONCEPTO b",
-                "bizum_received",
-            ),
-            (
-                "BIZUM DE ELENA DEL CAMPO GARCIA CONCEPTO Pizzi",
-                "bizum_received",
-            ),
-            # Card payments
-            (
-                "PAGO MOVIL EN MERCADONA CASIN, TOMARES ES, TARJ. :*554444",
-                "card_payment",
-            ),
-            (
-                "COMPRA INTERNET EN AREAFIT MAIRENA, VILLAVERDE DEES, TARJ.",
-                "card_payment",
-            ),
-            (
-                "COMPRA eDreams, Madrid, TARJETA 5555555555554444, COMISION 0.00",
-                "card_payment",
-            ),
-            (
-                "ANULACION PAGO MOVIL EN LA CAMARA, SEVILLA ES, TARJ.",
-                "card_payment",
-            ),
-            # Direct debit / recurring
-            (
-                "RECIBO PayPal Europe S.a.r.l. et Cie S.C.A",
-                "direct_debit",
-            ),
-            (
-                "ADEUDO DIRECTO SEPA NETFLIX",
-                "direct_debit",
-            ),
-            # Transfers
-            (
-                "TRANSFERENCIA INMEDIATA DE PAYPAL, CONCEPTO INSTANT TRANSFER",
-                "transfer",
-            ),
-            (
-                "TRANSFERENCIA DE GARCIA NAVARRO MARIA TERESA, CONCEPTO test",
-                "transfer",
-            ),
-            # Cash
-            (
-                "RETIRADA DE EFECTIVO EN CAJERO AUTOMATICO 0049737",
-                "cash",
-            ),
-        ],
-    )
-    def test_type_detection(self, raw: str, expected_type: str) -> None:
-        result = detect_transaction_type(raw)
-        assert result == expected_type, (
-            f"\n  raw      = {raw!r}\n"
-            f"  expected = {expected_type!r}\n"
-            f"  got      = {result!r}"
-        )
 
 
 # ── extract_merchant_key ──────────────────────────────────────────────────────
 
 
 class TestExtractMerchantKey:
-
     def test_takes_first_two_significant_words(self) -> None:
-        assert extract_merchant_key("MERCADONA MAIRENA DEL ALJARAFE") == "MERCADONA MAIRENA"
+        assert extract_merchant_key("ZUNEXA VILLANUBE DEL MONTE") == "ZUNEXA VILLANUBE"
 
     def test_skips_short_words(self) -> None:
         # "EL" and "CORTE" → "CORTE" is >2 chars, skip "EL"
-        assert extract_merchant_key("EL CORTE INGLES SEVILLA") == "CORTE INGLES"
+        assert extract_merchant_key("EL CORTE INGLES VILLANUBE") == "CORTE INGLES"
 
     def test_skips_leading_prepositions(self) -> None:
         """Residual 'EN' or 'DE' after prefix removal must be skipped."""
-        assert extract_merchant_key("EN CARREF AZNALFAR") == "CARREF AZNALFAR"
+        assert extract_merchant_key("EN ZUNEX NUBIX") == "ZUNEX NUBIX"
         assert extract_merchant_key("DE PAYPAL EUROPE") == "PAYPAL EUROPE"
 
     def test_single_word(self) -> None:
@@ -249,13 +166,13 @@ class TestExtractMerchantKey:
     def test_pago_movil_result(self) -> None:
         """Full pipeline: PAGO MOVIL EN → clean → merchant key."""
         cleaned = clean_bank_description(
-            "PAGO MOVIL EN MERCADONA CASIN, TOMARES ES, TARJ. :*554444"
+            "PAGO MOVIL EN ZUNEXA NORTE, VILLANUBE ES, TARJ. :*554444"
         )
-        assert extract_merchant_key(cleaned) == "MERCADONA CASIN"
+        assert extract_merchant_key(cleaned) == "ZUNEXA NORTE"
 
     def test_compra_result(self) -> None:
         """Full pipeline: COMPRA → clean → merchant key."""
         cleaned = clean_bank_description(
-            "COMPRA INTERNET EN AREAFIT MAIRENA, VILLAVERDE DEES, TARJ."
+            "COMPRA INTERNET EN GIMNASIO VELTOR, VILLANUBE DEES, TARJ."
         )
-        assert extract_merchant_key(cleaned) == "AREAFIT MAIRENA"
+        assert extract_merchant_key(cleaned) == "GIMNASIO VELTOR"
