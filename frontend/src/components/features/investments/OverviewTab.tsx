@@ -4,10 +4,11 @@ import { LazyNavChart } from '@/components/charts';
 import { useInvestmentOverview } from '@/hooks/useInvestments';
 import type { InvestmentPeriod } from '@/types/investments';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
+import { Money } from '@/components/features/amounts';
 import { InsightList } from './InsightList';
 import { MetricCard, type MetricTone } from './MetricCard';
 import { PeriodTabs } from './PeriodTabs';
-import { formatMoney, formatPercent } from './format';
+import { formatPercent } from './format';
 import { METRIC_HELP } from './metricHelp';
 
 interface OverviewTabProps {
@@ -86,7 +87,7 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
         <UpdatingArea updating={isPlaceholderData}>
           <div className="mt-3 flex flex-wrap items-baseline gap-x-4 gap-y-2">
             <p className="text-3xl font-extrabold tracking-tight text-[#303333] tabular-nums sm:text-4xl">
-              {formatMoney(data.nav, data.base_currency)}
+              <Money value={data.nav} currency={data.base_currency} />
             </p>
 
             {data.period_gain !== null && (
@@ -94,7 +95,7 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold tabular-nums ${gainClass}`}
               >
                 <span>
-                  {formatMoney(data.period_gain, data.base_currency, { signed: true })}
+                  <Money value={data.period_gain} currency={data.base_currency} signed />
                 </span>
                 {data.period_twr !== null && (
                   <span>
@@ -110,7 +111,7 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
               <span>
                 Último día:{' '}
                 <strong className={dayClass}>
-                  {formatMoney(data.day_change, data.base_currency, { signed: true })}
+                  <Money value={data.day_change} currency={data.base_currency} signed />
                   {data.day_change_pct !== null &&
                     ` (${formatPercent(data.day_change_pct, { signed: true, decimals: 2 })})`}
                 </strong>
@@ -119,7 +120,7 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
             <span>
               Efectivo:{' '}
               <strong className="text-[#303333]">
-                {formatMoney(data.cash, data.base_currency)}
+                <Money value={data.cash} currency={data.base_currency} />
               </strong>
             </span>
           </div>
@@ -138,23 +139,27 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
         <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <MetricCard
             label="Aportado"
-            value={formatMoney(data.net_contributions, data.base_currency)}
+            value={<Money value={data.net_contributions} currency={data.base_currency} />}
             help={METRIC_HELP.net_contributions}
           />
           <MetricCard
             label="Ganancia del periodo"
             value={
-              data.period_gain !== null
-                ? formatMoney(data.period_gain, data.base_currency, { signed: true })
-                : null
+              data.period_gain !== null ? (
+                <Money value={data.period_gain} currency={data.base_currency} signed />
+              ) : null
             }
             tone={gainTone}
-            subtext={`Latente: ${formatMoney(data.unrealized_pnl, data.base_currency, { signed: true })}`}
+            subtext={
+              <>
+                Latente: <Money value={data.unrealized_pnl} currency={data.base_currency} signed />
+              </>
+            }
             help={METRIC_HELP.period_gain}
           />
           <MetricCard
             label="Dividendos 12m"
-            value={formatMoney(data.dividends_12m, data.base_currency)}
+            value={<Money value={data.dividends_12m} currency={data.base_currency} />}
             help={METRIC_HELP.dividends_12m}
           />
           <MetricCard

@@ -8,12 +8,12 @@ import {
 import { useInvestmentPerformance } from '@/hooks/useInvestments';
 import type { InvestmentPeriod } from '@/types/investments';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
+import { Money } from '@/components/features/amounts';
 import { MetricCard, type MetricTone } from './MetricCard';
 import { MonthlyReturnsHeatmap } from './MonthlyReturnsHeatmap';
 import { PeriodTabs } from './PeriodTabs';
 import {
   formatFullDate,
-  formatMoney,
   formatNumber,
   formatPercent,
   formatPoints,
@@ -189,9 +189,9 @@ export function PerformanceTab({
                 <MetricCard
                   label="Mismas aportaciones en índice"
                   value={
-                    data.benchmark.equivalent_value !== null
-                      ? formatMoney(data.benchmark.equivalent_value, baseCurrency)
-                      : null
+                    data.benchmark.equivalent_value !== null ? (
+                      <Money value={data.benchmark.equivalent_value} currency={baseCurrency} />
+                    ) : null
                   }
                   help={METRIC_HELP.equivalent_value}
                 />

@@ -1,16 +1,16 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Info } from 'lucide-react';
 
 export type MetricTone = 'neutral' | 'positive' | 'negative';
 
 interface MetricCardProps {
   label: string;
-  value: string | null;
+  value: ReactNode | null;
   help?: string;
   tone?: MetricTone;
-  subtext?: string | null;
+  subtext?: ReactNode | null;
 }
 
 const TONE_CLASS: Record<MetricTone, string> = {
