@@ -1,9 +1,8 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { CashflowResponse } from '@/types/reports';
-
-const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -55,10 +54,14 @@ interface D3SankeyModule {
   sankey: () => SankeyBuilder;
 }
 
+type TooltipTarget =
+  | { kind: 'node'; label: string; amount: number }
+  | { kind: 'link'; sourceLabel: string; targetLabel: string; amount: number };
+
 interface TooltipState {
   x: number;
   y: number;
-  text: string;
+  target: TooltipTarget;
 }
 
 // ─── Colors ───────────────────────────────────────────────────────────────────
@@ -251,6 +254,7 @@ const COMPACT_NODE_WIDTH = 12;
 const COMPACT_LABEL_GAP = 6;
 
 export default function CashflowSankeyChart({ data }: Props) {
+  const { amount } = useAmountText();
   const containerRef = useRef<HTMLDivElement>(null);
   const [svgWidth, setSvgWidth] = useState(720);
   const [layout, setLayout] = useState<LayoutGraph | null>(null);
@@ -395,9 +399,13 @@ export default function CashflowSankeyChart({ data }: Props) {
                   setTooltip({
                     x: e.clientX,
                     y: e.clientY,
-                    text: `${link.source.label} → ${link.target.label}  ${fmt.format(
-                      link.source.id === CENTER_ID ? link.target.amount : link.source.amount,
-                    )}`,
+                    target: {
+                      kind: 'link',
+                      sourceLabel: link.source.label,
+                      targetLabel: link.target.label,
+                      amount:
+                        link.source.id === CENTER_ID ? link.target.amount : link.source.amount,
+                    },
                   });
                 }}
                 onMouseMove={(e) =>
@@ -439,7 +447,11 @@ export default function CashflowSankeyChart({ data }: Props) {
                 style={{ cursor: 'pointer' }}
                 onMouseEnter={(e) => {
                   setHoveredNodeId(node.id);
-                  setTooltip({ x: e.clientX, y: e.clientY, text: `${node.label}: ${fmt.format(node.amount)}` });
+                  setTooltip({
+                    x: e.clientX,
+                    y: e.clientY,
+                    target: { kind: 'node', label: node.label, amount: node.amount },
+                  });
                 }}
                 onMouseMove={(e) =>
                   setTooltip((t) => (t ? { ...t, x: e.clientX, y: e.clientY } : null))
@@ -482,7 +494,7 @@ export default function CashflowSankeyChart({ data }: Props) {
                   fontWeight={400}
                   fill="#6b7280"
                 >
-                  {fmt.format(node.amount)}
+                  {amount(node.amount, 'EUR', { decimals: 0 })}
                 </text>
               </g>
             );
@@ -496,7 +508,9 @@ export default function CashflowSankeyChart({ data }: Props) {
           className="pointer-events-none fixed z-50 max-w-xs rounded-lg bg-gray-900 px-3 py-1.5 text-xs text-white shadow-lg"
           style={{ left: tooltip.x + 14, top: tooltip.y - 34 }}
         >
-          {tooltip.text}
+          {tooltip.target.kind === 'node'
+            ? `${tooltip.target.label}: ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`
+            : `${tooltip.target.sourceLabel} → ${tooltip.target.targetLabel}  ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`}
         </div>
       )}
     </div>

@@ -1,9 +1,9 @@
 'use client';
 
 import { Cell, Pie, PieChart, Tooltip } from 'recharts';
+import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { CategorySpending } from '@/types/reports';
-
-const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
 interface IncomeDonutChartProps {
   totalIncome: string;
@@ -16,6 +16,7 @@ export default function IncomeDonutChart({
   categories,
   periodLabel,
 }: IncomeDonutChartProps) {
+  const { amount } = useAmountText();
   const total = parseFloat(totalIncome);
 
   const data = categories.map((c) => ({
@@ -67,13 +68,15 @@ export default function IncomeDonutChart({
             ))}
           </Pie>
           <Tooltip
-            formatter={(value) => [fmt.format(Number(value)), 'Ingreso']}
+            formatter={(value) => [amount(Number(value), 'EUR'), 'Ingreso']}
             contentStyle={{ borderRadius: 8, fontSize: 13 }}
           />
         </PieChart>
         {/* Center label — absolutely positioned over the donut hole */}
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-xl font-bold text-gray-900">{fmt.format(total)}</span>
+          <span className="text-xl font-bold text-gray-900">
+            <Amount value={total} currency="EUR" />
+          </span>
           <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
             Total ingreso
           </span>
