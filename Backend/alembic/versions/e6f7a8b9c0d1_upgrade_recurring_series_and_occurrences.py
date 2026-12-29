@@ -20,6 +20,7 @@ depends_on: str | Sequence[str] | None = None
 
 _JSON_TYPE = sa.JSON().with_variant(JSONB, "postgresql")
 _ACTIVE_SERIES_KEY = sa.text("series_key IS NOT NULL AND status <> 'rejected'")
+_IGNORED_HINT = sa.text("charge_id IS NULL")
 
 
 def upgrade() -> None:
@@ -132,6 +133,17 @@ def upgrade() -> None:
                 server_default="false",
             )
         )
+        batch_op.add_column(sa.Column("edited_fields", _JSON_TYPE, nullable=True))
+        batch_op.add_column(sa.Column("resumed_at", sa.Date(), nullable=True))
+        batch_op.add_column(
+            sa.Column(
+                "needs_review",
+                sa.Boolean(),
+                nullable=False,
+                server_default="false",
+            )
+        )
+        batch_op.add_column(sa.Column("merged_into_id", sa.Uuid(), nullable=True))
         batch_op.add_column(
             sa.Column("match_merchant_pattern", sa.String(length=160), nullable=True)
         )
@@ -164,6 +176,13 @@ def upgrade() -> None:
             ["account_id"],
             ["id"],
             ondelete="SET NULL",
+        )
+        batch_op.create_foreign_key(
+            op.f("fk_recurring_charges_merged_into_id_recurring_charges"),
+            "recurring_charges",
+            ["merged_into_id"],
+            ["id"],
+            ondelete="CASCADE",
         )
 
     # Lossless data migration for existing recurring_charges rows
@@ -316,8 +335,80 @@ def upgrade() -> None:
         unique=False,
     )
 
+    op.create_table(
+        "recurring_exclusions",
+        sa.Column(
+            "id",
+            sa.Uuid(),
+            server_default=sa.text("gen_random_uuid()"),
+            nullable=False,
+        ),
+        sa.Column("user_id", sa.Uuid(), nullable=False),
+        sa.Column("charge_id", sa.Uuid(), nullable=True),
+        sa.Column("transaction_id", sa.Uuid(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["user_id"],
+            ["users.id"],
+            name=op.f("fk_recurring_exclusions_user_id_users"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["charge_id"],
+            ["recurring_charges.id"],
+            name=op.f("fk_recurring_exclusions_charge_id_recurring_charges"),
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["transaction_id"],
+            ["transactions.id"],
+            name=op.f("fk_recurring_exclusions_transaction_id_transactions"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id", name=op.f("pk_recurring_exclusions")),
+        sa.UniqueConstraint(
+            "charge_id",
+            "transaction_id",
+            name="uq_recurring_exclusions_charge_transaction",
+        ),
+    )
+    op.create_index(
+        op.f("ix_recurring_exclusions_user_id"),
+        "recurring_exclusions",
+        ["user_id"],
+        unique=False,
+    )
+    op.create_index(
+        op.f("ix_recurring_exclusions_transaction_id"),
+        "recurring_exclusions",
+        ["transaction_id"],
+        unique=False,
+    )
+    op.create_index(
+        "uq_recurring_exclusions_hint",
+        "recurring_exclusions",
+        ["transaction_id"],
+        unique=True,
+        postgresql_where=_IGNORED_HINT,
+        sqlite_where=_IGNORED_HINT,
+    )
+
 
 def downgrade() -> None:
+    op.drop_index("uq_recurring_exclusions_hint", table_name="recurring_exclusions")
+    op.drop_index(
+        op.f("ix_recurring_exclusions_transaction_id"),
+        table_name="recurring_exclusions",
+    )
+    op.drop_index(
+        op.f("ix_recurring_exclusions_user_id"), table_name="recurring_exclusions"
+    )
+    op.drop_table("recurring_exclusions")
     op.drop_index(
         "ix_recurring_occurrences_charge_transaction",
         table_name="recurring_occurrences",
@@ -392,6 +483,10 @@ def downgrade() -> None:
 
     with op.batch_alter_table("recurring_charges") as batch_op:
         batch_op.drop_constraint(
+            op.f("fk_recurring_charges_merged_into_id_recurring_charges"),
+            type_="foreignkey",
+        )
+        batch_op.drop_constraint(
             op.f("fk_recurring_charges_account_id_bank_accounts"), type_="foreignkey"
         )
         batch_op.drop_constraint(
@@ -405,6 +500,10 @@ def downgrade() -> None:
             "match_amount_max",
             "match_amount_min",
             "match_merchant_pattern",
+            "merged_into_id",
+            "needs_review",
+            "resumed_at",
+            "edited_fields",
             "is_user_modified",
             "ended_at",
             "paused_at",

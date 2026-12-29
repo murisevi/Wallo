@@ -14,6 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from fastapi import HTTPException, status
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
@@ -21,23 +22,44 @@ from app.categories.models import Category
 from app.core.logging_utils import mask_iban, opaque_ref
 from app.exchange_rates.models import ExchangeRate
 from app.exchange_rates.service import Rates, load_rates
+from app.recurring_charges.assignment import (
+    CATEGORY_FIELDS,
+    SCHEDULE_FIELDS,
+    Payment,
+    fixed_by_user,
+    forget_payments,
+    link_payments,
+    refresh_series,
+    resume_status,
+)
 from app.recurring_charges.detector import (
     ColdStartHint,
     DetectedSeries,
     FxTable,
-    apply_lifecycle_status,
     compute_next_date_from_rule,
     detect_cold_start_hints,
     detect_option_c,
     last_day_of_month,
     lifecycle_thresholds,
 )
-from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
+from app.recurring_charges.models import (
+    RecurringCharge,
+    RecurringExclusion,
+    RecurringOccurrence,
+)
 from app.recurring_charges.normalization import (
     Direction,
     Txn,
     extract_counterparty,
     normalize_merchant_query,
+)
+from app.recurring_charges.reconciliation import (
+    Ledger,
+    Link,
+    Matcher,
+    claim_loose_payments,
+    is_legacy_row,
+    legacy_merchant_keys,
 )
 from app.recurring_charges.schemas import (
     ColdStartHintResponse,
@@ -102,10 +124,16 @@ _DEFAULT_ANCHOR_TYPE: dict[str, str] = {
 
 
 def _run_detection(
-    txns: list[Txn], as_of: date, fx: FxTable
+    txns: list[Txn],
+    as_of: date,
+    fx: FxTable,
+    unlinked: dict[str, set[str]],
 ) -> tuple[list[DetectedSeries], set[str], dict[str, str]]:
-    """Run Option C detection and extract merchant keys in a worker thread."""
-    detected = detect_option_c(txns, as_of, fx)
+    """Run Option C detection and extract merchant keys in a worker thread.
+
+    ``unlinked`` maps a movement to the merchants of the series that the user took it
+    out of: it is no longer evidence of a series of those merchants.
+    """
     active_merchants: set[str] = set()
     txn_keys: dict[str, str] = {}
     cache: dict[
@@ -127,6 +155,8 @@ def _run_detection(
         if mk:
             active_merchants.add(mk)
             txn_keys[t.id] = mk
+    evidence = [t for t in txns if txn_keys.get(t.id) not in unlinked.get(t.id, ())]
+    detected = detect_option_c(evidence, as_of, fx)
     return detected, active_merchants, txn_keys
 
 
@@ -223,10 +253,8 @@ async def _load_charges(db: AsyncSession, user_id: uuid.UUID) -> list[RecurringC
     return list(rows.all())
 
 
-async def _load_occurrence_states(
-    db: AsyncSession, user_id: uuid.UUID
-) -> list[tuple[RecurringOccurrence, str, date]]:
-    """Return (occurrence, bank_connection_status, txn_date) for every user link."""
+async def _load_ledger(db: AsyncSession, user_id: uuid.UUID) -> Ledger:
+    """The series of the user with their payments, also from disconnected banks."""
     rows = (
         await db.execute(
             select(
@@ -240,54 +268,29 @@ async def _load_occurrence_states(
             .where(RecurringOccurrence.user_id == user_id)
         )
     ).all()
-    return [(occ, conn_status, txn_date) for occ, conn_status, txn_date in rows]
-
-
-def _resume_status_for(charge: RecurringCharge) -> str:
-    if charge.user_confirmed or charge.occurrence_count >= 3:
-        return "active"
-    return "suggested"
-
-
-def _is_legacy_row(charge: RecurringCharge) -> bool:
-    return charge.series_key is None or charge.series_key.endswith("|legacy")
-
-
-def _legacy_v2_keys(charge: RecurringCharge) -> set[str]:
-    """Candidate Option C merchant keys for a migrated v1 |legacy row."""
-    keys: set[str] = {charge.merchant_key} if charge.merchant_key else set()
-    dir_val: Direction = "CRDT" if charge.direction == "CRDT" else "DBIT"
-    for raw in (charge.display_name, charge.merchant_key):
-        if not raw:
-            continue
-        dummy = Txn(
-            id="",
-            account_id="",
-            bank_name="",
-            connection_status="active",
-            date=date.min,
-            value_date=None,
-            amount=Decimal("-1.00") if dir_val == "DBIT" else Decimal("1.00"),
-            currency=charge.currency,
-            direction=dir_val,
-            status="BOOK",
-            description=raw,
-            creditor_name=raw if dir_val == "DBIT" else None,
-            debtor_name=raw if dir_val == "CRDT" else None,
+    links: dict[uuid.UUID, list[Link]] = {}
+    for occurrence, connection_status, day in rows:
+        links.setdefault(occurrence.charge_id, []).append(
+            Link(occurrence, day, disconnected=connection_status == "disconnected")
         )
-        mk, _ = extract_counterparty(dummy, use_brand_aliases=True)
-        if mk:
-            keys.add(mk)
-    return keys
+    excluded = await db.execute(
+        select(RecurringExclusion.charge_id, RecurringExclusion.transaction_id).where(
+            RecurringExclusion.user_id == user_id,
+            RecurringExclusion.charge_id.is_not(None),
+        )
+    )
+    return Ledger(
+        charges=await _load_charges(db, user_id),
+        links=links,
+        excluded={(charge_id, txn_id) for charge_id, txn_id in excluded.all()},
+    )
 
 
 async def _suspend_exclusive(
     db: AsyncSession,
     user_id: uuid.UUID,
-    charges: Collection[RecurringCharge],
+    ledger: Ledger,
     active_merchants: set[str],
-    occ_by_charge: dict[uuid.UUID, list[tuple[RecurringOccurrence, str, date]]]
-    | None = None,
 ) -> None:
     """Suspend auto series paid only from disconnected banks; resume reconnected ones.
 
@@ -296,19 +299,18 @@ async def _suspend_exclusive(
     """
     kept = [
         c
-        for c in charges
+        for c in ledger.charges
         if c.source == "auto" and c.status not in ("rejected", "ended")
     ]
     if not kept:
         return
 
-    occ_map = occ_by_charge or {}
     fallback_keys: dict[uuid.UUID, set[str]] = {}
     fallback_candidates: list[RecurringCharge] = []
     for c in kept:
-        if occ_map.get(c.id):
+        if ledger.links_of(c):
             continue
-        keys = _legacy_v2_keys(c) if _is_legacy_row(c) else {c.merchant_key}
+        keys = legacy_merchant_keys(c) if is_legacy_row(c) else {c.merchant_key}
         fallback_keys[c.id] = keys
         if not (keys & active_merchants):
             fallback_candidates.append(c)
@@ -318,22 +320,18 @@ async def _suspend_exclusive(
         disconnected_merchants = await _paid_merchants(db, user_id, disconnected=True)
 
     for charge in kept:
-        linked = occ_map.get(charge.id)
+        linked = ledger.links_of(charge)
         if linked:
-            has_active = any(conn_st != "disconnected" for _, conn_st, _ in linked)
-            has_disconnected = any(
-                conn_st == "disconnected" for _, conn_st, _ in linked
-            )
-            if has_disconnected and not has_active:
+            if all(link.disconnected for link in linked):
                 charge.status = SUSPENDED
-            elif charge.status == SUSPENDED and has_active:
-                charge.status = _resume_status_for(charge)
+            elif charge.status == SUSPENDED:
+                charge.status = resume_status(charge)
         else:
             cand_keys = fallback_keys.get(charge.id, {charge.merchant_key})
             if cand_keys & (disconnected_merchants - active_merchants):
                 charge.status = SUSPENDED
             elif charge.status == SUSPENDED and (cand_keys & active_merchants):
-                charge.status = _resume_status_for(charge)
+                charge.status = resume_status(charge)
 
 
 # ---------------------------------------------------------------------------
@@ -341,42 +339,14 @@ async def _suspend_exclusive(
 # ---------------------------------------------------------------------------
 
 
-def _matches_rejected(rc: RecurringCharge, d: DetectedSeries, fx: FxTable) -> bool:
-    """True if rejected row ``rc`` suppresses detected series ``d``.
-
-    Matches by (merchant_key, direction, periodicity, amount band) so rejecting
-    one PayPal subscription does not block another plan on the same gateway.
-    """
-    if rc.direction != d.direction:
-        return False
-    same_key = rc.merchant_key == d.merchant_key
-    is_legacy = _is_legacy_row(rc)
-    if not same_key:
-        if not is_legacy or d.merchant_key not in _legacy_v2_keys(rc):
-            return False
-    if rc.series_key == d.series_key:
-        return True
-    if is_legacy and same_key:
-        return True
-    if rc.periodicity != d.periodicity:
-        return False
-    rc_eur = fx.to_eur(abs(rc.amount), rc.currency, d.last_seen_date)
-    tol = max(Decimal("1.00"), rc_eur * Decimal("0.15"))
-    return abs(d.expected_amount_eur - rc_eur) <= tol
-
-
 def _infer_category_id(
-    txn_ids: list[str], txns_by_id: dict[str, Txn]
+    txn_ids: list[uuid.UUID], txns_by_id: dict[uuid.UUID, Txn]
 ) -> uuid.UUID | None:
-    cats = [
-        txns_by_id[tid].category_id
-        for tid in txn_ids
-        if tid in txns_by_id and txns_by_id[tid].category_id is not None
-    ]
-    if not cats:
+    cats = [txns_by_id[tid].category_id for tid in txn_ids if tid in txns_by_id]
+    known = [cat for cat in cats if cat is not None]
+    if not known:
         return None
-    most_common = Counter(cats).most_common(1)[0][0]
-    return uuid.UUID(most_common) if most_common else None
+    return uuid.UUID(Counter(known).most_common(1)[0][0])
 
 
 def _unique_series_key(desired: str, taken: set[str]) -> str:
@@ -389,42 +359,13 @@ def _unique_series_key(desired: str, taken: set[str]) -> str:
     return candidate
 
 
-def _reconcile_installment(
-    rc: RecurringCharge,
-    linked_dates: list[date],
-    default_status: str,
-) -> str:
-    """Update installment_paid from occurrences >= installment_start_date."""
-    if not rc.is_installment or rc.installment_total is None:
-        return default_status
-    start = rc.installment_start_date or rc.first_seen_date or rc.last_seen_date
-    rc.installment_start_date = start
-    paid = sum(1 for d in linked_dates if d >= start)
-    rc.installment_paid = paid
-    if paid >= rc.installment_total:
-        rc.end_reason = "installment_completed"
-        rc.ended_at = max(linked_dates) if linked_dates else rc.last_seen_date
-        return "ended"
-    return default_status
-
-
 # ---------------------------------------------------------------------------
 # Main detection + persistence pipeline
 # ---------------------------------------------------------------------------
 
 
-async def detect_and_upsert(
-    db: AsyncSession, user_id: uuid.UUID, *, as_of: date | None = None
-) -> None:
-    """Run Option C detection on user BOOK non-transfer transactions and reconcile.
-
-    Idempotent across repeated runs. Preserves user edits (is_user_modified),
-    manual series, manual occurrence links, rejected fingerprints, paused/ended
-    lifecycle states, installment completion, and T3.5 disconnected-bank status.
-    """
-    t0 = time.perf_counter()
-    today = as_of or date.today()
-
+async def _load_movements(db: AsyncSession, user_id: uuid.UUID) -> list[Txn]:
+    """Booked movements of the connected banks that are not transfers."""
     raw_rows = (
         await db.execute(
             select(
@@ -458,8 +399,7 @@ async def detect_and_upsert(
             )
         )
     ).all()
-
-    txns: list[Txn] = [
+    return [
         Txn(
             id=str(row[0]),
             account_id=str(row[1]),
@@ -481,406 +421,101 @@ async def detect_and_upsert(
         )
         for row in raw_rows
     ]
-    txns_by_id = {t.id: t for t in txns}
+
+
+async def detect_and_upsert(
+    db: AsyncSession, user_id: uuid.UUID, *, as_of: date | None = None
+) -> None:
+    """Run detection on the movements of the user and reconcile it with what is stored.
+
+    Running it again without new movements changes nothing. Whatever the user decided
+    stays: edited fields, unlinked payments, and rejected, paused, reactivated, merged
+    or ended series.
+    """
+    t0 = time.perf_counter()
+    today = as_of or date.today()
+
+    txns = await _load_movements(db, user_id)
+    txns_by_id = {uuid.UUID(t.id): t for t in txns}
     fx = await _load_fx_table(db, txns)
+    ledger = await _load_ledger(db, user_id)
+
+    unlinked: dict[str, set[str]] = {}
+    for charge_id, txn_id in ledger.excluded:
+        series = ledger.by_id.get(charge_id) if charge_id else None
+        # A series described by the user takes payments that may belong to another one.
+        if series is not None and series.source == "auto":
+            unlinked.setdefault(str(txn_id), set()).update(
+                {series.merchant_key},
+                {other.merchant_key for other in ledger.absorbed[series.id]},
+            )
 
     detected, active_merchants, txn_keys = await asyncio.to_thread(
-        _run_detection, txns, today, fx
+        _run_detection, txns, today, fx, unlinked
     )
+    await _suspend_exclusive(db, user_id, ledger, active_merchants)
 
-    existing_charges = await _load_charges(db, user_id)
-    occ_states = await _load_occurrence_states(db, user_id)
+    matcher = Matcher(detected, ledger, fx)
+    found: dict[uuid.UUID, list[DetectedSeries]] = {}
+    for index, rc in matcher.series.items():
+        found.setdefault(rc.id, []).append(detected[index])
 
-    occ_by_charge: dict[uuid.UUID, list[tuple[RecurringOccurrence, str, date]]] = {}
-    occ_by_txn: dict[uuid.UUID, RecurringOccurrence] = {}
-    for occ, conn_st, txn_date in occ_states:
-        occ_by_charge.setdefault(occ.charge_id, []).append((occ, conn_st, txn_date))
-        occ_by_txn[occ.transaction_id] = occ
+    # Release first what is no longer in a series: another one may need it.
+    for charge_id, group in found.items():
+        await _release_stale_payments(db, ledger, ledger.by_id[charge_id], group)
+    await db.flush()
+    for charge_id, group in found.items():
+        rc = ledger.by_id[charge_id]
+        _adopt_identity(rc, group, ledger)
+        _link_detected(db, ledger, rc, group, txns_by_id, today)
 
-    await _suspend_exclusive(
-        db, user_id, existing_charges, active_merchants, occ_by_charge
-    )
-
-    rejected_charges = [rc for rc in existing_charges if rc.status == "rejected"]
-    active_pool = [rc for rc in existing_charges if rc.status != "rejected"]
-    by_series_key = {rc.series_key: rc for rc in active_pool if rc.series_key}
-    taken_series_keys = set(by_series_key.keys())
-    legacy_v2_map = {
-        rc.id: _legacy_v2_keys(rc) for rc in active_pool if _is_legacy_row(rc)
-    }
-
-    matched_charge_ids: set[uuid.UUID] = set()
-    claimed_txns: dict[uuid.UUID, uuid.UUID] = {
-        occ.transaction_id: occ.charge_id for occ in occ_by_txn.values()
-    }
-    manual_txns: dict[uuid.UUID, uuid.UUID] = {
-        occ.transaction_id: occ.charge_id
-        for occ in occ_by_txn.values()
-        if occ.match_method == "manual"
-    }
-
-    for d in detected:
-        if any(_matches_rejected(rej, d, fx) for rej in rejected_charges):
-            continue
-
-        rc: RecurringCharge | None = None
-        cand_sk = by_series_key.get(d.series_key)
-        if cand_sk is not None and cand_sk.id not in matched_charge_ids:
-            rc = cand_sk
-
-        if rc is None:
-            # Priority 2: overlap with existing occurrences (same merchant/direction)
-            d_txn_uuids = {uuid.UUID(tid) for tid in d.transaction_ids}
-            for candidate in active_pool:
-                if candidate.id in matched_charge_ids:
-                    continue
-                if (
-                    candidate.merchant_key == d.merchant_key
-                    and candidate.direction == d.direction
-                ):
-                    cand_txns = {
-                        occ.transaction_id
-                        for occ, _, _ in occ_by_charge.get(candidate.id, [])
-                    }
-                    if cand_txns & d_txn_uuids:
-                        rc = candidate
-                        break
-
-        if rc is None:
-            # Priority 3: legacy migrated row matching exact or v2-normalized key
-            legacy_matches: list[tuple[int, Decimal, RecurringCharge]] = []
-            for candidate in active_pool:
-                if candidate.id in matched_charge_ids:
-                    continue
-                if candidate.direction != d.direction or not _is_legacy_row(candidate):
-                    continue
-                exact = candidate.merchant_key == d.merchant_key
-                if not exact and d.merchant_key not in legacy_v2_map.get(
-                    candidate.id, ()
-                ):
-                    continue
-                cand_eur = fx.to_eur(
-                    abs(candidate.amount), candidate.currency, d.last_seen_date
-                )
-                amt_diff = abs(cand_eur - d.expected_amount_eur)
-                legacy_matches.append((0 if exact else 1, amt_diff, candidate))
-            if legacy_matches:
-                legacy_matches.sort(key=lambda item: (item[0], item[1]))
-                rc = legacy_matches[0][2]
-
-        is_new = rc is None
-        if rc is None:
-            sk = _unique_series_key(d.series_key, taken_series_keys)
-            inferred_cat = _infer_category_id(d.transaction_ids, txns_by_id)
-            last_t = (
-                txns_by_id.get(d.transaction_ids[-1]) if d.transaction_ids else None
+    rejected = [detected[index] for index in matcher.rejected]
+    reserved = {txn_id for d in rejected for txn_id in d.transaction_ids}
+    for rc in ledger.live:
+        loose = claim_loose_payments(rc, ledger, txns, txn_keys, reserved)
+        if loose:
+            _link_to_series(
+                db, ledger, rc, [(uuid.UUID(t.id), t.date) for t in loose], today
             )
-            rc = RecurringCharge(
-                user_id=user_id,
-                series_key=sk,
-                merchant_key=d.merchant_key,
-                display_name=d.display_name,
-                direction=d.direction,
-                source="auto",
-                category_id=inferred_cat,
-                account_id=uuid.UUID(last_t.account_id) if last_t else None,
-                amount=d.expected_amount,
-                amount_min=d.amount_min,
-                amount_max=d.amount_max,
-                amount_type=d.amount_type,
-                currency=d.currency,
-                previous_amount=d.previous_amount if d.price_changed else None,
-                price_changed_at=d.price_changed_at if d.price_changed else None,
-                periodicity=d.periodicity,
-                anchor_type=d.anchor_type,
-                anchor_value=d.anchor_value,
-                weekend_mode=d.weekend_mode,
-                status=d.status,
-                end_reason="auto_lapsed" if d.status == "ended" else None,
-                ended_at=today if d.status == "ended" else None,
-                user_confirmed=False,
-                confidence=d.confidence,
-                occurrence_count=d.occurrence_count,
-                first_seen_date=d.first_seen_date,
-                last_seen_date=d.last_seen_date,
-                next_predicted_date=d.next_expected_date,
-                signals=d.signals or None,
-            )
-            db.add(rc)
-            await db.flush()
-            active_pool.append(rc)
-            by_series_key[sk] = rc
-            occ_by_charge[rc.id] = []
-        else:
-            if (
-                rc.series_key is None or rc.series_key.endswith("|legacy")
-            ) and d.series_key not in taken_series_keys:
-                if rc.series_key:
-                    taken_series_keys.discard(rc.series_key)
-                rc.series_key = d.series_key
-                taken_series_keys.add(d.series_key)
-                by_series_key[d.series_key] = rc
-
-        matched_charge_ids.add(rc.id)
-
-        existing_links = occ_by_charge.get(rc.id, [])
-        existing_txn_ids = {occ.transaction_id for occ, _, _ in existing_links}
-        desired_txn_ids = {uuid.UUID(tid) for tid in d.transaction_ids}
-
-        if rc.source == "auto" and not rc.is_user_modified:
-            stale_ids = [
-                occ.id
-                for occ, conn_st, _ in existing_links
-                if occ.match_method == "auto"
-                and conn_st != "disconnected"
-                and occ.transaction_id not in desired_txn_ids
-            ]
-            if stale_ids:
-                await db.execute(
-                    sa_delete(RecurringOccurrence).where(
-                        RecurringOccurrence.id.in_(stale_ids)
-                    )
-                )
-                stale_set = set(stale_ids)
-                for occ, _, _ in existing_links:
-                    if occ.id in stale_set:
-                        claimed_txns.pop(occ.transaction_id, None)
-                existing_links = [
-                    item for item in existing_links if item[0].id not in stale_set
-                ]
-                occ_by_charge[rc.id] = existing_links
-                existing_txn_ids = {occ.transaction_id for occ, _, _ in existing_links}
-
-        for tid_str in d.transaction_ids:
-            tid = uuid.UUID(tid_str)
-            if tid in existing_txn_ids:
-                continue
-            if tid in manual_txns and manual_txns[tid] != rc.id:
-                continue
-            owner = claimed_txns.get(tid)
-            if owner is not None and owner != rc.id:
-                continue
-            t_obj = txns_by_id.get(tid_str)
-            new_occ = RecurringOccurrence(
-                user_id=user_id,
-                charge_id=rc.id,
-                transaction_id=tid,
-                match_method="auto",
-                expected_date=t_obj.date if t_obj else None,
-                expected_amount=d.expected_amount,
-            )
-            db.add(new_occ)
-            claimed_txns[tid] = rc.id
-            existing_txn_ids.add(tid)
-            existing_links.append(
-                (new_occ, "active", t_obj.date if t_obj else d.last_seen_date)
-            )
-        occ_by_charge[rc.id] = existing_links
-
-        linked_dates = sorted(txn_date for _, _, txn_date in existing_links)
-        total_occ = len(existing_links) if existing_links else d.occurrence_count
-        eff_first = linked_dates[0] if linked_dates else d.first_seen_date
-        eff_last = linked_dates[-1] if linked_dates else d.last_seen_date
-
-        if not is_new:
-            prev_status = rc.status
-            if rc.is_user_modified or rc.source == "manual":
-                rc.occurrence_count = total_occ
-                rc.first_seen_date = eff_first
-                if eff_last > rc.last_seen_date:
-                    rc.last_seen_date = eff_last
-                    rc.next_predicted_date = compute_next_date_from_rule(
-                        eff_last,
-                        rc.periodicity,
-                        rc.anchor_type,
-                        rc.anchor_value,
-                        rc.weekend_mode,
-                    )
-                if d.price_changed and d.price_changed_at:
-                    rc.previous_amount = d.previous_amount
-                    rc.price_changed_at = d.price_changed_at
+        elif rc.id not in found:
+            if _is_forgotten_legacy(rc, ledger):
+                rc.status = "ended"
+                rc.end_reason = "auto_lapsed"
+                rc.ended_at = today
             else:
-                rc.merchant_key = d.merchant_key
-                rc.display_name = d.display_name
-                rc.amount = d.expected_amount
-                rc.amount_min = d.amount_min
-                rc.amount_max = d.amount_max
-                rc.amount_type = d.amount_type
-                rc.currency = d.currency
-                rc.periodicity = d.periodicity
-                rc.anchor_type = d.anchor_type
-                rc.anchor_value = d.anchor_value
-                rc.weekend_mode = d.weekend_mode
-                rc.confidence = d.confidence
-                rc.occurrence_count = total_occ
-                rc.first_seen_date = eff_first
-                rc.last_seen_date = eff_last
-                rc.next_predicted_date = d.next_expected_date
-                rc.signals = d.signals or None
-                if rc.category_id is None:
-                    rc.category_id = _infer_category_id(d.transaction_ids, txns_by_id)
-                if d.price_changed:
-                    rc.previous_amount = d.previous_amount
-                    rc.price_changed_at = d.price_changed_at
+                refresh_series(rc, ledger.dates_of(rc), today)
 
-            if prev_status == "paused":
-                if rc.paused_at is not None and eff_last > rc.paused_at:
-                    rc.status = "active"
-                    rc.paused_at = None
-                    rc.end_reason = None
-                else:
-                    rc.status = "paused"
-            elif prev_status == "ended":
-                if rc.end_reason in ("installment_completed", "merged"):
-                    rc.status = "ended"
-                elif rc.ended_at is not None and eff_last > rc.ended_at:
-                    rc.status = "suggested"
-                    rc.ended_at = None
-                    rc.end_reason = None
-                else:
-                    rc.status = "ended"
-            else:
-                if rc.is_user_modified or rc.source == "manual":
-                    base_st = (
-                        "active"
-                        if (rc.user_confirmed or prev_status != "suggested")
-                        else "suggested"
-                    )
-                    computed = apply_lifecycle_status(
-                        base_st, rc.periodicity, rc.next_predicted_date, today
-                    )
-                else:
-                    computed = (
-                        "active"
-                        if (rc.user_confirmed and d.status == "suggested")
-                        else d.status
-                    )
-                computed = _reconcile_installment(rc, linked_dates, computed)
-                if computed == "ended" and rc.end_reason is None:
-                    rc.end_reason = "auto_lapsed"
-                    rc.ended_at = today
-                rc.status = computed
-
-    # Match active transactions against unmatched manual / user-modified series
-    for rc in active_pool:
-        if rc.id in matched_charge_ids:
+    taken_keys = {
+        rc.series_key
+        for rc in ledger.charges
+        if rc.series_key and rc.status != "rejected"
+    }
+    for _index, d in matcher.pending():
+        free = [t for t in d.transaction_ids if ledger.is_free(uuid.UUID(t))]
+        # The rest of a series that already has most of its payments is not a new one.
+        if len(free) < 2 or len(free) * 2 <= len(d.transaction_ids):
             continue
-        if not (rc.source == "manual" or rc.is_user_modified):
-            continue
-        if rc.status in ("suspended", "rejected"):
-            continue
-        if rc.status == "ended" and rc.end_reason in (
-            "installment_completed",
-            "merged",
-        ):
-            continue
-
-        pattern_key = normalize_merchant_query(
-            rc.match_merchant_pattern or rc.merchant_key or rc.display_name
+        last_txn = txns_by_id[uuid.UUID(d.transaction_ids[-1])]
+        rc = RecurringCharge(
+            id=uuid.uuid4(),
+            user_id=user_id,
+            series_key=_unique_series_key(d.series_key, taken_keys),
+            merchant_key=d.merchant_key,
+            direction=d.direction,
+            source="auto",
+            account_id=uuid.UUID(last_txn.account_id),
+            status="suggested",
+            user_confirmed=False,
+            needs_review=False,
+            is_user_modified=False,
+            is_installment=False,
+            occurrence_count=0,
+            last_seen_date=d.last_seen_date,
+            next_predicted_date=d.next_expected_date,
         )
-        if not pattern_key:
-            continue
-
-        existing_links = occ_by_charge.get(rc.id, [])
-        existing_txn_ids = {occ.transaction_id for occ, _, _ in existing_links}
-        added_any = False
-
-        for t in sorted(txns, key=lambda x: x.date):
-            if t.direction != rc.direction:
-                continue
-            tid = uuid.UUID(t.id)
-            if tid in existing_txn_ids or tid in claimed_txns:
-                continue
-            t_key = txn_keys.get(t.id, "")
-            if not t_key:
-                continue
-            key_match = t_key == pattern_key or (
-                len(pattern_key) >= 3 and (pattern_key in t_key or t_key in pattern_key)
-            )
-            if not key_match:
-                continue
-            amt = abs(t.amount)
-            if rc.match_amount_min is not None or rc.match_amount_max is not None:
-                if rc.match_amount_min is not None and amt < rc.match_amount_min:
-                    continue
-                if rc.match_amount_max is not None and amt > rc.match_amount_max:
-                    continue
-            else:
-                if t.currency != rc.currency:
-                    continue
-                tol = max(Decimal("1.00"), rc.amount * Decimal("0.25"))
-                if abs(amt - rc.amount) > tol:
-                    continue
-
-            new_occ = RecurringOccurrence(
-                user_id=user_id,
-                charge_id=rc.id,
-                transaction_id=tid,
-                match_method="auto",
-                expected_date=t.date,
-                expected_amount=rc.amount,
-            )
-            db.add(new_occ)
-            claimed_txns[tid] = rc.id
-            existing_txn_ids.add(tid)
-            existing_links.append((new_occ, "active", t.date))
-            added_any = True
-
-        if added_any:
-            occ_by_charge[rc.id] = existing_links
-            linked_dates = sorted(txn_date for _, _, txn_date in existing_links)
-            rc.occurrence_count = len(existing_links)
-            rc.first_seen_date = linked_dates[0]
-            new_last = linked_dates[-1]
-            if new_last > rc.last_seen_date:
-                rc.last_seen_date = new_last
-                rc.next_predicted_date = compute_next_date_from_rule(
-                    new_last,
-                    rc.periodicity,
-                    rc.anchor_type,
-                    rc.anchor_value,
-                    rc.weekend_mode,
-                )
-            if rc.status == "paused" and rc.paused_at and new_last > rc.paused_at:
-                rc.status = "active"
-                rc.paused_at = None
-                rc.end_reason = None
-            elif rc.status == "ended" and rc.ended_at and new_last > rc.ended_at:
-                rc.status = "suggested"
-                rc.ended_at = None
-                rc.end_reason = None
-            else:
-                rc.status = _reconcile_installment(rc, linked_dates, rc.status)
-            matched_charge_ids.add(rc.id)
-
-    # Temporal overdue / auto-lapse transitions for unmatched existing series
-    for rc in active_pool:
-        if rc.id in matched_charge_ids:
-            continue
-        if rc.status not in ("suggested", "active", "overdue"):
-            continue
-        if (
-            _is_legacy_row(rc)
-            and rc.source == "auto"
-            and rc.status == "suggested"
-            and not rc.user_confirmed
-            and not rc.is_user_modified
-            and not occ_by_charge.get(rc.id)
-        ):
-            rc.status = "ended"
-            rc.end_reason = "auto_lapsed"
-            rc.ended_at = today
-            continue
-        base_st = "suggested" if rc.status == "suggested" else "active"
-        new_st = apply_lifecycle_status(
-            base_st, rc.periodicity, rc.next_predicted_date, today
-        )
-        if new_st == "ended":
-            rc.status = "ended"
-            rc.end_reason = "auto_lapsed"
-            rc.ended_at = today
-        elif new_st == "overdue":
-            rc.status = "overdue"
+        db.add(rc)
+        ledger.add(rc)
+        _link_detected(db, ledger, rc, [d], txns_by_id, today)
 
     await db.flush()
     elapsed_ms = int((time.perf_counter() - t0) * 1000)
@@ -893,14 +528,121 @@ async def detect_and_upsert(
     )
 
 
+def _is_forgotten_legacy(rc: RecurringCharge, ledger: Ledger) -> bool:
+    """A guess of the first version that detection does not see and nobody confirmed."""
+    return (
+        is_legacy_row(rc)
+        and rc.source == "auto"
+        and rc.status == "suggested"
+        and not rc.user_confirmed
+        and not rc.is_user_modified
+        and not ledger.links_of(rc)
+    )
+
+
+async def _release_stale_payments(
+    db: AsyncSession,
+    ledger: Ledger,
+    rc: RecurringCharge,
+    group: list[DetectedSeries],
+) -> None:
+    """Unlink the automatic payments that detection no longer sees in the series."""
+    if rc.source != "auto" or rc.is_user_modified:
+        return
+    wanted = {uuid.UUID(t) for d in group for t in d.transaction_ids}
+    kept = []
+    for link in ledger.links_of(rc):
+        occurrence = link.occurrence
+        if (
+            occurrence.match_method == "auto"
+            and not link.disconnected
+            and occurrence.transaction_id not in wanted
+        ):
+            await db.delete(occurrence)
+            ledger.owner.pop(occurrence.transaction_id, None)
+        else:
+            kept.append(link)
+    ledger.links[rc.id] = kept
+
+
+def _adopt_identity(
+    rc: RecurringCharge, group: list[DetectedSeries], ledger: Ledger
+) -> None:
+    """Give the current keys to a series that detection has recognised."""
+    if rc.source != "auto" or ledger.absorbed[rc.id]:
+        return
+    d = _latest(group)
+    if is_legacy_row(rc):
+        rc.merchant_key = d.merchant_key
+        used = {other.series_key for other in ledger.charges}
+        if d.series_key not in used:
+            rc.series_key = d.series_key
+    elif not rc.is_user_modified:
+        rc.merchant_key = d.merchant_key
+
+
+def _latest(group: list[DetectedSeries]) -> DetectedSeries:
+    """The one that says how the series is now, if it is paid under several names."""
+    return max(group, key=lambda d: (d.last_seen_date, d.occurrence_count))
+
+
+def _link_detected(
+    db: AsyncSession,
+    ledger: Ledger,
+    rc: RecurringCharge,
+    group: list[DetectedSeries],
+    txns_by_id: dict[uuid.UUID, Txn],
+    today: date,
+) -> None:
+    if rc.status == SUSPENDED:
+        rc.status = resume_status(rc)
+    ids = [uuid.UUID(t) for d in group for t in d.transaction_ids]
+    if rc.category_id is None and not fixed_by_user(rc, CATEGORY_FIELDS):
+        rc.category_id = _infer_category_id(ids, txns_by_id)
+    _link_to_series(
+        db,
+        ledger,
+        rc,
+        [(txn_id, txns_by_id[txn_id].date) for txn_id in ids],
+        today,
+        detected=_latest(group),
+    )
+
+
+def _link_to_series(
+    db: AsyncSession,
+    ledger: Ledger,
+    rc: RecurringCharge,
+    movements: list[tuple[uuid.UUID, date]],
+    today: date,
+    *,
+    detected: DetectedSeries | None = None,
+) -> None:
+    """Link the movements that nobody has to the series, and update it."""
+    dates = ledger.dates_of(rc)
+    new: list[Payment] = []
+    for txn_id, day in movements:
+        if (rc.id, txn_id) in ledger.excluded or not ledger.is_free(txn_id):
+            continue
+        if txn_id in ledger.owner:
+            # It was in a series that the user rejected.
+            occurrence = ledger.take(txn_id)
+            occurrence.charge_id = rc.id
+            ledger.put(rc, Link(occurrence, day))
+            dates.append(day)
+        else:
+            new.append(Payment(txn_id, day))
+    added = link_payments(
+        db, rc, new, method="auto", linked=dates, today=today, detected=detected
+    )
+    for payment, occurrence in zip(new, added, strict=True):
+        ledger.put(rc, Link(occurrence, payment.date))
+
+
 async def _suspend_without_detecting(db: AsyncSession, user_id: uuid.UUID) -> None:
     active_merchants = await _paid_merchants(db, user_id, disconnected=False)
-    charges = await _load_charges(db, user_id)
-    occ_states = await _load_occurrence_states(db, user_id)
-    occ_by_charge: dict[uuid.UUID, list[tuple[RecurringOccurrence, str, date]]] = {}
-    for occ, conn_st, txn_date in occ_states:
-        occ_by_charge.setdefault(occ.charge_id, []).append((occ, conn_st, txn_date))
-    await _suspend_exclusive(db, user_id, charges, active_merchants, occ_by_charge)
+    ledger = await _load_ledger(db, user_id)
+    await _suspend_exclusive(db, user_id, ledger, active_merchants)
     await db.flush()
 
 
@@ -1392,39 +1134,147 @@ async def _validate_account_ownership(
         )
 
 
-async def _refresh_occurrence_stats(db: AsyncSession, rc: RecurringCharge) -> None:
-    """Recompute occurrence_count, date bounds, and installment_paid from DB links."""
-    rows = (
-        await db.execute(
-            select(Transaction.date, Transaction.amount)
-            .join(
-                RecurringOccurrence,
-                RecurringOccurrence.transaction_id == Transaction.id,
-            )
-            .where(RecurringOccurrence.charge_id == rc.id)
-            .order_by(Transaction.date.asc())
+async def _linked_dates(db: AsyncSession, rc: RecurringCharge) -> list[date]:
+    rows = await db.scalars(
+        select(Transaction.date)
+        .join(RecurringOccurrence, RecurringOccurrence.transaction_id == Transaction.id)
+        .where(RecurringOccurrence.charge_id == rc.id)
+    )
+    return list(rows.all())
+
+
+async def _saved_response(
+    db: AsyncSession, rc: RecurringCharge, user_currency: str
+) -> RecurringChargeResponse:
+    """Store the series and answer with it."""
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="La serie ha cambiado mientras tanto. Vuelve a intentarlo.",
+        ) from exc
+    cat = await db.get(Category, rc.category_id) if rc.category_id else None
+    today = date.today()
+    rates = (
+        await load_rates(db, (rc.currency, user_currency), (today,))
+        if rc.currency != user_currency
+        else None
+    )
+    return _to_response(rc, cat, rates, today, user_currency)
+
+
+async def _movement_for_series(
+    db: AsyncSession, user_id: uuid.UUID, txn_id: uuid.UUID, *, transfer_detail: str
+) -> Transaction:
+    """A movement of the user that can be in a series: not a transfer."""
+    txn = await db.scalar(
+        select(Transaction).where(
+            Transaction.id == txn_id,
+            Transaction.user_id == user_id,
         )
-    ).all()
-    rc.occurrence_count = len(rows)
-    if rows:
-        dates = [r[0] for r in rows]
-        rc.first_seen_date = dates[0]
-        rc.last_seen_date = dates[-1]
-        if rc.is_installment and rc.installment_total is not None:
-            start = rc.installment_start_date or dates[0]
-            rc.installment_start_date = start
-            rc.installment_paid = sum(1 for d in dates if d >= start)
-            if rc.installment_paid >= rc.installment_total:
-                rc.status = "ended"
-                rc.end_reason = "installment_completed"
-                rc.ended_at = dates[-1]
-    elif rc.is_installment:
-        rc.installment_paid = 0
+    )
+    if txn is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
+        )
+    is_tr = await db.scalar(
+        select(Transaction.id).where(Transaction.id == txn.id, is_transfer())
+    )
+    if is_tr is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=transfer_detail
+        )
+    return txn
+
+
+async def _link_by_hand(
+    db: AsyncSession, rc: RecurringCharge, txn: Transaction, *, taken_detail: str
+) -> None:
+    """Link a movement because the user says so, which outweighs any earlier unlink.
+
+    A series that the user rejected does not keep its movements to itself.
+    """
+    today = date.today()
+    row = (
+        await db.execute(
+            select(RecurringOccurrence, RecurringCharge)
+            .join(RecurringCharge, RecurringOccurrence.charge_id == RecurringCharge.id)
+            .where(RecurringOccurrence.transaction_id == txn.id)
+        )
+    ).one_or_none()
+    if row is not None:
+        occurrence, owner = row
+        if owner.id == rc.id:
+            occurrence.match_method = "manual"
+            return
+        if owner.status != "rejected":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=taken_detail
+            )
+        await db.delete(occurrence)
+        await db.flush()
+        refresh_series(owner, await _linked_dates(db, owner), today)
+    await db.execute(
+        sa_delete(RecurringExclusion).where(
+            RecurringExclusion.charge_id == rc.id,
+            RecurringExclusion.transaction_id == txn.id,
+        )
+    )
+    link_payments(
+        db,
+        rc,
+        [Payment(txn.id, txn.date)],
+        method="manual",
+        linked=await _linked_dates(db, rc),
+        today=today,
+    )
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        # Another request linked it after it was checked above.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=taken_detail
+        ) from exc
 
 
 # ---------------------------------------------------------------------------
 # Mutations
 # ---------------------------------------------------------------------------
+
+
+def _anchor_value_for(anchor_type: str, day: date) -> int:
+    """Value of the anchor of a series that is due on ``day``."""
+    if anchor_type == "FIXED_DOW":
+        return day.weekday()
+    if anchor_type == "FIXED_MONTH_DAY":
+        return day.month * 100 + day.day
+    if anchor_type == "LAST_BUSINESS_DAY":
+        return 0
+    if anchor_type == "END_OF_MONTH":
+        return 31
+    return day.day
+
+
+def _merchant_key_of(txn: Transaction) -> str:
+    """How detection identifies who was paid in this movement."""
+    movement = Txn(
+        id=str(txn.id),
+        account_id=str(txn.account_id),
+        bank_name="",
+        connection_status="active",
+        date=txn.date,
+        value_date=txn.value_date,
+        amount=txn.amount,
+        currency=txn.currency,
+        direction="CRDT" if txn.credit_debit_indicator == "CRDT" else "DBIT",
+        status=txn.status,
+        description=txn.description,
+        creditor_name=txn.creditor_name,
+        debtor_name=txn.debtor_name,
+        bank_transaction_code=txn.bank_transaction_code,
+    )
+    return extract_counterparty(movement, use_brand_aliases=True)[0]
 
 
 async def create_manual(
@@ -1439,79 +1289,30 @@ async def create_manual(
 
     seed_txn: Transaction | None = None
     if data.seed_transaction_id is not None:
-        seed_txn = await db.scalar(
-            select(Transaction).where(
-                Transaction.id == data.seed_transaction_id,
-                Transaction.user_id == user_id,
-            )
+        seed_txn = await _movement_for_series(
+            db,
+            user_id,
+            data.seed_transaction_id,
+            transfer_detail="Un traspaso no puede marcarse como recurrente.",
         )
-        if seed_txn is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Transaction not found",
-            )
-        is_tr = await db.scalar(
-            select(Transaction.id).where(
-                Transaction.id == seed_txn.id,
-                is_transfer(),
-            )
-        )
-        if is_tr is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Un traspaso no puede marcarse como recurrente.",
-            )
-        existing_link = await db.scalar(
-            select(RecurringOccurrence.id).where(
-                RecurringOccurrence.transaction_id == seed_txn.id
-            )
-        )
-        if existing_link is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Este movimiento ya pertenece a una serie recurrente.",
-            )
 
-    merchant_key = normalize_merchant_query(
-        data.match_merchant_pattern or data.display_name
-    )
+    # The name that the user writes is for them. The bank keeps using its own, and that
+    # is the one that recognises the next payments.
+    merchant_key = normalize_merchant_query(data.match_merchant_pattern or "")
     if not merchant_key and seed_txn is not None:
-        dummy = Txn(
-            id=str(seed_txn.id),
-            account_id=str(seed_txn.account_id),
-            bank_name="",
-            connection_status="active",
-            date=seed_txn.date,
-            value_date=seed_txn.value_date,
-            amount=seed_txn.amount,
-            currency=seed_txn.currency,
-            direction="CRDT" if seed_txn.credit_debit_indicator == "CRDT" else "DBIT",
-            status=seed_txn.status,
-            description=seed_txn.description,
-            creditor_name=seed_txn.creditor_name,
-            debtor_name=seed_txn.debtor_name,
-            bank_transaction_code=seed_txn.bank_transaction_code,
-        )
-        merchant_key = extract_counterparty(dummy, use_brand_aliases=True)[0]
+        merchant_key = _merchant_key_of(seed_txn)
+    if not merchant_key:
+        merchant_key = normalize_merchant_query(data.display_name)
     merchant_key = (merchant_key or data.display_name.upper().strip())[:120]
 
     anchor_type = data.anchor_type or _DEFAULT_ANCHOR_TYPE.get(
         data.periodicity, "FIXED_DOM"
     )
-    if data.anchor_value is not None:
-        anchor_value = data.anchor_value
-    elif anchor_type == "FIXED_DOW":
-        anchor_value = data.next_predicted_date.weekday()
-    elif anchor_type == "FIXED_MONTH_DAY":
-        anchor_value = (
-            data.next_predicted_date.month * 100 + data.next_predicted_date.day
-        )
-    elif anchor_type == "LAST_BUSINESS_DAY":
-        anchor_value = 0
-    elif anchor_type == "END_OF_MONTH":
-        anchor_value = 31
-    else:
-        anchor_value = data.next_predicted_date.day
+    anchor_value = (
+        data.anchor_value
+        if data.anchor_value is not None
+        else _anchor_value_for(anchor_type, data.next_predicted_date)
+    )
 
     rc = RecurringCharge(
         user_id=user_id,
@@ -1534,9 +1335,8 @@ async def create_manual(
         status="active",
         user_confirmed=True,
         confidence=1.0,
-        occurrence_count=1 if seed_txn else 0,
-        first_seen_date=seed_txn.date if seed_txn else None,
-        last_seen_date=seed_txn.date if seed_txn else data.next_predicted_date,
+        occurrence_count=0,
+        last_seen_date=data.next_predicted_date,
         next_predicted_date=data.next_predicted_date,
         is_user_modified=True,
         match_merchant_pattern=data.match_merchant_pattern,
@@ -1544,7 +1344,7 @@ async def create_manual(
         match_amount_max=data.match_amount_max,
         is_installment=data.is_installment,
         installment_total=data.installment_total if data.is_installment else None,
-        installment_paid=((1 if seed_txn else 0) if data.is_installment else None),
+        installment_paid=0 if data.is_installment else None,
         installment_start_date=(
             data.installment_start_date
             or (seed_txn.date if seed_txn else data.next_predicted_date)
@@ -1559,18 +1359,12 @@ async def create_manual(
     await db.flush()
 
     if seed_txn is not None:
-        db.add(
-            RecurringOccurrence(
-                user_id=user_id,
-                charge_id=rc.id,
-                transaction_id=seed_txn.id,
-                match_method="manual",
-                expected_date=seed_txn.date,
-                expected_amount=rc.amount,
-            )
+        await _link_by_hand(
+            db,
+            rc,
+            seed_txn,
+            taken_detail="Este movimiento ya pertenece a una serie recurrente.",
         )
-        await db.flush()
-        await _refresh_occurrence_stats(db, rc)
 
     return await get_detail(db, user_id, rc.id, user_currency)
 
@@ -1591,35 +1385,15 @@ async def update_charge(
     if "account_id" in fields:
         await _validate_account_ownership(db, user_id, data.account_id)
 
-    for attr in (
-        "display_name",
-        "amount",
-        "amount_min",
-        "amount_max",
-        "amount_type",
-        "currency",
-        "direction",
-        "periodicity",
-        "next_predicted_date",
-        "anchor_type",
-        "anchor_value",
-        "weekend_mode",
-        "category_id",
-        "account_id",
-        "is_installment",
-        "installment_total",
-        "installment_start_date",
-        "contract_end_date",
-        "notes",
-        "match_merchant_pattern",
-        "match_amount_min",
-        "match_amount_max",
-    ):
-        if attr in fields:
-            val = getattr(data, attr)
-            if attr == "display_name" and val is not None:
-                val = val.strip()
+    previous_periodicity = rc.periodicity
+    changed: set[str] = set()
+    for attr in fields:
+        val = getattr(data, attr)
+        if attr == "display_name":
+            val = val.strip()
+        if getattr(rc, attr) != val:
             setattr(rc, attr, val)
+            changed.add(attr)
 
     if rc.is_installment and rc.installment_total is None:
         raise HTTPException(
@@ -1631,20 +1405,65 @@ async def update_charge(
         rc.installment_paid = None
         rc.installment_start_date = None
 
-    rc.is_user_modified = True
-    await db.flush()
-    if rc.is_installment and rc.installment_total is not None:
-        await _refresh_occurrence_stats(db, rc)
-        await db.flush()
+    if changed:
+        # Only what the user changed stops following the bank.
+        if not rc.is_user_modified:
+            rc.edited_fields = sorted(changed)
+        elif rc.edited_fields is not None:
+            rc.edited_fields = sorted(changed.union(rc.edited_fields))
+        rc.is_user_modified = True
+        dates = await _linked_dates(db, rc)
+        if "next_predicted_date" in changed:
+            rc.resumed_at = None
+        if changed & SCHEDULE_FIELDS:
+            _apply_edited_schedule(rc, changed, previous_periodicity, dates)
+        refresh_series(rc, dates, date.today())
+    return await _saved_response(db, rc, user_currency)
 
-    cat = await db.get(Category, rc.category_id) if rc.category_id is not None else None
-    today = date.today()
-    rates = (
-        await load_rates(db, (rc.currency, user_currency), (today,))
-        if rc.currency != user_currency
-        else None
-    )
-    return _to_response(rc, cat, rates, today, user_currency)
+
+# Anchors that make sense for each kind of periodicity.
+_WEEKLY = frozenset({"WEEKLY", "BIWEEKLY"})
+_MONTH_END = frozenset({"END_OF_MONTH", "LAST_BUSINESS_DAY"})
+
+
+def _anchor_fits(anchor_type: str, periodicity: str) -> bool:
+    if periodicity in _WEEKLY:
+        return anchor_type == "FIXED_DOW"
+    if periodicity == "SEMI_MONTHLY":
+        return anchor_type == "SEMI_MONTHLY"
+    if anchor_type in _MONTH_END:
+        return True
+    return anchor_type == _DEFAULT_ANCHOR_TYPE[periodicity]
+
+
+def _apply_edited_schedule(
+    rc: RecurringCharge,
+    changed: set[str],
+    previous_periodicity: str,
+    dates: list[date],
+) -> None:
+    """Keep the day of the charge, its periodicity and the next date consistent."""
+    if "next_predicted_date" in changed or not dates:
+        due = rc.next_predicted_date
+    else:
+        due = max(dates)
+
+    if "anchor_type" not in changed:
+        moved = "next_predicted_date" in changed and rc.anchor_type in _MONTH_END
+        if moved or not _anchor_fits(rc.anchor_type, rc.periodicity):
+            rc.anchor_type = _DEFAULT_ANCHOR_TYPE[rc.periodicity]
+    if "anchor_value" not in changed:
+        same_day = (
+            "next_predicted_date" not in changed
+            and rc.periodicity == previous_periodicity
+            and "anchor_type" not in changed
+        )
+        if not same_day:
+            rc.anchor_value = _anchor_value_for(rc.anchor_type, due)
+    if "next_predicted_date" not in changed and dates:
+        rc.next_predicted_date = compute_next_date_from_rule(
+            due, rc.periodicity, rc.anchor_type, rc.anchor_value, rc.weekend_mode
+        )
 
 
 async def confirm(
@@ -1656,24 +1475,32 @@ async def confirm(
     """User manually confirms a suggested charge."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
     rc.user_confirmed = True
+    rc.needs_review = False
     if rc.status != SUSPENDED:
-        rc.status = "active"
-        rc.end_reason = None
-        rc.ended_at = None
-        rc.paused_at = None
-    await db.flush()
-    cat = await db.get(Category, rc.category_id) if rc.category_id else None
+        await _activate(db, rc)
+    return await _saved_response(db, rc, user_currency)
+
+
+async def _activate(db: AsyncSession, rc: RecurringCharge) -> None:
+    """Make active a series that the user wants, whatever its status was."""
     today = date.today()
-    rates = (
-        await load_rates(db, (rc.currency, user_currency), (today,))
-        if rc.currency != user_currency
-        else None
-    )
-    return _to_response(rc, cat, rates, today, user_currency)
+    if rc.status in ("paused", "ended", "rejected"):
+        rc.resumed_at = today
+    if rc.end_reason == "installment_completed":
+        # The plan was paid. What goes on being charged is no longer that plan.
+        rc.is_installment = False
+        rc.installment_total = None
+        rc.installment_paid = None
+        rc.installment_start_date = None
+    rc.status = "active"
+    rc.end_reason = None
+    rc.ended_at = None
+    rc.paused_at = None
+    refresh_series(rc, await _linked_dates(db, rc), today)
 
 
 async def dismiss(db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID) -> bool:
-    """Reject a recurring charge ('No es recurrente'). Detection skips its band."""
+    """Reject a recurring charge ('No es recurrente'). Detection skips that series."""
     rc = await get_by_id(db, user_id, charge_id)
     if rc is None:
         return False
@@ -1690,17 +1517,9 @@ async def pause(
 ) -> RecurringChargeResponse:
     """Pause a recurring series until user resumes or a new charge arrives."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
-    today = date.today()
     rc.status = "paused"
-    rc.paused_at = today
-    await db.flush()
-    cat = await db.get(Category, rc.category_id) if rc.category_id else None
-    rates = (
-        await load_rates(db, (rc.currency, user_currency), (today,))
-        if rc.currency != user_currency
-        else None
-    )
-    return _to_response(rc, cat, rates, today, user_currency)
+    rc.paused_at = date.today()
+    return await _saved_response(db, rc, user_currency)
 
 
 async def end_series(
@@ -1711,19 +1530,11 @@ async def end_series(
 ) -> RecurringChargeResponse:
     """Mark a recurring series as cancelled by the user ('Me he dado de baja')."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
-    today = date.today()
     rc.status = "ended"
     rc.end_reason = "user_cancelled"
-    rc.ended_at = today
+    rc.ended_at = date.today()
     rc.paused_at = None
-    await db.flush()
-    cat = await db.get(Category, rc.category_id) if rc.category_id else None
-    rates = (
-        await load_rates(db, (rc.currency, user_currency), (today,))
-        if rc.currency != user_currency
-        else None
-    )
-    return _to_response(rc, cat, rates, today, user_currency)
+    return await _saved_response(db, rc, user_currency)
 
 
 async def resume(
@@ -1752,20 +1563,11 @@ async def resume(
         if clash is not None:
             rc.series_key = f"{rc.series_key[:140]}#resumed-{uuid.uuid4().hex[:8]}"
 
-    rc.status = "active"
     rc.user_confirmed = True
-    rc.paused_at = None
-    rc.ended_at = None
-    rc.end_reason = None
-    await db.flush()
-    cat = await db.get(Category, rc.category_id) if rc.category_id else None
-    today = date.today()
-    rates = (
-        await load_rates(db, (rc.currency, user_currency), (today,))
-        if rc.currency != user_currency
-        else None
-    )
-    return _to_response(rc, cat, rates, today, user_currency)
+    rc.needs_review = False
+    rc.merged_into_id = None
+    await _activate(db, rc)
+    return await _saved_response(db, rc, user_currency)
 
 
 async def set_installment(
@@ -1781,48 +1583,14 @@ async def set_installment(
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
     rc.is_installment = True
     rc.installment_total = total
-    effective_start = (
+    rc.installment_start_date = (
         start_date
         or rc.installment_start_date
         or rc.first_seen_date
         or rc.last_seen_date
     )
-    rc.installment_start_date = effective_start
-
-    linked_dates = list(
-        (
-            await db.scalars(
-                select(Transaction.date)
-                .join(
-                    RecurringOccurrence,
-                    RecurringOccurrence.transaction_id == Transaction.id,
-                )
-                .where(RecurringOccurrence.charge_id == rc.id)
-            )
-        ).all()
-    )
-    if linked_dates:
-        rc.installment_paid = sum(1 for d in linked_dates if d >= effective_start)
-        if rc.installment_paid >= total:
-            rc.status = "ended"
-            rc.end_reason = "installment_completed"
-            rc.ended_at = max(linked_dates)
-    else:
-        rc.installment_paid = rc.occurrence_count
-        if rc.installment_paid >= total:
-            rc.status = "ended"
-            rc.end_reason = "installment_completed"
-            rc.ended_at = rc.last_seen_date
-
-    await db.flush()
-    cat = await db.get(Category, rc.category_id) if rc.category_id else None
-    today = date.today()
-    rates = (
-        await load_rates(db, (rc.currency, user_currency), (today,))
-        if rc.currency != user_currency
-        else None
-    )
-    return _to_response(rc, cat, rates, today, user_currency)
+    refresh_series(rc, await _linked_dates(db, rc), date.today())
+    return await _saved_response(db, rc, user_currency)
 
 
 async def link_transaction(
@@ -1834,57 +1602,18 @@ async def link_transaction(
 ) -> RecurringDetailResponse:
     """Manually link a user transaction to a recurring series."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
-    txn = await db.scalar(
-        select(Transaction).where(
-            Transaction.id == transaction_id,
-            Transaction.user_id == user_id,
-        )
+    txn = await _movement_for_series(
+        db,
+        user_id,
+        transaction_id,
+        transfer_detail="Un traspaso no puede vincularse a una serie recurrente.",
     )
-    if txn is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Transaction not found"
-        )
-    is_tr = await db.scalar(
-        select(Transaction.id).where(Transaction.id == txn.id, is_transfer())
+    await _link_by_hand(
+        db,
+        rc,
+        txn,
+        taken_detail="Este movimiento ya está vinculado a otra serie recurrente.",
     )
-    if is_tr is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Un traspaso no puede vincularse a una serie recurrente.",
-        )
-
-    existing = await db.scalar(
-        select(RecurringOccurrence).where(RecurringOccurrence.transaction_id == txn.id)
-    )
-    if existing is not None:
-        if existing.charge_id == rc.id:
-            existing.match_method = "manual"
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Este movimiento ya está vinculado a otra serie recurrente.",
-            )
-    else:
-        db.add(
-            RecurringOccurrence(
-                user_id=user_id,
-                charge_id=rc.id,
-                transaction_id=txn.id,
-                match_method="manual",
-                expected_date=txn.date,
-                expected_amount=rc.amount,
-            )
-        )
-    await db.flush()
-    await _refresh_occurrence_stats(db, rc)
-    if txn.date >= rc.last_seen_date and rc.next_predicted_date <= txn.date:
-        rc.next_predicted_date = compute_next_date_from_rule(
-            txn.date,
-            rc.periodicity,
-            rc.anchor_type,
-            rc.anchor_value,
-            rc.weekend_mode,
-        )
     await db.flush()
     return await get_detail(db, user_id, rc.id, user_currency)
 
@@ -1895,7 +1624,7 @@ async def unlink_transaction(
     charge_id: uuid.UUID,
     transaction_id: uuid.UUID,
 ) -> bool:
-    """Remove the occurrence link between a charge and a transaction."""
+    """Take a movement out of a series, also for the next synchronisations."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
     occ = await db.scalar(
         select(RecurringOccurrence).where(
@@ -1906,9 +1635,27 @@ async def unlink_transaction(
     )
     if occ is None:
         return False
-    await db.delete(occ)
-    await db.flush()
-    await _refresh_occurrence_stats(db, rc)
+    removed = await db.scalar(
+        select(Transaction.date).where(Transaction.id == transaction_id)
+    )
+    try:
+        async with db.begin_nested():
+            await db.execute(
+                sa_delete(RecurringOccurrence).where(RecurringOccurrence.id == occ.id)
+            )
+            db.add(
+                RecurringExclusion(
+                    user_id=user_id, charge_id=rc.id, transaction_id=transaction_id
+                )
+            )
+    except IntegrityError:
+        # The same request twice at once: the other one has just done it.
+        return False
+    dates = await _linked_dates(db, rc)
+    if dates:
+        refresh_series(rc, dates, date.today())
+    elif removed is not None:
+        forget_payments(rc, removed, date.today())
     await db.flush()
     return True
 
@@ -1923,6 +1670,16 @@ async def merge_series(
     """Merge ``source_id`` into ``target_id``, moving all occurrences safely."""
     source = _require_charge(await get_by_id(db, user_id, source_id))
     target = _require_charge(await get_by_id(db, user_id, target_id))
+    if source.direction != target.direction:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No se puede fusionar un gasto con un ingreso.",
+        )
+    if target.status == "rejected" or target.merged_into_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="La serie de destino ya no está en uso.",
+        )
 
     await db.execute(
         update(RecurringOccurrence)
@@ -1932,18 +1689,29 @@ async def merge_series(
         )
         .values(charge_id=target.id)
     )
-    target.is_user_modified = True
-    if source.source == "manual":
-        await db.delete(source)
-    else:
-        source.status = "ended"
-        source.end_reason = "merged"
-        source.ended_at = date.today()
-        source.occurrence_count = 0
-        source.series_key = None
+    # The source stays as a pointer: its next payments also belong to the target.
+    await db.execute(
+        update(RecurringCharge)
+        .where(
+            RecurringCharge.user_id == user_id,
+            RecurringCharge.merged_into_id == source.id,
+        )
+        .values(merged_into_id=target.id)
+    )
+    source.status = "ended"
+    source.end_reason = "merged"
+    source.ended_at = date.today()
+    source.occurrence_count = 0
+    source.merged_into_id = target.id
 
+    # The user chose to keep the name of the target.
+    if not target.is_user_modified:
+        target.edited_fields = ["display_name"]
+    elif target.edited_fields is not None:
+        target.edited_fields = sorted({"display_name", *target.edited_fields})
+    target.is_user_modified = True
     await db.flush()
-    await _refresh_occurrence_stats(db, target)
+    refresh_series(target, await _linked_dates(db, target), date.today())
     await db.flush()
     return await get_detail(db, user_id, target.id, user_currency)
 
@@ -1970,12 +1738,17 @@ def _build_cold_start_hints(
     txns: list[Txn],
     linked_txn_ids: set[str],
     existing_keys: set[tuple[str, str]],
+    ignored_txn_ids: set[str],
     limit: int,
 ) -> list[ColdStartHint]:
+    # Ignoring a hint is about who is paid, not only about that movement.
+    hidden = existing_keys | {
+        (extract_counterparty(t, use_brand_aliases=True)[0], t.direction)
+        for t in txns
+        if t.id in ignored_txn_ids
+    }
     raw_hints = detect_cold_start_hints(txns, linked_txn_ids, limit=limit * 4)
-    filtered = [
-        h for h in raw_hints if (h.merchant_key, h.direction) not in existing_keys
-    ]
+    filtered = [h for h in raw_hints if (h.merchant_key, h.direction) not in hidden]
     return filtered[:limit]
 
 
@@ -1983,64 +1756,9 @@ async def get_cold_start_hints(
     db: AsyncSession, user_id: uuid.UUID, *, limit: int = 5
 ) -> list[ColdStartHintResponse]:
     """Return up to ``limit`` 1-occurrence high-signal hints respecting dismissals."""
-    raw_rows = (
-        await db.execute(
-            select(
-                Transaction.id,
-                Transaction.account_id,
-                BankConnection.bank_name,
-                BankConnection.status,
-                Transaction.date,
-                Transaction.value_date,
-                Transaction.amount,
-                Transaction.currency,
-                Transaction.credit_debit_indicator,
-                Transaction.status,
-                Transaction.description,
-                Transaction.creditor_name,
-                Transaction.debtor_name,
-                Transaction.bank_transaction_code,
-                Transaction.merchant_category_code,
-                Transaction.category_id,
-                Category.name,
-            )
-            .join(BankAccount, Transaction.account_id == BankAccount.id)
-            .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-            .outerjoin(Category, Transaction.category_id == Category.id)
-            .where(
-                Transaction.user_id == user_id,
-                Transaction.status == "BOOK",
-                Transaction.amount != 0,
-                ~is_transfer(),
-                BankConnection.status != "disconnected",
-            )
-        )
-    ).all()
-    if not raw_rows:
+    txns = await _load_movements(db, user_id)
+    if not txns:
         return []
-
-    txns: list[Txn] = [
-        Txn(
-            id=str(row[0]),
-            account_id=str(row[1]),
-            bank_name=row[2],
-            connection_status=row[3],
-            date=row[4],
-            value_date=row[5],
-            amount=row[6],
-            currency=row[7],
-            direction="CRDT" if row[8] == "CRDT" else "DBIT",
-            status=row[9],
-            description=row[10],
-            creditor_name=row[11],
-            debtor_name=row[12],
-            bank_transaction_code=row[13],
-            merchant_category_code=row[14],
-            category_id=str(row[15]) if row[15] is not None else None,
-            category_name=row[16],
-        )
-        for row in raw_rows
-    ]
 
     linked_ids = {
         str(tid)
@@ -2064,8 +1782,18 @@ async def get_cold_start_hints(
         ).all()
     }
 
+    ignored = {
+        str(txn_id)
+        for txn_id in await db.scalars(
+            select(RecurringExclusion.transaction_id).where(
+                RecurringExclusion.user_id == user_id,
+                RecurringExclusion.charge_id.is_(None),
+            )
+        )
+    }
+
     hints = await asyncio.to_thread(
-        _build_cold_start_hints, txns, linked_ids, existing_keys, limit
+        _build_cold_start_hints, txns, linked_ids, existing_keys, ignored, limit
     )
     return [
         ColdStartHintResponse(
@@ -2088,72 +1816,32 @@ async def dismiss_cold_start_hint(
     db: AsyncSession, user_id: uuid.UUID, txn_id: uuid.UUID
 ) -> bool:
     """Persist dismissal of a 1-occurrence cold-start hint so it does not reappear."""
-    txn = await db.scalar(
-        select(Transaction).where(
+    owned = await db.scalar(
+        select(Transaction.id).where(
             Transaction.id == txn_id,
             Transaction.user_id == user_id,
         )
     )
-    if txn is None:
+    if owned is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Transaction not found",
         )
-
-    direction: Direction = "CRDT" if txn.credit_debit_indicator == "CRDT" else "DBIT"
-    dummy = Txn(
-        id=str(txn.id),
-        account_id=str(txn.account_id),
-        bank_name="",
-        connection_status="active",
-        date=txn.date,
-        value_date=txn.value_date,
-        amount=txn.amount,
-        currency=txn.currency,
-        direction=direction,
-        status=txn.status,
-        description=txn.description,
-        creditor_name=txn.creditor_name,
-        debtor_name=txn.debtor_name,
-        bank_transaction_code=txn.bank_transaction_code,
-    )
-    mk, disp = extract_counterparty(dummy, use_brand_aliases=True)
-    mk = (mk or (txn.description or "UNKNOWN").upper().strip())[:120]
-    disp = (disp or txn.description or mk)[:200]
-
-    existing = await db.scalar(
-        select(RecurringCharge.id).where(
-            RecurringCharge.user_id == user_id,
-            RecurringCharge.merchant_key == mk,
-            RecurringCharge.direction == direction,
-            RecurringCharge.status == "rejected",
+    already = await db.scalar(
+        select(RecurringExclusion.id).where(
+            RecurringExclusion.transaction_id == txn_id,
+            RecurringExclusion.charge_id.is_(None),
         )
     )
-    if existing is not None:
-        return True
-
-    amt = abs(txn.amount).quantize(_CENT, ROUND_HALF_UP)
-    db.add(
-        RecurringCharge(
-            user_id=user_id,
-            series_key=f"HINT|{txn.id}",
-            merchant_key=mk,
-            display_name=disp,
-            direction=direction,
-            source="auto",
-            amount=amt,
-            amount_min=amt,
-            amount_max=amt,
-            currency=txn.currency,
-            periodicity="MONTHLY",
-            status="rejected",
-            user_confirmed=False,
-            confidence=0.4,
-            occurrence_count=1,
-            first_seen_date=txn.date,
-            last_seen_date=txn.date,
-            next_predicted_date=txn.date,
-        )
-    )
-    await db.flush()
+    if already is None:
+        # Only the hint: if it does repeat, the user will want to know.
+        try:
+            async with db.begin_nested():
+                db.add(
+                    RecurringExclusion(
+                        user_id=user_id, charge_id=None, transaction_id=txn_id
+                    )
+                )
+        except IntegrityError:
+            pass  # The same request twice at once.
     return True

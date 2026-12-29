@@ -41,6 +41,7 @@ from app.investments.models import (  # noqa: F401
 )
 from app.recurring_charges.models import (  # noqa: F401
     RecurringCharge,
+    RecurringExclusion,
     RecurringOccurrence,
 )
 from app.transactions.models import Transaction  # noqa: F401

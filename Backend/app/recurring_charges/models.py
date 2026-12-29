@@ -29,6 +29,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
 _ACTIVE_SERIES_KEY = text("series_key IS NOT NULL AND status <> 'rejected'")
+_IGNORED_HINT = text("charge_id IS NULL")
 _JSON_TYPE = JSON().with_variant(JSONB, "postgresql")
 
 
@@ -100,7 +101,7 @@ class RecurringCharge(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="suggested", server_default="suggested"
     )
-    # user_cancelled | auto_lapsed | installment_completed
+    # user_cancelled | auto_lapsed | installment_completed | merged
     end_reason: Mapped[str | None] = mapped_column(String(30), nullable=True)
     user_confirmed: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
@@ -117,9 +118,23 @@ class RecurringCharge(Base):
     paused_at: Mapped[date | None] = mapped_column(Date, nullable=True)
     ended_at: Mapped[date | None] = mapped_column(Date, nullable=True)
 
+    # The user reactivated it: the next payment is not expected before this day.
+    resumed_at: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Charged again after the user cancelled it. Only the user takes it out of
+    # suggested, however many payments arrive.
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    # Its payments, past and future, belong to this other series.
+    merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("recurring_charges.id", ondelete="CASCADE"), nullable=True
+    )
+
     is_user_modified: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+    # Fields that the user wrote. Detection keeps updating all the others.
+    edited_fields: Mapped[list[str] | None] = mapped_column(_JSON_TYPE, nullable=True)
     match_merchant_pattern: Mapped[str | None] = mapped_column(
         String(160), nullable=True
     )
@@ -218,5 +233,52 @@ class RecurringOccurrence(Base):
             "ix_recurring_occurrences_charge_transaction",
             "charge_id",
             "transaction_id",
+        ),
+    )
+
+
+class RecurringExclusion(Base):
+    """What the user took apart, so that no later detection puts it together again.
+
+    With ``charge_id``, the movement was unlinked from that series. Without it, the
+    movement was the hint of a possible series that the user ignored.
+    """
+
+    __tablename__ = "recurring_exclusions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=func.gen_random_uuid(),
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    charge_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("recurring_charges.id", ondelete="CASCADE"), nullable=True
+    )
+    transaction_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transactions.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "charge_id",
+            "transaction_id",
+            name="uq_recurring_exclusions_charge_transaction",
+        ),
+        Index(
+            "uq_recurring_exclusions_hint",
+            "transaction_id",
+            unique=True,
+            postgresql_where=_IGNORED_HINT,
+            sqlite_where=_IGNORED_HINT,
         ),
     )
