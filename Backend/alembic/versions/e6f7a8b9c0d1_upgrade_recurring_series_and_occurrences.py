@@ -193,7 +193,10 @@ def upgrade() -> None:
             SET
                 status = CASE status
                     WHEN 'possible' THEN 'suggested'
-                    WHEN 'confirmed' THEN 'active'
+                    WHEN 'confirmed' THEN CASE
+                        WHEN user_confirmed OR occurrence_count >= 3 THEN 'active'
+                        ELSE 'suggested'
+                    END
                     WHEN 'dismissed' THEN 'rejected'
                     ELSE status
                 END,
@@ -216,7 +219,10 @@ def upgrade() -> None:
             SET
                 status = CASE status
                     WHEN 'possible' THEN 'suggested'
-                    WHEN 'confirmed' THEN 'active'
+                    WHEN 'confirmed' THEN CASE
+                        WHEN user_confirmed OR occurrence_count >= 3 THEN 'active'
+                        ELSE 'suggested'
+                    END
                     WHEN 'dismissed' THEN 'rejected'
                     ELSE status
                 END,
@@ -435,7 +441,43 @@ def downgrade() -> None:
         batch_op.drop_constraint(op.f("ck_recurring_charges_source"), type_="check")
         batch_op.drop_constraint(op.f("ck_recurring_charges_direction"), type_="check")
 
-    # Revert lifecycle statuses and keep one row per (user_id, merchant_key)
+    # The previous version only knows expenses: an income would be shown as one.
+    op.execute("DELETE FROM recurring_charges WHERE direction = 'CRDT'")
+    # And it allows one row per merchant. Keep the one that the user cares about most:
+    # confirmed first, then the ones in use, then the most recent.
+    op.execute(
+        """
+        DELETE FROM recurring_charges
+        WHERE id IN (
+            SELECT id FROM (
+                SELECT
+                    id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY user_id, SUBSTR(merchant_key, 1, 100)
+                        ORDER BY
+                            CASE
+                                WHEN status IN ('rejected', 'ended') THEN 1
+                                ELSE 0
+                            END,
+                            CASE WHEN user_confirmed THEN 0 ELSE 1 END,
+                            CASE status
+                                WHEN 'active' THEN 0
+                                WHEN 'overdue' THEN 0
+                                WHEN 'suspended' THEN 1
+                                WHEN 'paused' THEN 2
+                                WHEN 'suggested' THEN 3
+                                WHEN 'rejected' THEN 4
+                                ELSE 5
+                            END,
+                            last_seen_date DESC,
+                            id
+                    ) AS position
+                FROM recurring_charges
+            ) AS ranked
+            WHERE position > 1
+        )
+        """
+    )
     op.execute(
         """
         UPDATE recurring_charges
@@ -459,27 +501,6 @@ def downgrade() -> None:
             merchant_key = SUBSTR(merchant_key, 1, 100)
         """
     )
-    # Remove duplicate (user_id, merchant_key) rows before restoring unique constraint
-    dialect = op.get_bind().dialect.name
-    if dialect == "postgresql":
-        op.execute(
-            """
-            DELETE FROM recurring_charges AS extra
-            USING recurring_charges AS kept
-            WHERE extra.user_id = kept.user_id
-              AND extra.merchant_key = kept.merchant_key
-              AND extra.id::text > kept.id::text
-            """
-        )
-    else:
-        op.execute(
-            """
-            DELETE FROM recurring_charges
-            WHERE id NOT IN (
-                SELECT MIN(id) FROM recurring_charges GROUP BY user_id, merchant_key
-            )
-            """
-        )
 
     with op.batch_alter_table("recurring_charges") as batch_op:
         batch_op.drop_constraint(
