@@ -128,6 +128,29 @@ async def test_what_is_left_to_pay_this_month(
         assert left == (wanted if direction == "DBIT" else wanted[::-1])
 
 
+@pytest.mark.parametrize(
+    ("paid", "expected"), [(10, "100.00"), (9, "200.00"), (2, "300.00"), (11, "0.00")]
+)
+async def test_a_plan_does_not_charge_more_than_what_is_left(
+    world: World, paid: int, expected: str
+) -> None:
+    """12, 19 and 26 June, but the plan has 11 payments."""
+    await add(
+        world,
+        "SOFA A PLAZOS",
+        date(2026, 6, 12),
+        amount="100.00",
+        periodicity="WEEKLY",
+        anchor_type="FIXED_DOW",
+        anchor_value=4,
+        is_installment=True,
+        installment_total=11,
+        installment_paid=paid,
+    )
+    listing = await svc.list_recurring(world.db, world.user_id, as_of=TODAY)
+    assert listing.summary.remaining_this_month_expenses == Decimal(expected)
+
+
 async def test_the_feed_only_has_what_is_coming_soon(world: World) -> None:
     soon = TODAY + timedelta(days=10)
     await add(world, "PRONTO", soon)

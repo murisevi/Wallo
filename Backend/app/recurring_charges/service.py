@@ -685,7 +685,15 @@ async def reconcile_after_disconnect(db: AsyncSession, user_id: uuid.UUID) -> No
 
 
 def _remaining_hits_this_month(rc: RecurringCharge, today: date) -> int:
-    """Count remaining occurrences of an active/overdue series in the current month."""
+    """Payments of an active/overdue series still to come in the current month."""
+    hits = _due_dates_this_month(rc, today)
+    if rc.is_installment and rc.installment_total is not None:
+        # A plan does not charge more than what is left of it.
+        return min(hits, max(0, rc.installment_total - (rc.installment_paid or 0)))
+    return hits
+
+
+def _due_dates_this_month(rc: RecurringCharge, today: date) -> int:
     month_end = date(
         today.year, today.month, last_day_of_month(today.year, today.month)
     )
