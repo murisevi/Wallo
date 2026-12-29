@@ -5,6 +5,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { LogOut, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
+import { HideAmountsButton } from '@/components/features/amounts';
 import { AutomaticBankSync } from '@/components/features/banking/AutomaticBankSync';
 import { isBankCallback } from '@/lib/banking-state';
 
@@ -80,7 +81,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md shadow-header">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           {/* Logo + nav links */}
-          <div className="flex items-center gap-8">
+          <div className="flex items-center gap-5 xl:gap-8">
             <span className="text-xl font-extrabold tracking-tight text-[#0060ad]">Wallo</span>
             <nav className="hidden lg:flex items-center gap-1">
               {navLinks.map(({ href, label }) => {
@@ -102,12 +103,13 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
             </nav>
           </div>
 
-          {/* User info + logout */}
+          {/* User info + privacy toggle + logout */}
           <div className="flex items-center gap-3">
             {/* Hidden at lg: the seven links leave no room for it */}
             <span className="hidden max-w-48 truncate text-sm font-medium text-[#303333] sm:block lg:hidden xl:block">
               {user?.name}
             </span>
+            <HideAmountsButton />
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#e8f0f8] text-xs font-bold text-[#0060ad]">
               {initials}
             </div>
