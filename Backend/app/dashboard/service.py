@@ -8,7 +8,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -27,10 +27,10 @@ from app.dashboard.schemas import (
 from app.exchange_rates.service import converted_balance, load_rates
 from app.goals.service import get_active_goal_and_reserved_with_status
 from app.investments.portfolio import get_dashboard_summary
+from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
 from app.recurring_charges.service import (
     get_upcoming_feed as get_upcoming_recurring_feed,
 )
-from app.recurring_charges.service import load_recurring_links
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
 from app.transactions.service import AMOUNT_EUR
@@ -163,7 +163,13 @@ class DashboardService:
         """Load the 5 most recent transactions across all connected accounts."""
         txn_stmt = (
             select(
-                Transaction, BankAccount.iban, AMOUNT_EUR, Category, SuggestedCategory
+                Transaction,
+                BankAccount.iban,
+                AMOUNT_EUR,
+                Category,
+                SuggestedCategory,
+                RecurringCharge.id,
+                RecurringCharge.display_name,
             )
             .join(BankAccount, Transaction.account_id == BankAccount.id)
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
@@ -171,6 +177,20 @@ class DashboardService:
             .outerjoin(
                 SuggestedCategory,
                 Transaction.suggested_category_id == SuggestedCategory.id,
+            )
+            .outerjoin(
+                RecurringOccurrence,
+                and_(
+                    RecurringOccurrence.transaction_id == Transaction.id,
+                    RecurringOccurrence.user_id == Transaction.user_id,
+                ),
+            )
+            .outerjoin(
+                RecurringCharge,
+                and_(
+                    RecurringOccurrence.charge_id == RecurringCharge.id,
+                    RecurringCharge.status != "rejected",
+                ),
             )
             .where(
                 Transaction.user_id == user_id,
@@ -186,18 +206,27 @@ class DashboardService:
             .limit(5)
         )
         txn_rows = (await self._db.execute(txn_stmt)).all()
-        txn_ids = [txn.id for txn, *_ in txn_rows]
-        transfers = await load_transfers(self._db, user_id, txn_ids)
-        recurring_links = await load_recurring_links(self._db, user_id, txn_ids)
+        transfers = await load_transfers(
+            self._db, user_id, [txn.id for txn, *_ in txn_rows]
+        )
 
         recent: list[TransactionResponse] = []
-        for txn, iban, amount_eur, category, suggested_category in txn_rows:
+        for (
+            txn,
+            iban,
+            amount_eur,
+            category,
+            suggested_category,
+            rec_id,
+            rec_name,
+        ) in txn_rows:
             resp = TransactionResponse.model_validate(txn)
             resp.account_iban = mask_iban(iban)
             resp.amount_eur = amount_eur
             resp.transfer = transfers.get(txn.id)
-            if (link := recurring_links.get(txn.id)) is not None:
-                resp.recurring_charge_id, resp.recurring_display_name = link
+            if rec_id is not None and rec_name is not None:
+                resp.recurring_charge_id = rec_id
+                resp.recurring_display_name = rec_name
             if category is not None:
                 resp.category_name = category.name
                 resp.category_icon = category.icon
