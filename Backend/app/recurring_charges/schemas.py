@@ -188,6 +188,22 @@ class RecurringCreateRequest(BaseModel):
         return self
 
 
+# Columns that always have a value: they can be left out, but not emptied.
+_REQUIRED_FIELDS = (
+    "display_name",
+    "amount",
+    "amount_type",
+    "currency",
+    "direction",
+    "periodicity",
+    "next_predicted_date",
+    "anchor_type",
+    "anchor_value",
+    "weekend_mode",
+    "is_installment",
+)
+
+
 class RecurringUpdateRequest(BaseModel):
     display_name: (
         Annotated[str, Field(min_length=1, max_length=200), STORABLE] | None
@@ -218,6 +234,9 @@ class RecurringUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_ranges(self) -> RecurringUpdateRequest:
+        for name in _REQUIRED_FIELDS:
+            if name in self.model_fields_set and getattr(self, name) is None:
+                raise ValueError(f"{name} no puede quedar vacío.")
         if (
             self.amount_min is not None
             and self.amount_max is not None

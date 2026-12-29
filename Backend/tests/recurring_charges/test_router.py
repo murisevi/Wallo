@@ -503,6 +503,40 @@ async def test_patch_marks_user_modified_and_survives_sync(
     assert Decimal(after["amount"]) == Decimal("11.50")
 
 
+@pytest.mark.parametrize(
+    ("field", "status_code"),
+    [
+        ("display_name", 422),
+        ("amount", 422),
+        ("amount_type", 422),
+        ("currency", 422),
+        ("direction", 422),
+        ("periodicity", 422),
+        ("next_predicted_date", 422),
+        ("anchor_type", 422),
+        ("anchor_value", 422),
+        ("weekend_mode", 422),
+        ("is_installment", 422),
+        ("notes", 200),
+        ("category_id", 200),
+        ("contract_end_date", 200),
+    ],
+)
+async def test_patch_only_empties_what_can_be_empty(
+    api: AsyncClient,
+    user: BankUser,
+    charge_id: uuid.UUID,
+    field: str,
+    status_code: int,
+) -> None:
+    answer = await api.patch(
+        f"/api/v1/recurring-charges/{charge_id}",
+        headers=user.headers,
+        json={field: None},
+    )
+    assert answer.status_code == status_code
+
+
 async def test_merge_link_unlink_resume_and_idor(
     api: AsyncClient, sessions: Sessions, user: BankUser
 ) -> None:
