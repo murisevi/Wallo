@@ -639,7 +639,11 @@ def _fit_best_chain(
     *,
     allow_biweekly_2: bool = False,
 ) -> _ChainMatch | None:
-    """Find the strongest periodic subsequence via gap-tolerant DP."""
+    """Find the strongest periodic subsequence via gap-tolerant DP.
+
+    Between chains of the same length, the best one does not go from one account to
+    another: the same charge may be paid from two banks on the same day.
+    """
     ordered = sorted(items, key=lambda x: (x[0].date, x[0].id))
     if len(ordered) > 120:
         ordered = ordered[-120:]
@@ -656,12 +660,13 @@ def _fit_best_chain(
 
         dp_len = [1] * n
         dp_skips = [0] * n
+        dp_moves = [0] * n  # changes of account
         dp_err = [0.0] * n
         dp_prev = [-1] * n
 
         for i in range(1, n):
             di = ordered[i][0].date
-            best_tuple = (1, 0, 0.0, -1)
+            best_tuple = (1, 0, 0, 0.0, -1)
             for j in range(i - 1, -1, -1):
                 dj = ordered[j][0].date
                 gap = (di - dj).days
@@ -705,16 +710,24 @@ def _fit_best_chain(
 
                 cand_len = dp_len[j] + 1
                 cand_skips = dp_skips[j] + (1 if is_skip else 0)
+                cand_moves = dp_moves[j] + (
+                    ordered[i][0].account_id != ordered[j][0].account_id
+                )
                 cand_err = dp_err[j] + err
-                cand_key = (cand_len, -cand_skips, -cand_err)
-                best_key = (best_tuple[0], -best_tuple[1], -best_tuple[2])
+                cand_key = (cand_len, -cand_skips, -cand_moves, -cand_err)
+                best_key = (
+                    best_tuple[0],
+                    -best_tuple[1],
+                    -best_tuple[2],
+                    -best_tuple[3],
+                )
                 if cand_key > best_key:
-                    best_tuple = (cand_len, cand_skips, cand_err, j)
+                    best_tuple = (cand_len, cand_skips, cand_moves, cand_err, j)
 
-            dp_len[i], dp_skips[i], dp_err[i], dp_prev[i] = best_tuple
+            dp_len[i], dp_skips[i], dp_moves[i], dp_err[i], dp_prev[i] = best_tuple
 
         best_end = -1
-        best_end_key = (0, -999, -999999.0, date.min)
+        best_end_key = (0, -999, -999, -999999.0, date.min)
         for i in range(n):
             chain_len = dp_len[i]
             sk = dp_skips[i]
@@ -722,7 +735,7 @@ def _fit_best_chain(
                 continue
             if sk > 0 and chain_len < spec.allow_skip_min_hits:
                 continue
-            key = (chain_len, -sk, -dp_err[i], ordered[i][0].date)
+            key = (chain_len, -sk, -dp_moves[i], -dp_err[i], ordered[i][0].date)
             if key > best_end_key:
                 best_end_key = key
                 best_end = i

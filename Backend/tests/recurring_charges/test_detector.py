@@ -1496,3 +1496,49 @@ def test_a_refund_without_a_name_gives_back_the_only_charge_it_can() -> None:
     ]
     _, excluded = net_refunds_and_reversals(txns)
     assert excluded == {"only", "back"}
+
+
+@pytest.mark.parametrize("late", [0, 1])
+@pytest.mark.parametrize("mixed", range(8))
+def test_two_accounts_with_the_same_charge_are_two_series(
+    mixed: int, late: int
+) -> None:
+    """Whatever the order of the ids, and even if one bank is a day late once."""
+    txns = []
+    for month in range(1, 5):
+        first = "ab" if mixed >> (month - 1) & 1 else "ba"
+        for account in "ab":
+            day = 5 + late * (account == "b" and month == 2)
+            txns.append(
+                _t(
+                    f"{month}{first.index(account)}",
+                    date(2026, month, day),
+                    "9.99",
+                    desc="TELECOM FICTICIA",
+                    cred="TELECOM FICTICIA",
+                    acc=account,
+                )
+            )
+    found = detect_option_c(txns, date(2026, 4, 10), FxTable())
+
+    account = {t.id: t.account_id for t in txns}
+    assert sorted("".join(account[i] for i in s.transaction_ids) for s in found) == [
+        "aaaa",
+        "bbbb",
+    ]
+
+
+def test_a_series_goes_on_when_it_is_paid_from_another_account() -> None:
+    txns = [
+        _t(
+            str(month),
+            date(2026, month, 5),
+            "9.99",
+            desc="TELECOM FICTICIA",
+            cred="TELECOM FICTICIA",
+            acc="a" if month < 4 else "b",
+        )
+        for month in range(1, 7)
+    ]
+    [series] = detect_option_c(txns, date(2026, 6, 10), FxTable())
+    assert series.occurrence_count == 6

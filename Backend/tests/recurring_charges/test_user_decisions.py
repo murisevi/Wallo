@@ -1169,6 +1169,30 @@ async def test_disconnecting_a_bank_leaves_the_other_one_as_it_was(
     assert await world.monthly() == Decimal("55.00")
 
 
+async def test_the_same_charge_on_the_same_day_from_two_banks(world: World) -> None:
+    """Same company, price and day. Each series has the payments of one bank."""
+    telecom = "TELECOM FICTICIA"
+    _bank, other = await world.add_bank()
+    ours = await world.pay(telecom, "-9.99", monthly(2026, 1, 6, 3))
+    theirs = await world.pay(telecom, "-9.99", monthly(2026, 1, 6, 3), account=other)
+    await world.sync(date(2026, 6, 20))
+    assert await world.monthly() == Decimal("19.98")
+    first, second = await world.series()
+    if await world.movements(first) != set(ours):
+        first, second = second, first
+    assert await world.movements(first) == set(ours)
+    assert await world.movements(second) == set(theirs)
+
+    world.bank.status = "disconnected"
+    await world.db.flush()
+    await svc.reconcile_after_disconnect(world.db, world.user_id)
+    await world.sync(date(2026, 6, 21), times=2)
+
+    await world.series()
+    assert (first.status, second.status) == ("suspended", "active")
+    assert await world.monthly() == Decimal("9.99")
+
+
 async def test_a_manual_series_does_not_leave_with_its_bank(world: World) -> None:
     """The user wrote it: it may go on being paid from somewhere else."""
     [paid] = await world.pay("GIMNASIO INVENTADO", "-30.00", [date(2026, 6, 5)])
