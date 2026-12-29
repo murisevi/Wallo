@@ -21,6 +21,7 @@ from app.categories.schemas import CategoryResponse
 from app.categories.service import categorize_batch
 from app.core.logging_utils import opaque_ref
 from app.exchange_rates.service import converted
+from app.recurring_charges.service import load_recurring_links
 from app.transactions.models import Transaction
 from app.transactions.schemas import (
     TransactionCategoryUpdate,
@@ -87,10 +88,13 @@ def _transaction_response(
     category: Category | None = None,
     suggested_category: Category | None = None,
     transfer: TransferResponse | None = None,
+    recurring_link: tuple[uuid.UUID, str] | None = None,
 ) -> TransactionResponse:
     """Build a response with confirmed and suggested category details."""
     resp = TransactionResponse.model_validate(txn)
     resp.transfer = transfer
+    if recurring_link is not None:
+        resp.recurring_charge_id, resp.recurring_display_name = recurring_link
     resp.account_iban = iban
     resp.amount_eur = amount_eur
     if category is not None:
@@ -391,7 +395,9 @@ async def get_transactions(
         .limit(page_size)
     )
     rows = (await db.execute(stmt)).all()
-    transfers = await load_transfers(db, uid, [txn.id for txn, *_ in rows])
+    txn_ids = [txn.id for txn, *_ in rows]
+    transfers = await load_transfers(db, uid, txn_ids)
+    recurring_links = await load_recurring_links(db, uid, txn_ids)
 
     items: list[TransactionResponse] = []
     for txn, iban, amount_eur, category_obj, suggested_category_obj in rows:
@@ -403,6 +409,7 @@ async def get_transactions(
                 category=category_obj,
                 suggested_category=suggested_category_obj,
                 transfer=transfers.get(txn.id),
+                recurring_link=recurring_links.get(txn.id),
             )
         )
 
@@ -477,7 +484,13 @@ async def update_transaction_category(
     iban, amount_eur = (await db.execute(extra_stmt)).one()
 
     transfers = await load_transfers(db, user_id, [txn.id])
+    recurring_links = await load_recurring_links(db, user_id, [txn.id])
 
     return _transaction_response(
-        txn, iban, amount_eur, category, transfer=transfers.get(txn.id)
+        txn,
+        iban,
+        amount_eur,
+        category,
+        transfer=transfers.get(txn.id),
+        recurring_link=recurring_links.get(txn.id),
     )

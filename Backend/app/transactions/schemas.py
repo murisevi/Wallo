@@ -90,6 +90,10 @@ class TransactionResponse(BaseModel):
     # If it is active, the movement counts neither as spent nor as earned.
     transfer: TransferResponse | None = None
 
+    # Linked recurring series (loaded in 1 batch query when present).
+    recurring_charge_id: uuid.UUID | None = None
+    recurring_display_name: str | None = None
+
 
 class TransactionCategoryUpdate(BaseModel):
     """Payload for PATCH /transactions/{id} — update category only."""

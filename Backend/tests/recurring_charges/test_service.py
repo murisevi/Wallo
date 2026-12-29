@@ -144,10 +144,12 @@ class TestDetectAndUpsertOptionC:
 
         await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
 
-        charges = await svc.get_upcoming(db, user.id, as_of=AS_OF)
-        by_name = {c.display_name.upper(): c for c in charges}
+        listing = await svc.list_recurring(db, user.id, as_of=AS_OF)
+        by_name = {c.display_name.upper(): c for c in listing.items}
         assert by_name["CLOUDTWO"].status == "suggested"
         assert by_name["SPOTIFY"].status == "active"
+        assert listing.summary.suggested_count == 1
+        assert listing.summary.active_count == 1
 
     async def test_idempotent_across_three_runs_and_links_occurrences(
         self, db: AsyncSession, user: User, account: BankAccount
@@ -395,5 +397,25 @@ class TestBasicMutations:
         assert await svc.dismiss(db, user.id, uuid.uuid4()) is False
 
         assert await svc.delete(db, user.id, rc.id) is True
-        assert await svc.get_by_id(db, user.id, rc.id) is None
+        # Auto series becomes rejected on delete (never recreated)
+        assert rc.status == "rejected"
+
+        manual = RecurringCharge(
+            user_id=user.id,
+            merchant_key="MANUAL_INS",
+            display_name="Manual Insurance",
+            source="manual",
+            amount=Decimal("120.00"),
+            currency="EUR",
+            periodicity="ANNUAL",
+            status="active",
+            occurrence_count=0,
+            next_predicted_date=today + timedelta(days=30),
+            last_seen_date=today,
+        )
+        db.add(manual)
+        await db.flush()
+        manual_id = manual.id
+        assert await svc.delete(db, user.id, manual_id) is True
+        assert await svc.get_by_id(db, user.id, manual_id) is None
         assert await svc.delete(db, user.id, uuid.uuid4()) is False
