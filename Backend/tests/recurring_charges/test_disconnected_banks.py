@@ -179,9 +179,9 @@ async def test_a_failure_does_not_leave_the_charges_of_the_bank_on_screen(
         raise RuntimeError(f"PRIVATE {GYM}")
 
     with monkeypatch.context() as patch, caplog.at_level(logging.DEBUG, logger="app"):
-        patch.setattr(svc, "detect_recurring", fail)
+        patch.setattr(svc, "detect_option_c", fail)
         if broken == "everything":
-            patch.setattr(svc, "_merchant_keys", fail)
+            patch.setattr(svc, "_suspend_without_detecting", fail)
         await disconnect(db, banks)
 
     status = await db.scalar(

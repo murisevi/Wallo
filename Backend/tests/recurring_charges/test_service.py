@@ -1,4 +1,4 @@
-"""Integration tests for recurring_charges.service using in-memory SQLite."""
+"""Integration tests for recurring_charges.service (Option C + lifecycle)."""
 
 from __future__ import annotations
 
@@ -8,12 +8,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
 from app.recurring_charges import service as svc
-from app.recurring_charges.models import RecurringCharge
+from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
 from app.transactions.models import Transaction
 from app.transfers.models import Transfer
 from tests.conftest import TestSessionLocal
@@ -74,55 +75,133 @@ def make_txn(
     d: date,
     amount: str = "-9.99",
     description: str = "NETFLIX",
+    *,
+    currency: str = "EUR",
+    direction: str = "DBIT",
+    creditor: str | None = None,
+    debtor: str | None = None,
+    status: str = "BOOK",
 ) -> Transaction:
     return Transaction(
         account_id=account.id,
         user_id=user.id,
         amount=Decimal(amount),
-        currency="EUR",
+        currency=currency,
         date=d,
-        credit_debit_indicator="DBIT",
+        credit_debit_indicator=direction,
         description=description,
-        status="BOOK",
+        creditor_name=creditor,
+        debtor_name=debtor,
+        status=status,
     )
 
 
-BASE = date.today() - timedelta(days=95)
+AS_OF = date(2026, 12, 20)
 
 
-class TestDetectAndUpsert:
-    async def test_the_currency_is_kept_per_group_and_updated_when_pattern_moves(
+class TestDetectAndUpsertOptionC:
+    async def test_cross_currency_series_unified_via_fx(
         self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        """Different currencies are not mixed in the same detection group."""
-        db.add_all(make_txn(account, user, BASE + timedelta(days=d)) for d in (0, 30))
+    ) -> None:
+        """9.99 EUR + 9.99 EUR + 75.00 DKK (~10.06 EUR) unify into 1 active series."""
+        db.add_all(
+            [
+                make_txn(account, user, date(2026, 10, 15), "-9.99", "STREAMCO"),
+                make_txn(account, user, date(2026, 11, 15), "-9.99", "STREAMCO"),
+                make_txn(
+                    account,
+                    user,
+                    date(2026, 12, 15),
+                    "-75.00",
+                    "STREAMCO",
+                    currency="DKK",
+                ),
+            ]
+        )
         await db.flush()
-        await svc.detect_and_upsert(db, user.id)
 
-        # Two newer DKK occurrences form a newer DKK pattern for the same merchant.
-        for d in (60, 90):
-            in_kroner = make_txn(account, user, BASE + timedelta(days=d), "-75.00")
-            in_kroner.currency = "DKK"
-            db.add(in_kroner)
-        await db.flush()
-        await svc.detect_and_upsert(db, user.id)
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
 
-        [charge] = await svc.get_upcoming(db, user.id)
+        [charge] = await svc.get_upcoming(db, user.id, as_of=AS_OF)
         assert (charge.amount, charge.currency) == (Decimal("75.00"), "DKK")
+        assert charge.status == "active"
+        assert charge.occurrence_count == 3
 
-    async def test_transfers_pending_and_zero_txns_are_excluded(
+    async def test_two_occurrences_suggested_and_three_auto_confirmed(
         self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        """Active transfers, PDNG txns, and 0.00 auths must not create charges."""
-        # 3 monthly own transfers
-        for i in range(3):
-            out = make_txn(
-                account,
-                user,
-                BASE + timedelta(days=30 * i),
-                amount="-500.00",
-                description="TRANSFERENCIA PROPIA",
+    ) -> None:
+        """Product rule: 2 hits -> suggested; >=3 solid hits -> active."""
+        db.add_all(
+            [
+                make_txn(account, user, date(2026, 11, 10), "-11.99", "CLOUDTWO"),
+                make_txn(account, user, date(2026, 12, 10), "-11.99", "CLOUDTWO"),
+                make_txn(account, user, date(2026, 10, 12), "-9.99", "SPOTIFY"),
+                make_txn(account, user, date(2026, 11, 12), "-9.99", "SPOTIFY"),
+                make_txn(account, user, date(2026, 12, 12), "-9.99", "SPOTIFY"),
+            ]
+        )
+        await db.flush()
+
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+
+        charges = await svc.get_upcoming(db, user.id, as_of=AS_OF)
+        by_name = {c.display_name.upper(): c for c in charges}
+        assert by_name["CLOUDTWO"].status == "suggested"
+        assert by_name["SPOTIFY"].status == "active"
+
+    async def test_idempotent_across_three_runs_and_links_occurrences(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ) -> None:
+        """Running detect_and_upsert 3x produces identical series & occurrences."""
+        db.add_all(
+            [
+                make_txn(
+                    account, user, date(2026, 10, 5), "-5.00", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 11, 5), "-5.00", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 12, 5), "-5.00", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 10, 10), "-7.49", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 11, 10), "-7.49", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 12, 10), "-7.49", "RECIBO PayPal Europe"
+                ),
+            ]
+        )
+        await db.flush()
+
+        for _ in range(3):
+            await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+
+        charges = (
+            await db.scalars(
+                select(RecurringCharge).where(RecurringCharge.user_id == user.id)
             )
+        ).all()
+        occs = (
+            await db.scalars(
+                select(RecurringOccurrence).where(
+                    RecurringOccurrence.user_id == user.id
+                )
+            )
+        ).all()
+        assert len(charges) == 2
+        assert sorted(c.amount for c in charges) == [Decimal("5.00"), Decimal("7.49")]
+        assert len(occs) == 6
+
+    async def test_transfers_pending_and_zero_txns_excluded(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ) -> None:
+        for i in range(3):
+            d = date(2026, 10 + i, 5)
+            out = make_txn(account, user, d, "-500.00", "TRANSFERENCIA PROPIA")
             db.add(out)
             await db.flush()
             db.add(
@@ -133,164 +212,165 @@ class TestDetectAndUpsert:
                     reason="own_name",
                 )
             )
-        # 3 PDNG charges
-        for i in range(3):
-            pdng = make_txn(
-                account,
-                user,
-                BASE + timedelta(days=30 * i),
-                amount="-14.99",
-                description="PENDING SERVICE",
-            )
-            pdng.status = "PDNG"
-            db.add(pdng)
-        # 3 zero-amount card authorizations
-        for i in range(3):
             db.add(
-                make_txn(
-                    account,
-                    user,
-                    BASE + timedelta(days=30 * i),
-                    amount="0.00",
-                    description="ZERO AUTH",
-                )
+                make_txn(account, user, d, "-14.99", "PENDING SERVICE", status="PDNG")
             )
+            db.add(make_txn(account, user, d, "0.00", "ZERO AUTH"))
         await db.flush()
 
-        await svc.detect_and_upsert(db, user.id)
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
 
-        assert await svc.get_upcoming(db, user.id) == []
+        assert await svc.get_upcoming(db, user.id, as_of=AS_OF) == []
 
-    async def test_expired_zombies_excluded_while_grace_period_kept(
-        self, db: AsyncSession, user: User
-    ):
-        today = date.today()
+    async def test_rejected_only_suppresses_matching_band_on_gateway(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ) -> None:
+        """Rejecting PayPal 5.00 keeps it suppressed while allowing PayPal 8.99."""
         db.add_all(
             [
-                # Expired possible monthly (28 days overdue > 18d) -> hidden
-                RecurringCharge(
-                    user_id=user.id,
-                    merchant_key="ZOMBIE_POSSIBLE",
-                    display_name="Zombie Possible",
-                    amount=Decimal("12.40"),
-                    currency="EUR",
-                    periodicity="MONTHLY",
-                    status="suggested",
-                    occurrence_count=2,
-                    next_predicted_date=today - timedelta(days=28),
-                    last_seen_date=today - timedelta(days=58),
+                make_txn(
+                    account, user, date(2026, 10, 5), "-5.00", "RECIBO PayPal Europe"
                 ),
-                # Expired weekly (15 days overdue > 12d) -> hidden
-                RecurringCharge(
-                    user_id=user.id,
-                    merchant_key="ZOMBIE_WEEKLY",
-                    display_name="Zombie Weekly",
-                    amount=Decimal("15.00"),
-                    currency="EUR",
-                    periodicity="WEEKLY",
-                    status="suggested",
-                    occurrence_count=3,
-                    next_predicted_date=today - timedelta(days=15),
-                    last_seen_date=today - timedelta(days=22),
+                make_txn(
+                    account, user, date(2026, 11, 5), "-5.00", "RECIBO PayPal Europe"
                 ),
-                # Confirmed monthly 3 days overdue (within grace <= 35d) -> visible
-                RecurringCharge(
-                    user_id=user.id,
-                    merchant_key="GRACE_CONFIRMED",
-                    display_name="Grace Confirmed",
-                    amount=Decimal("19.99"),
-                    currency="EUR",
-                    periodicity="MONTHLY",
-                    status="active",
-                    user_confirmed=True,
-                    occurrence_count=4,
-                    next_predicted_date=today - timedelta(days=3),
-                    last_seen_date=today - timedelta(days=33),
+                make_txn(
+                    account, user, date(2026, 12, 5), "-5.00", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 10, 10), "-7.49", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 11, 10), "-7.49", "RECIBO PayPal Europe"
+                ),
+                make_txn(
+                    account, user, date(2026, 12, 10), "-7.49", "RECIBO PayPal Europe"
                 ),
             ]
         )
         await db.flush()
 
-        upcoming = await svc.get_upcoming(db, user.id, as_of=today)
-        assert [c.display_name for c in upcoming] == ["Grace Confirmed"]
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+        charges = await svc.get_upcoming(db, user.id, as_of=AS_OF)
+        five = next(c for c in charges if c.amount == Decimal("5.00"))
+        await svc.dismiss(db, user.id, five.id)
 
-    async def test_monthly_pattern_creates_possible_charge(
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+        remaining = await svc.get_upcoming(db, user.id, as_of=AS_OF)
+        assert [c.amount for c in remaining] == [Decimal("7.49")]
+
+
+class TestLifecycleReconciliation:
+    async def test_installment_ignores_prior_purchases_and_ends_without_recreating(
         self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        """Three monthly transactions → RecurringCharge with status possible."""
-        txns = [
-            make_txn(account, user, BASE + timedelta(days=30)),
-            make_txn(account, user, BASE + timedelta(days=60)),
-            make_txn(account, user, BASE + timedelta(days=90)),
-        ]
-        for t in txns:
-            db.add(t)
+    ) -> None:
+        """installment_paid counts only >= start_date and transitions to ended."""
+        for m in (8, 9, 10, 11, 12):
+            db.add(make_txn(account, user, date(2026, m, 10), "-100.00", "TECHSTORE"))
         await db.flush()
 
-        await svc.detect_and_upsert(db, user.id)
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+        [charge] = await svc.get_upcoming(db, user.id, as_of=AS_OF)
 
-        charges = await svc.get_upcoming(db, user.id)
-        assert len(charges) == 1
-        assert charges[0].status == "suggested"
-        assert charges[0].occurrence_count == 3
-        assert charges[0].periodicity == "MONTHLY"
-
-    async def test_four_occurrences_creates_confirmed_charge(
-        self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        """Four monthly transactions → status confirmed."""
-        txns = [
-            make_txn(account, user, BASE + timedelta(days=30 * i)) for i in range(4)
-        ]
-        for t in txns:
-            db.add(t)
-        await db.flush()
-
-        await svc.detect_and_upsert(db, user.id)
-
-        charges = await svc.get_upcoming(db, user.id)
-        assert len(charges) == 1
-        assert charges[0].status == "active"
-
-    async def test_dismissed_charge_not_updated(
-        self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        """detect_and_upsert skips charges with status=dismissed."""
-        # Create dismissed charge first
-        rc = RecurringCharge(
-            user_id=user.id,
-            merchant_key="NETFLIX",
-            display_name="Netflix",
-            amount=Decimal("9.99"),
-            currency="EUR",
-            periodicity="MONTHLY",
-            status="rejected",
-            occurrence_count=3,
-            next_predicted_date=BASE + timedelta(days=90),
-            last_seen_date=BASE + timedelta(days=60),
+        # Installment of 3 started Oct 10 -> 3 paid (Oct, Nov, Dec) -> ended!
+        updated = await svc.set_installment(
+            db, user.id, charge.id, total=3, start_date=date(2026, 10, 10)
         )
-        db.add(rc)
-        await db.flush()
+        assert updated.installment_paid == 3
+        assert updated.status == "ended"
 
-        # Add more transactions
-        txns = [
-            make_txn(account, user, BASE + timedelta(days=30 * i)) for i in range(4)
-        ]
-        for t in txns:
-            db.add(t)
-        await db.flush()
+        # Next sync must NOT recreate or reopen it
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+        assert await svc.get_upcoming(db, user.id, as_of=AS_OF) == []
+        row = await svc.get_by_id(db, user.id, charge.id)
+        assert row is not None
+        assert row.status == "ended"
+        assert row.end_reason == "installment_completed"
 
-        await svc.detect_and_upsert(db, user.id)
-
-        # Dismissed charge should still be dismissed
-        charges = await svc.get_upcoming(db, user.id)
-        assert len(charges) == 0  # dismissed charges not returned by get_upcoming
-
-
-class TestConfirm:
-    async def test_confirm_possible_charge(
+    async def test_paused_series_auto_reactivates_on_new_charge(
         self, db: AsyncSession, user: User, account: BankAccount
-    ):
+    ) -> None:
+        for m in (9, 10, 11):
+            db.add(make_txn(account, user, date(2026, m, 5), "-29.99", "GYMFIT"))
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id, as_of=date(2026, 11, 10))
+        [charge] = await svc.get_upcoming(db, user.id, as_of=date(2026, 11, 10))
+
+        row = await svc.get_by_id(db, user.id, charge.id)
+        assert row is not None
+        row.status = "paused"
+        row.paused_at = date(2026, 11, 10)
+        await db.flush()
+
+        # Sync without new charge -> stays paused
+        await svc.detect_and_upsert(db, user.id, as_of=date(2026, 11, 25))
+        assert row.status == "paused"
+
+        # New charge arrives Dec 5 (> paused_at) -> auto-reactivates to active!
+        db.add(make_txn(account, user, date(2026, 12, 5), "-29.99", "GYMFIT"))
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id, as_of=date(2026, 12, 10))
+        assert row.status == "active"
+        assert row.paused_at is None
+
+    async def test_ended_series_stays_ended_until_resubscription(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ) -> None:
+        for m in (8, 9, 10):
+            db.add(make_txn(account, user, date(2026, m, 15), "-12.99", "VIDEOHUB"))
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id, as_of=date(2026, 10, 20))
+        [charge] = await svc.get_upcoming(db, user.id, as_of=date(2026, 10, 20))
+
+        row = await svc.get_by_id(db, user.id, charge.id)
+        assert row is not None
+        row.status = "ended"
+        row.end_reason = "user_cancelled"
+        row.ended_at = date(2026, 10, 25)
+        await db.flush()
+
+        # Old transactions must NOT reopen it
+        await svc.detect_and_upsert(db, user.id, as_of=date(2026, 11, 1))
+        assert row.status == "ended"
+
+        # New charge after ended_at -> re-surfaces as suggested!
+        db.add(make_txn(account, user, date(2026, 11, 15), "-12.99", "VIDEOHUB"))
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id, as_of=date(2026, 11, 20))
+        assert row.status == "suggested"
+        assert row.ended_at is None
+
+    async def test_user_modified_series_preserves_custom_name_and_amount(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ) -> None:
+        for m in (9, 10, 11):
+            db.add(make_txn(account, user, date(2026, m, 12), "-9.99", "MUSICAPP"))
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id, as_of=date(2026, 11, 20))
+        [charge] = await svc.get_upcoming(db, user.id, as_of=date(2026, 11, 20))
+
+        row = await svc.get_by_id(db, user.id, charge.id)
+        assert row is not None
+        row.display_name = "Mi Música Familiar"
+        row.amount = Decimal("10.00")
+        row.is_user_modified = True
+        await db.flush()
+
+        db.add(make_txn(account, user, date(2026, 12, 12), "-9.99", "MUSICAPP"))
+        await db.flush()
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+
+        assert row.display_name == "Mi Música Familiar"
+        assert row.amount == Decimal("10.00")
+        assert row.occurrence_count == 4
+        assert row.last_seen_date == date(2026, 12, 12)
+
+
+class TestBasicMutations:
+    async def test_confirm_and_dismiss_and_delete(
+        self, db: AsyncSession, user: User
+    ) -> None:
+        today = date.today()
         rc = RecurringCharge(
             user_id=user.id,
             merchant_key="SPOTIFY",
@@ -300,125 +380,20 @@ class TestConfirm:
             periodicity="MONTHLY",
             status="suggested",
             occurrence_count=2,
-            next_predicted_date=BASE + timedelta(days=30),
-            last_seen_date=BASE,
+            next_predicted_date=today + timedelta(days=15),
+            last_seen_date=today - timedelta(days=15),
         )
         db.add(rc)
         await db.flush()
 
-        await svc.confirm(db, user.id, rc.id)
+        confirmed = await svc.confirm(db, user.id, rc.id)
+        assert confirmed.status == "active"
+        assert confirmed.user_confirmed is True
 
-        updated = await svc.get_by_id(db, user.id, rc.id)
-        assert updated is not None
-        assert updated.status == "active"
-        assert updated.user_confirmed is True
+        assert await svc.dismiss(db, user.id, rc.id) is True
+        assert rc.status == "rejected"
+        assert await svc.dismiss(db, user.id, uuid.uuid4()) is False
 
-
-class TestDismiss:
-    async def test_dismiss_charge(
-        self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        rc = RecurringCharge(
-            user_id=user.id,
-            merchant_key="AMAZON",
-            display_name="Amazon",
-            amount=Decimal("9.99"),
-            currency="EUR",
-            periodicity="MONTHLY",
-            status="active",
-            occurrence_count=4,
-            next_predicted_date=BASE + timedelta(days=30),
-            last_seen_date=BASE,
-        )
-        db.add(rc)
-        await db.flush()
-
-        await svc.dismiss(db, user.id, rc.id)
-
-        charges = await svc.get_upcoming(db, user.id)
-        assert len(charges) == 0  # dismissed not in upcoming
-
-    async def test_dismiss_possible_charge_blocks_future_detection(
-        self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        """A false positive marked as dismissed should not be recreated."""
-        txns = [
-            make_txn(account, user, BASE + timedelta(days=30 * i)) for i in range(3)
-        ]
-        for txn in txns:
-            db.add(txn)
-        await db.flush()
-
-        await svc.detect_and_upsert(db, user.id)
-        charges = await svc.get_upcoming(db, user.id)
-        assert len(charges) == 1
-        assert charges[0].status == "suggested"
-
-        await svc.dismiss(db, user.id, charges[0].id)
-        await svc.detect_and_upsert(db, user.id)
-
-        assert await svc.get_upcoming(db, user.id) == []
-        dismissed = await svc.get_by_id(db, user.id, charges[0].id)
-        assert dismissed is not None
-        assert dismissed.status == "rejected"
-
-    async def test_dismiss_missing_charge_is_noop(self, db: AsyncSession, user: User):
-        await svc.dismiss(db, user.id, uuid.uuid4())
-
-
-class TestInstallment:
-    async def test_set_installment(
-        self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        rc = RecurringCharge(
-            user_id=user.id,
-            merchant_key="APPLE",
-            display_name="Apple",
-            amount=Decimal("50.00"),
-            currency="EUR",
-            periodicity="MONTHLY",
-            status="active",
-            occurrence_count=3,
-            next_predicted_date=BASE + timedelta(days=30),
-            last_seen_date=BASE,
-        )
-        db.add(rc)
-        await db.flush()
-
-        await svc.set_installment(db, user.id, rc.id, total=12)
-
-        updated = await svc.get_by_id(db, user.id, rc.id)
-        assert updated is not None
-        assert updated.is_installment is True
-        assert updated.installment_total == 12
-        # occurrence_count becomes installment_paid
-        assert updated.installment_paid == 3
-
-
-class TestDelete:
-    async def test_delete_charge(
-        self, db: AsyncSession, user: User, account: BankAccount
-    ):
-        rc = RecurringCharge(
-            user_id=user.id,
-            merchant_key="DROPBOX",
-            display_name="Dropbox",
-            amount=Decimal("9.99"),
-            currency="EUR",
-            periodicity="MONTHLY",
-            status="suggested",
-            occurrence_count=2,
-            next_predicted_date=BASE + timedelta(days=30),
-            last_seen_date=BASE,
-        )
-        db.add(rc)
-        await db.flush()
-        charge_id = rc.id
-
-        await svc.delete(db, user.id, charge_id)
-
-        result = await svc.get_by_id(db, user.id, charge_id)
-        assert result is None
-
-    async def test_delete_missing_charge_is_noop(self, db: AsyncSession, user: User):
-        await svc.delete(db, user.id, uuid.uuid4())
+        assert await svc.delete(db, user.id, rc.id) is True
+        assert await svc.get_by_id(db, user.id, rc.id) is None
+        assert await svc.delete(db, user.id, uuid.uuid4()) is False
