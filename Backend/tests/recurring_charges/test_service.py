@@ -367,6 +367,103 @@ class TestLifecycleReconciliation:
         assert row.occurrence_count == 4
         assert row.last_seen_date == date(2026, 12, 12)
 
+    async def test_legacy_row_reconciles_across_v1_to_v2_alias_key(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ) -> None:
+        """Migrated v1 |legacy rows upgrade in-place across v2 brand aliases."""
+        legacy = RecurringCharge(
+            user_id=user.id,
+            series_key="CHATGPT|legacy",
+            merchant_key="CHATGPT",
+            display_name="ChatGPT Plus",
+            direction="DBIT",
+            source="auto",
+            amount=Decimal("20.00"),
+            currency="EUR",
+            periodicity="MONTHLY",
+            status="suggested",
+            user_confirmed=False,
+            confidence=0.5,
+            occurrence_count=3,
+            next_predicted_date=date(2027, 1, 5),
+            last_seen_date=date(2026, 12, 5),
+        )
+        db.add(legacy)
+        for m in (10, 11, 12):
+            db.add(
+                make_txn(
+                    account,
+                    user,
+                    date(2026, m, 5),
+                    "-20.00",
+                    "OPENAI *CHATGPT SUBSCR",
+                    creditor="OPENAI *CHATGPT SUBSCR",
+                )
+            )
+        await db.flush()
+
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+
+        all_rows = (
+            await db.scalars(
+                select(RecurringCharge).where(RecurringCharge.user_id == user.id)
+            )
+        ).all()
+        assert len(all_rows) == 1
+        assert all_rows[0].id == legacy.id
+        assert all_rows[0].merchant_key == "OPENAI CHATGPT"
+        assert all_rows[0].series_key is not None
+        assert not all_rows[0].series_key.endswith("|legacy")
+        assert all_rows[0].status == "active"
+        assert all_rows[0].occurrence_count == 3
+
+    async def test_unmatched_unconfirmed_legacy_suggested_row_auto_lapses(
+        self, db: AsyncSession, user: User, account: BankAccount
+    ) -> None:
+        """Orphan unconfirmed v1 suggestions end cleanly; confirmed ones stay active."""
+        orphan_suggested = RecurringCharge(
+            user_id=user.id,
+            series_key="OLD_NOISE|legacy",
+            merchant_key="OLD_NOISE",
+            display_name="Old Noise",
+            direction="DBIT",
+            source="auto",
+            amount=Decimal("15.00"),
+            currency="EUR",
+            periodicity="MONTHLY",
+            status="suggested",
+            user_confirmed=False,
+            confidence=0.5,
+            occurrence_count=2,
+            next_predicted_date=date(2027, 1, 5),
+            last_seen_date=date(2026, 12, 5),
+        )
+        confirmed_legacy = RecurringCharge(
+            user_id=user.id,
+            series_key="OLD_CONFIRMED|legacy",
+            merchant_key="OLD_CONFIRMED",
+            display_name="Old Confirmed",
+            direction="DBIT",
+            source="auto",
+            amount=Decimal("45.00"),
+            currency="EUR",
+            periodicity="MONTHLY",
+            status="active",
+            user_confirmed=True,
+            confidence=0.8,
+            occurrence_count=3,
+            next_predicted_date=date(2027, 1, 5),
+            last_seen_date=date(2026, 12, 5),
+        )
+        db.add_all([orphan_suggested, confirmed_legacy])
+        await db.flush()
+
+        await svc.detect_and_upsert(db, user.id, as_of=AS_OF)
+
+        assert orphan_suggested.status == "ended"
+        assert orphan_suggested.end_reason == "auto_lapsed"
+        assert confirmed_legacy.status == "active"
+
 
 class TestBasicMutations:
     async def test_confirm_and_dismiss_and_delete(

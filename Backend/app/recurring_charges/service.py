@@ -249,6 +249,38 @@ def _resume_status_for(charge: RecurringCharge) -> str:
     return "suggested"
 
 
+def _is_legacy_row(charge: RecurringCharge) -> bool:
+    return charge.series_key is None or charge.series_key.endswith("|legacy")
+
+
+def _legacy_v2_keys(charge: RecurringCharge) -> set[str]:
+    """Candidate Option C merchant keys for a migrated v1 |legacy row."""
+    keys: set[str] = {charge.merchant_key} if charge.merchant_key else set()
+    dir_val: Direction = "CRDT" if charge.direction == "CRDT" else "DBIT"
+    for raw in (charge.display_name, charge.merchant_key):
+        if not raw:
+            continue
+        dummy = Txn(
+            id="",
+            account_id="",
+            bank_name="",
+            connection_status="active",
+            date=date.min,
+            value_date=None,
+            amount=Decimal("-1.00") if dir_val == "DBIT" else Decimal("1.00"),
+            currency=charge.currency,
+            direction=dir_val,
+            status="BOOK",
+            description=raw,
+            creditor_name=raw if dir_val == "DBIT" else None,
+            debtor_name=raw if dir_val == "CRDT" else None,
+        )
+        mk, _ = extract_counterparty(dummy, use_brand_aliases=True)
+        if mk:
+            keys.add(mk)
+    return keys
+
+
 async def _suspend_exclusive(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -271,11 +303,16 @@ async def _suspend_exclusive(
         return
 
     occ_map = occ_by_charge or {}
-    fallback_candidates = [
-        c
-        for c in kept
-        if not occ_map.get(c.id) and c.merchant_key not in active_merchants
-    ]
+    fallback_keys: dict[uuid.UUID, set[str]] = {}
+    fallback_candidates: list[RecurringCharge] = []
+    for c in kept:
+        if occ_map.get(c.id):
+            continue
+        keys = _legacy_v2_keys(c) if _is_legacy_row(c) else {c.merchant_key}
+        fallback_keys[c.id] = keys
+        if not (keys & active_merchants):
+            fallback_candidates.append(c)
+
     disconnected_merchants: set[str] = set()
     if fallback_candidates:
         disconnected_merchants = await _paid_merchants(db, user_id, disconnected=True)
@@ -292,9 +329,10 @@ async def _suspend_exclusive(
             elif charge.status == SUSPENDED and has_active:
                 charge.status = _resume_status_for(charge)
         else:
-            if charge.merchant_key in disconnected_merchants - active_merchants:
+            cand_keys = fallback_keys.get(charge.id, {charge.merchant_key})
+            if cand_keys & (disconnected_merchants - active_merchants):
                 charge.status = SUSPENDED
-            elif charge.status == SUSPENDED and charge.merchant_key in active_merchants:
+            elif charge.status == SUSPENDED and (cand_keys & active_merchants):
                 charge.status = _resume_status_for(charge)
 
 
@@ -309,11 +347,16 @@ def _matches_rejected(rc: RecurringCharge, d: DetectedSeries, fx: FxTable) -> bo
     Matches by (merchant_key, direction, periodicity, amount band) so rejecting
     one PayPal subscription does not block another plan on the same gateway.
     """
-    if rc.merchant_key != d.merchant_key or rc.direction != d.direction:
+    if rc.direction != d.direction:
         return False
+    same_key = rc.merchant_key == d.merchant_key
+    is_legacy = _is_legacy_row(rc)
+    if not same_key:
+        if not is_legacy or d.merchant_key not in _legacy_v2_keys(rc):
+            return False
     if rc.series_key == d.series_key:
         return True
-    if rc.series_key is None or rc.series_key.endswith("|legacy"):
+    if is_legacy and same_key:
         return True
     if rc.periodicity != d.periodicity:
         return False
@@ -462,6 +505,9 @@ async def detect_and_upsert(
     active_pool = [rc for rc in existing_charges if rc.status != "rejected"]
     by_series_key = {rc.series_key: rc for rc in active_pool if rc.series_key}
     taken_series_keys = set(by_series_key.keys())
+    legacy_v2_map = {
+        rc.id: _legacy_v2_keys(rc) for rc in active_pool if _is_legacy_row(rc)
+    }
 
     matched_charge_ids: set[uuid.UUID] = set()
     claimed_txns: dict[uuid.UUID, uuid.UUID] = {
@@ -501,20 +547,26 @@ async def detect_and_upsert(
                         break
 
         if rc is None:
-            # Priority 3: legacy migrated row with same (merchant_key, direction)
+            # Priority 3: legacy migrated row matching exact or v2-normalized key
+            legacy_matches: list[tuple[int, Decimal, RecurringCharge]] = []
             for candidate in active_pool:
                 if candidate.id in matched_charge_ids:
                     continue
-                if (
-                    candidate.merchant_key == d.merchant_key
-                    and candidate.direction == d.direction
-                    and (
-                        candidate.series_key is None
-                        or candidate.series_key.endswith("|legacy")
-                    )
+                if candidate.direction != d.direction or not _is_legacy_row(candidate):
+                    continue
+                exact = candidate.merchant_key == d.merchant_key
+                if not exact and d.merchant_key not in legacy_v2_map.get(
+                    candidate.id, ()
                 ):
-                    rc = candidate
-                    break
+                    continue
+                cand_eur = fx.to_eur(
+                    abs(candidate.amount), candidate.currency, d.last_seen_date
+                )
+                amt_diff = abs(cand_eur - d.expected_amount_eur)
+                legacy_matches.append((0 if exact else 1, amt_diff, candidate))
+            if legacy_matches:
+                legacy_matches.sort(key=lambda item: (item[0], item[1]))
+                rc = legacy_matches[0][2]
 
         is_new = rc is None
         if rc is None:
@@ -806,6 +858,18 @@ async def detect_and_upsert(
         if rc.id in matched_charge_ids:
             continue
         if rc.status not in ("suggested", "active", "overdue"):
+            continue
+        if (
+            _is_legacy_row(rc)
+            and rc.source == "auto"
+            and rc.status == "suggested"
+            and not rc.user_confirmed
+            and not rc.is_user_modified
+            and not occ_by_charge.get(rc.id)
+        ):
+            rc.status = "ended"
+            rc.end_reason = "auto_lapsed"
+            rc.ended_at = today
             continue
         base_st = "suggested" if rc.status == "suggested" else "active"
         new_st = apply_lifecycle_status(
