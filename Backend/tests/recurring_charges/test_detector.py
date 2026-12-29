@@ -1498,33 +1498,41 @@ def test_a_refund_without_a_name_gives_back_the_only_charge_it_can() -> None:
     assert excluded == {"only", "back"}
 
 
-@pytest.mark.parametrize("late", [0, 1])
-@pytest.mark.parametrize("mixed", range(8))
+@pytest.mark.parametrize(
+    ("ours", "theirs"),
+    [
+        ((5, 5, 5, 5), (5, 5, 5, 5)),
+        # Each one is a day late once.
+        ((5, 5, 6, 5), (5, 6, 5, 5)),
+        # The second one starts a month later.
+        ((5, 5, 5, 5), (None, 5, 5, 5)),
+    ],
+    ids=["same-days", "late-once", "starts-later"],
+)
+@pytest.mark.parametrize("mixed", range(16))
 def test_two_accounts_with_the_same_charge_are_two_series(
-    mixed: int, late: int
+    mixed: int, ours: tuple[int, ...], theirs: tuple[int | None, ...]
 ) -> None:
-    """Whatever the order of the ids, and even if one bank is a day late once."""
-    txns = []
-    for month in range(1, 5):
-        first = "ab" if mixed >> (month - 1) & 1 else "ba"
-        for account in "ab":
-            day = 5 + late * (account == "b" and month == 2)
-            txns.append(
-                _t(
-                    f"{month}{first.index(account)}",
-                    date(2026, month, day),
-                    "9.99",
-                    desc="TELECOM FICTICIA",
-                    cred="TELECOM FICTICIA",
-                    acc=account,
-                )
-            )
+    """Whatever the order of the ids, which are random."""
+    txns = [
+        _t(
+            f"{month}{(account == 'b') ^ (mixed >> month & 1)}",
+            date(2026, month + 1, day),
+            "9.99",
+            desc="TELECOM FICTICIA",
+            cred="TELECOM FICTICIA",
+            acc=account,
+        )
+        for account, days in (("a", ours), ("b", theirs))
+        for month, day in enumerate(days)
+        if day is not None
+    ]
     found = detect_option_c(txns, date(2026, 4, 10), FxTable())
 
     account = {t.id: t.account_id for t in txns}
     assert sorted("".join(account[i] for i in s.transaction_ids) for s in found) == [
-        "aaaa",
-        "bbbb",
+        "a" * 4,
+        "b" * sum(day is not None for day in theirs),
     ]
 
 
