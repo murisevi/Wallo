@@ -175,7 +175,7 @@ class TestDetectAndUpsert:
                     amount=Decimal("12.40"),
                     currency="EUR",
                     periodicity="MONTHLY",
-                    status="possible",
+                    status="suggested",
                     occurrence_count=2,
                     next_predicted_date=today - timedelta(days=28),
                     last_seen_date=today - timedelta(days=58),
@@ -188,7 +188,7 @@ class TestDetectAndUpsert:
                     amount=Decimal("15.00"),
                     currency="EUR",
                     periodicity="WEEKLY",
-                    status="possible",
+                    status="suggested",
                     occurrence_count=3,
                     next_predicted_date=today - timedelta(days=15),
                     last_seen_date=today - timedelta(days=22),
@@ -201,7 +201,7 @@ class TestDetectAndUpsert:
                     amount=Decimal("19.99"),
                     currency="EUR",
                     periodicity="MONTHLY",
-                    status="confirmed",
+                    status="active",
                     user_confirmed=True,
                     occurrence_count=4,
                     next_predicted_date=today - timedelta(days=3),
@@ -231,7 +231,7 @@ class TestDetectAndUpsert:
 
         charges = await svc.get_upcoming(db, user.id)
         assert len(charges) == 1
-        assert charges[0].status == "possible"
+        assert charges[0].status == "suggested"
         assert charges[0].occurrence_count == 3
         assert charges[0].periodicity == "MONTHLY"
 
@@ -250,7 +250,7 @@ class TestDetectAndUpsert:
 
         charges = await svc.get_upcoming(db, user.id)
         assert len(charges) == 1
-        assert charges[0].status == "confirmed"
+        assert charges[0].status == "active"
 
     async def test_dismissed_charge_not_updated(
         self, db: AsyncSession, user: User, account: BankAccount
@@ -264,7 +264,7 @@ class TestDetectAndUpsert:
             amount=Decimal("9.99"),
             currency="EUR",
             periodicity="MONTHLY",
-            status="dismissed",
+            status="rejected",
             occurrence_count=3,
             next_predicted_date=BASE + timedelta(days=90),
             last_seen_date=BASE + timedelta(days=60),
@@ -298,7 +298,7 @@ class TestConfirm:
             amount=Decimal("9.99"),
             currency="EUR",
             periodicity="MONTHLY",
-            status="possible",
+            status="suggested",
             occurrence_count=2,
             next_predicted_date=BASE + timedelta(days=30),
             last_seen_date=BASE,
@@ -310,7 +310,7 @@ class TestConfirm:
 
         updated = await svc.get_by_id(db, user.id, rc.id)
         assert updated is not None
-        assert updated.status == "confirmed"
+        assert updated.status == "active"
         assert updated.user_confirmed is True
 
 
@@ -325,7 +325,7 @@ class TestDismiss:
             amount=Decimal("9.99"),
             currency="EUR",
             periodicity="MONTHLY",
-            status="confirmed",
+            status="active",
             occurrence_count=4,
             next_predicted_date=BASE + timedelta(days=30),
             last_seen_date=BASE,
@@ -352,7 +352,7 @@ class TestDismiss:
         await svc.detect_and_upsert(db, user.id)
         charges = await svc.get_upcoming(db, user.id)
         assert len(charges) == 1
-        assert charges[0].status == "possible"
+        assert charges[0].status == "suggested"
 
         await svc.dismiss(db, user.id, charges[0].id)
         await svc.detect_and_upsert(db, user.id)
@@ -360,7 +360,7 @@ class TestDismiss:
         assert await svc.get_upcoming(db, user.id) == []
         dismissed = await svc.get_by_id(db, user.id, charges[0].id)
         assert dismissed is not None
-        assert dismissed.status == "dismissed"
+        assert dismissed.status == "rejected"
 
     async def test_dismiss_missing_charge_is_noop(self, db: AsyncSession, user: User):
         await svc.dismiss(db, user.id, uuid.uuid4())
@@ -377,7 +377,7 @@ class TestInstallment:
             amount=Decimal("50.00"),
             currency="EUR",
             periodicity="MONTHLY",
-            status="confirmed",
+            status="active",
             occurrence_count=3,
             next_predicted_date=BASE + timedelta(days=30),
             last_seen_date=BASE,
@@ -406,7 +406,7 @@ class TestDelete:
             amount=Decimal("9.99"),
             currency="EUR",
             periodicity="MONTHLY",
-            status="possible",
+            status="suggested",
             occurrence_count=2,
             next_predicted_date=BASE + timedelta(days=30),
             last_seen_date=BASE,

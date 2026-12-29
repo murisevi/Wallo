@@ -566,7 +566,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
                     status="BOOK",
                 )
             )
-            # Dismissed charge on User 1 (must stay dismissed, not deleted)
+            # Rejected charge on User 1 (must stay rejected, not deleted)
             db.add(
                 RecurringCharge(
                     user_id=u1_id,
@@ -575,7 +575,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
                     amount=Decimal("5.00"),
                     currency="EUR",
                     periodicity="MONTHLY",
-                    status="dismissed",
+                    status="rejected",
                     occurrence_count=3,
                     next_predicted_date=base + timedelta(days=120),
                     last_seen_date=base + timedelta(days=90),
@@ -664,7 +664,7 @@ async def test_t35_disconnect_isolation_recurring_deferred_delete_and_export(
                     )
                 )
             ).one()
-            assert dismissed_row.status == "dismissed"
+            assert dismissed_row.status == "rejected"
 
         # 5. Private CSV download of preserved disconnected history works & sanitizes
         csv_resp = await client.get(

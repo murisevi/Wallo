@@ -46,12 +46,12 @@ def _compute_status(
 ) -> str:
     """Derive status from occurrence data. Never downgrades a user-confirmed charge."""
     if user_confirmed:
-        return "confirmed"
+        return "active"
     if occurrence_count >= 4:
-        return "confirmed"
+        return "active"
     if occurrence_count >= 2 and is_subscription:
-        return "confirmed"
-    return "possible"
+        return "active"
+    return "suggested"
 
 
 def _detect(
@@ -130,7 +130,7 @@ async def _suspend_exclusive(
     A charge that is no longer regular is still paid from an active bank, so it stays,
     and so does one without movements that explain it: that is no proof of anything.
     """
-    kept = [charge for charge in charges if charge.status != "dismissed"]
+    kept = [charge for charge in charges if charge.status != "rejected"]
     disconnected_merchants: set[str] = set()
     if any(charge.merchant_key not in active_merchants for charge in kept):
         disconnected_merchants = await _paid_merchants(db, user_id, disconnected=True)
@@ -207,8 +207,8 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
     for charge in best_by_merchant.values():
         rc = existing.get(charge.merchant_key)
 
-        if rc is not None and rc.status == "dismissed":
-            continue  # User dismissed this — never touch it again
+        if rc is not None and rc.status == "rejected":
+            continue  # User rejected this — never touch it again
 
         new_status = _compute_status(
             occurrence_count=charge.occurrence_count,
@@ -219,13 +219,18 @@ async def detect_and_upsert(db: AsyncSession, user_id: uuid.UUID) -> None:
         if rc is None:
             rc = RecurringCharge(
                 user_id=user_id,
+                series_key=f"DBIT|{charge.merchant_key}|{charge.periodicity}|legacy",
                 merchant_key=charge.merchant_key,
                 display_name=charge.display_name,
                 amount=charge.amount,
+                amount_min=charge.amount,
+                amount_max=charge.amount,
                 currency=charge.currency,
                 periodicity=charge.periodicity,
+                anchor_value=charge.last_seen_date.day,
                 status=new_status,
                 occurrence_count=charge.occurrence_count,
+                first_seen_date=charge.last_seen_date,
                 next_predicted_date=charge.next_predicted_date,
                 last_seen_date=charge.last_seen_date,
             )
@@ -264,7 +269,7 @@ async def _suspend_all(db: AsyncSession, user_id: uuid.UUID) -> None:
         update(RecurringCharge)
         .where(
             RecurringCharge.user_id == user_id,
-            RecurringCharge.status.in_(("possible", "confirmed")),
+            RecurringCharge.status.in_(("suggested", "active", "overdue")),
         )
         .values(status=SUSPENDED)
     )
@@ -302,19 +307,19 @@ def _max_overdue_days(periodicity: str, charge_status: str) -> int:
         return 12
     if periodicity == "ANNUAL":
         return 45
-    return 18 if charge_status == "possible" else 35
+    return 18 if charge_status == "suggested" else 35
 
 
 async def get_upcoming(
     db: AsyncSession, user_id: uuid.UUID, *, as_of: date | None = None
 ) -> list[RecurringChargeResponse]:
-    """Return active (possible + confirmed) non-expired charges ordered by date."""
+    """Return active (suggested, active, overdue) non-expired charges by date."""
     today = as_of or date.today()
     stmt = (
         select(RecurringCharge)
         .where(
             RecurringCharge.user_id == user_id,
-            RecurringCharge.status.in_(["possible", "confirmed"]),
+            RecurringCharge.status.in_(["suggested", "active", "overdue"]),
         )
         .order_by(RecurringCharge.next_predicted_date.asc())
     )
@@ -356,21 +361,21 @@ def _require_charge(rc: RecurringCharge | None) -> RecurringCharge:
 async def confirm(
     db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID
 ) -> RecurringChargeResponse:
-    """User manually confirms a possible charge."""
+    """User manually confirms a suggested charge."""
     rc = _require_charge(await get_by_id(db, user_id, charge_id))
     rc.user_confirmed = True
     if rc.status != SUSPENDED:  # Or it would be back without its bank
-        rc.status = "confirmed"
+        rc.status = "active"
     await db.flush()
     return RecurringChargeResponse.model_validate(rc)
 
 
 async def dismiss(db: AsyncSession, user_id: uuid.UUID, charge_id: uuid.UUID) -> bool:
-    """User dismisses a charge (e.g. unsubscribed). Detection will skip it."""
+    """User rejects/dismisses a charge. Detection will skip it."""
     rc = await get_by_id(db, user_id, charge_id)
     if rc is None:
         return False
-    rc.status = "dismissed"
+    rc.status = "rejected"
     await db.flush()
     return True
 

@@ -32,7 +32,7 @@ api = shared.api
 
 # A charge as (status, installment total), or None if it does not exist.
 ChargeView = tuple[str, int | None] | None
-INITIAL: ChargeView = ("possible", None)
+INITIAL: ChargeView = ("suggested", None)
 
 
 async def _add_charge(sessions: Sessions, owner: BankUser) -> uuid.UUID:
@@ -44,7 +44,7 @@ async def _add_charge(sessions: Sessions, owner: BankUser) -> uuid.UUID:
         amount=Decimal("9.99"),
         currency="EUR",
         periodicity="MONTHLY",
-        status="possible",
+        status="suggested",
         occurrence_count=3,
         next_predicted_date=date.today() + timedelta(days=15),
         last_seen_date=date.today() - timedelta(days=15),
@@ -91,9 +91,9 @@ async def _run(
 OPERATIONS = pytest.mark.parametrize(
     ("operation", "status_code", "stored", "shown"),
     [
-        ("confirm", 200, ("confirmed", None), ("confirmed", None)),
-        ("dismiss", 204, ("dismissed", None), None),
-        ("installment", 200, ("possible", 12), ("possible", 12)),
+        ("confirm", 200, ("active", None), ("active", None)),
+        ("dismiss", 204, ("rejected", None), None),
+        ("installment", 200, ("suggested", 12), ("suggested", 12)),
         ("delete", 204, None, None),
     ],
 )

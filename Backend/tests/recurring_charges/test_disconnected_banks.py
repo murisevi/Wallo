@@ -99,7 +99,7 @@ async def test_a_confirmed_charge_survives_losing_its_regularity(
     after = (await charges(db))[GYM]
     assert (after.id, after.status, after.user_confirmed) == (
         before.id,
-        "confirmed",
+        "active",
         True,
     )
     assert GYM in await shown(db, banks.user_id)
@@ -117,7 +117,7 @@ async def test_a_charge_without_movements_is_not_deleted(
             amount=Decimal("30.00"),
             currency="EUR",
             periodicity="MONTHLY",
-            status="confirmed",
+            status="active",
             user_confirmed=True,
             occurrence_count=4,
             next_predicted_date=FIRST_DAY + timedelta(days=110),
@@ -145,8 +145,8 @@ async def test_the_charges_of_a_bank_leave_and_come_back_with_it(
     stored = await charges(db)
     assert {key: (row.id, row.status) for key, row in stored.items()} == {
         GYM: (before[GYM].id, "suspended"),
-        SHARED: (before[SHARED].id, "confirmed"),
-        CINEMA: (before[CINEMA].id, "dismissed"),
+        SHARED: (before[SHARED].id, "active"),
+        CINEMA: (before[CINEMA].id, "rejected"),
     }
     # Pressing the button on a page that was already open does not bring it back.
     await svc.confirm(db, banks.user_id, before[GYM].id)
@@ -164,7 +164,7 @@ async def test_the_charges_of_a_bank_leave_and_come_back_with_it(
     stored = await charges(db)
     assert stored[GYM].id == before[GYM].id
     assert stored[GYM].user_confirmed
-    assert stored[CINEMA].status == "dismissed"
+    assert stored[CINEMA].status == "rejected"
 
 
 @pytest.mark.parametrize("broken", ["detection", "everything"])
