@@ -29,7 +29,8 @@ import { RecurringDetailDrawer } from '@/components/features/recurring/Recurring
 import { RecurringList } from '@/components/features/recurring/RecurringList';
 import { RecurringReviewQueue } from '@/components/features/recurring/RecurringReviewQueue';
 import { RecurringSummaryCards } from '@/components/features/recurring/RecurringSummaryCards';
-import { formatCurrency, formatDate, parseLocalDate } from '@/lib/format';
+import { Amount } from '@/components/features/amounts';
+import { formatDate, parseLocalDate } from '@/lib/format';
 import { reactivatedMessage, signalLabel, suggestNextDate } from '@/lib/recurring';
 import RecurringLoading from './loading';
 
@@ -382,7 +383,7 @@ function RecurringContent() {
                             }`}
                           >
                             {isCredit ? '+' : ''}
-                            {formatCurrency(hint.amount, hint.currency)}
+                            <Amount value={hint.amount} currency={hint.currency} />
                           </span>
                           <button
                             type="button"

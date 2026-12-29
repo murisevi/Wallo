@@ -10,7 +10,8 @@ import {
   Search,
   TrendingUp,
 } from 'lucide-react';
-import { convertedLabel, formatCurrency, formatDate, parseLocalDate } from '@/lib/format';
+import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { formatDate, parseLocalDate } from '@/lib/format';
 import {
   endReasonLabel,
   overdueDays,
@@ -113,11 +114,8 @@ export function RecurringList({
             const isCredit = item.direction === 'CRDT';
             const overdue = item.status === 'overdue' ? overdueDays(item) : 0;
             const pricePct = recentPriceChangePct(item);
-            const approx = convertedLabel(
-              item.currency,
-              item.converted_amount,
-              mainCurrency,
-            );
+            const hasConverted =
+              item.currency !== mainCurrency && item.converted_amount !== null;
             const reasonText = endReasonLabel(item.end_reason);
 
             return (
@@ -227,15 +225,21 @@ export function RecurringList({
                       }`}
                     >
                       {isCredit ? '+' : ''}
-                      {formatCurrency(item.amount, item.currency)}
+                      <Amount value={item.amount} currency={item.currency} />
                     </p>
-                    {approx ? (
-                      <p className="text-[11px] text-[#5d605f]">{approx}</p>
+                    {hasConverted ? (
+                      <ConvertedAmount
+                        held={item.currency}
+                        converted={item.converted_amount}
+                        currency={mainCurrency}
+                        as="p"
+                        className="text-[11px] text-[#5d605f]"
+                      />
                     ) : (
                       item.monthly_equivalent &&
                       item.periodicity !== 'MONTHLY' && (
                         <p className="text-[11px] text-[#5d605f]">
-                          {formatCurrency(item.monthly_equivalent, mainCurrency)}/mes
+                          <Amount value={item.monthly_equivalent} currency={mainCurrency} />/mes
                         </p>
                       )
                     )}

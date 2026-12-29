@@ -1,5 +1,6 @@
 import type { ConnectedAccount } from '@/types';
-import { convertedLabel, formatCurrency, maskIban, relativeTime } from '@/lib/format';
+import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { maskIban, relativeTime } from '@/lib/format';
 
 interface AccountHeaderProps {
   account: ConnectedAccount;
@@ -10,7 +11,6 @@ interface AccountHeaderProps {
 /** Title of the page of movements when it shows those of one account. */
 export function AccountHeader({ account, mainCurrency }: AccountHeaderProps) {
   const { balance_amount: balance, currency } = account;
-  const converted = convertedLabel(currency, account.converted_balance, mainCurrency);
   const details = [account.name, account.iban && maskIban(account.iban)].filter(Boolean);
 
   return (
@@ -34,11 +34,15 @@ export function AccountHeader({ account, mainCurrency }: AccountHeaderProps) {
             Number(balance) < 0 ? 'text-red-500' : 'text-[#303333]'
           }`}
         >
-          {balance === null ? '—' : formatCurrency(balance, currency)}
+          <Amount value={balance} currency={currency} />
         </p>
-        {converted && (
-          <p className="text-sm font-medium tabular-nums text-[#5d605f]">{converted}</p>
-        )}
+        <ConvertedAmount
+          held={currency}
+          converted={account.converted_balance}
+          currency={mainCurrency}
+          as="p"
+          className="text-sm font-medium tabular-nums text-[#5d605f]"
+        />
       </div>
     </div>
   );

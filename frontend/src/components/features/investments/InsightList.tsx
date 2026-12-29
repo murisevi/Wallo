@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useInvestmentInsights } from '@/hooks/useInvestments';
 import type { InsightLevel } from '@/types/investments';
 
@@ -38,6 +39,7 @@ function LevelIcon({ level }: { level: InsightLevel }) {
 }
 
 export function InsightList({ limit }: InsightListProps) {
+  const { sentence } = useAmountText();
   const { data: insights, isLoading, isError } = useInvestmentInsights();
   const [expanded, setExpanded] = useState(false);
 
@@ -85,9 +87,9 @@ export function InsightList({ limit }: InsightListProps) {
           >
             <LevelIcon level={insight.level} />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold leading-snug">{insight.title}</p>
+              <p className="text-sm font-semibold leading-snug">{sentence(insight.title)}</p>
               <p className="mt-1 text-xs leading-relaxed opacity-90">
-                {insight.body}
+                {sentence(insight.body)}
               </p>
             </div>
           </div>

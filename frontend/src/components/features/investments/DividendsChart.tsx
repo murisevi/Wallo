@@ -9,8 +9,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { MonthlyIncome } from '@/types/investments';
-import { formatMoney, formatMonthYear } from './format';
+import { formatMonthYear } from './format';
 
 interface DividendsChartProps {
   monthly: MonthlyIncome[];
@@ -32,6 +33,7 @@ interface TooltipProps {
 }
 
 function DividendsTooltip({ active, payload, baseCurrency }: TooltipProps) {
+  const { money } = useAmountText();
   const datum = payload?.[0]?.payload;
   if (!active || !datum) return null;
 
@@ -45,7 +47,7 @@ function DividendsTooltip({ active, payload, baseCurrency }: TooltipProps) {
             Neto
           </span>
           <span className="font-bold text-[#303333]">
-            {formatMoney(datum.net, baseCurrency)}
+            {money(datum.net, baseCurrency)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
@@ -54,13 +56,13 @@ function DividendsTooltip({ active, payload, baseCurrency }: TooltipProps) {
             Retención
           </span>
           <span className="font-medium text-[#5d605f]">
-            {formatMoney(datum.withheld, baseCurrency)}
+            {money(datum.withheld, baseCurrency)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4 border-t border-[#f3f4f3] pt-1">
           <span className="text-[#5d605f]">Bruto</span>
           <span className="font-semibold text-[#303333]">
-            {formatMoney(datum.gross, baseCurrency)}
+            {money(datum.gross, baseCurrency)}
           </span>
         </div>
       </div>
@@ -72,6 +74,7 @@ export default function DividendsChart({
   monthly,
   baseCurrency,
 }: DividendsChartProps) {
+  const { money } = useAmountText();
   const data: BarDatum[] = monthly.map((m) => ({
     month: m.month,
     label: formatMonthYear(m.month),
@@ -116,7 +119,7 @@ export default function DividendsChart({
             tickLine={false}
             width={62}
             tickFormatter={(v: number) =>
-              formatMoney(v, baseCurrency, { decimals: 0 })
+              money(v, baseCurrency, { decimals: 0 })
             }
           />
           <Tooltip content={<DividendsTooltip baseCurrency={baseCurrency} />} />

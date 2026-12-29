@@ -1,9 +1,9 @@
 'use client';
 
 import { Cell, Pie, PieChart, Tooltip } from 'recharts';
+import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { CategorySpending } from '@/types/reports';
-
-const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
 interface SpendingDonutChartProps {
   totalSpending: string;
@@ -18,6 +18,7 @@ export default function SpendingDonutChart({
   periodLabel,
   onCategoryClick,
 }: SpendingDonutChartProps) {
+  const { amount } = useAmountText();
   const total = parseFloat(totalSpending);
 
   const data = categories.map((c) => ({
@@ -78,13 +79,15 @@ export default function SpendingDonutChart({
             ))}
           </Pie>
           <Tooltip
-            formatter={(value, name) => [fmt.format(Number(value)), String(name)]}
+            formatter={(value, name) => [amount(Number(value), 'EUR'), String(name)]}
             contentStyle={{ borderRadius: 8, fontSize: 13 }}
           />
         </PieChart>
         {/* Center label — absolutely positioned over the donut hole */}
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-xl font-bold text-gray-900">{fmt.format(total)}</span>
+          <span className="text-xl font-bold text-gray-900">
+            <Amount value={total} currency="EUR" />
+          </span>
           <span className="mt-0.5 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
             Total gasto
           </span>

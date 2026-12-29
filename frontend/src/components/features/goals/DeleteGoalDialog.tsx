@@ -1,3 +1,4 @@
+import { Amount } from '@/components/features/amounts';
 import type { SavingsGoal } from '@/types/goals';
 
 interface DeleteGoalDialogProps {
@@ -6,8 +7,6 @@ interface DeleteGoalDialogProps {
   onCancel: () => void;
   isLoading?: boolean;
 }
-
-const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
 export function DeleteGoalDialog({
   goal,
@@ -22,9 +21,15 @@ export function DeleteGoalDialog({
       <div className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
         <h3 className="text-lg font-semibold text-[#303333]">Eliminar objetivo</h3>
         <p className="mt-2 text-sm text-[#5d605f]">
-          {hasSavings
-            ? `¿Eliminar "${goal.name}"? Tienes ${fmt.format(parseFloat(goal.current_amount))} acumulados en este objetivo. Esta acción no se puede deshacer.`
-            : `¿Eliminar "${goal.name}"? Esta acción no se puede deshacer.`}
+          {hasSavings ? (
+            <>
+              ¿Eliminar &quot;{goal.name}&quot;? Tienes{' '}
+              <Amount value={goal.current_amount} currency="EUR" /> acumulados en este objetivo.
+              Esta acción no se puede deshacer.
+            </>
+          ) : (
+            `¿Eliminar "${goal.name}"? Esta acción no se puede deshacer.`
+          )}
         </p>
         <div className="mt-5 flex gap-3">
           <button

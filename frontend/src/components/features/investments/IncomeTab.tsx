@@ -2,11 +2,11 @@
 
 import { Calendar } from 'lucide-react';
 import { LazyDividendsChart } from '@/components/charts';
+import { Money } from '@/components/features/amounts';
 import { useInvestmentCashflows } from '@/hooks/useInvestments';
 import { MetricCard } from './MetricCard';
 import {
   formatFullDate,
-  formatMoney,
   formatPercent,
   sectionLabel,
 } from './format';
@@ -76,19 +76,25 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
           <MetricCard
             label="Brutos (12m)"
-            value={formatMoney(income.gross_12m, baseCurrency)}
+            value={<Money value={income.gross_12m} currency={baseCurrency} />}
             subtext={
-              Number.parseFloat(income.previous_gross_12m) > 0
-                ? `12m anteriores: ${formatMoney(income.previous_gross_12m, baseCurrency)}`
-                : null
+              Number.parseFloat(income.previous_gross_12m) > 0 ? (
+                <>
+                  12m anteriores: <Money value={income.previous_gross_12m} currency={baseCurrency} />
+                </>
+              ) : null
             }
             help={METRIC_HELP.dividends_12m}
           />
           <MetricCard
             label="Netos (12m)"
-            value={formatMoney(income.net_12m, baseCurrency)}
+            value={<Money value={income.net_12m} currency={baseCurrency} />}
             tone={Number.parseFloat(income.net_12m) > 0 ? 'positive' : 'neutral'}
-            subtext={`Retenciones: ${formatMoney(income.withheld_12m, baseCurrency)}`}
+            subtext={
+              <>
+                Retenciones: <Money value={income.withheld_12m} currency={baseCurrency} />
+              </>
+            }
           />
           <MetricCard
             label="Yield sobre valor"
@@ -177,11 +183,11 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
                   </div>
                   <div className="text-right tabular-nums">
                     <p className="font-bold text-[#216c36]">
-                      {formatMoney(div.net, baseCurrency)} netos
+                      <Money value={div.net} currency={baseCurrency} /> netos
                     </p>
                     <p className="text-xs text-[#5d605f]">
                       Pago: {div.pay_date ? formatFullDate(div.pay_date) : 'Sin fecha'} ·
-                      Bruto {formatMoney(div.gross, baseCurrency)}
+                      Bruto <Money value={div.gross} currency={baseCurrency} />
                     </p>
                   </div>
                 </div>
@@ -209,8 +215,8 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
                         {row.country ?? 'Sin país informado'}
                       </p>
                       <p className="text-xs text-[#5d605f]">
-                        Bruto {formatMoney(row.gross, baseCurrency)} · Retenido{' '}
-                        {formatMoney(row.withheld, baseCurrency)}
+                        Bruto <Money value={row.gross} currency={baseCurrency} /> · Retenido{' '}
+                        <Money value={row.withheld} currency={baseCurrency} />
                       </p>
                     </div>
                     <span className="font-bold text-[#303333]">
@@ -238,10 +244,10 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
                     </p>
                     <div className="text-right">
                       <p className="font-semibold text-[#216c36]">
-                        {formatMoney(row.net, baseCurrency)} netos
+                        <Money value={row.net} currency={baseCurrency} /> netos
                       </p>
                       <p className="text-xs text-[#5d605f]">
-                        Bruto {formatMoney(row.gross, baseCurrency)}
+                        Bruto <Money value={row.gross} currency={baseCurrency} />
                       </p>
                     </div>
                   </div>
@@ -267,7 +273,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <MetricCard
             label={missingRates > 0 ? 'Costes parciales (12m)' : 'Costes totales (12m)'}
-            value={formatMoney(costs.total_12m, baseCurrency)}
+            value={<Money value={costs.total_12m} currency={baseCurrency} />}
           />
           <MetricCard
             label="Coste anual sobre cartera"
@@ -280,7 +286,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
           />
           <MetricCard
             label="Intereses recibidos (12m)"
-            value={formatMoney(costs.interest_received, baseCurrency)}
+            value={<Money value={costs.interest_received} currency={baseCurrency} />}
             tone={
               Number.parseFloat(costs.interest_received) > 0
                 ? 'positive'
@@ -303,7 +309,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
                   <div className="flex items-center justify-between text-sm tabular-nums">
                     <span className="font-medium text-[#303333]">{item.label}</span>
                     <span className="font-semibold text-[#303333]">
-                      {formatMoney(item.amount, baseCurrency)}
+                      <Money value={item.amount} currency={baseCurrency} />
                     </span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-[#f3f4f3]">

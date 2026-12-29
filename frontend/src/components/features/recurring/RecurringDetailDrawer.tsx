@@ -14,12 +14,14 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { Amount, AmountInput, ConvertedAmount } from '@/components/features/amounts';
 import { useCategories } from '@/hooks/useCategories';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import {
   useRecurringChargeActions,
   useRecurringDetail,
 } from '@/hooks/useRecurringCharges';
-import { convertedLabel, formatCurrency, formatDate, parseLocalDate } from '@/lib/format';
+import { formatDate, maskIban, parseLocalDate } from '@/lib/format';
 import {
   buildRecurringUpdate,
   mergeCandidates,
@@ -77,6 +79,7 @@ export function RecurringDetailDrawer({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const fieldId = useId();
+  const { hidden, amount: formatAmountText, sentence } = useAmountText();
 
   // The browser keeps the focus inside, closes it with Escape and gives the focus back.
   useEffect(() => {
@@ -268,13 +271,15 @@ export function RecurringDetailDrawer({
                     }`}
                   >
                     {detail.direction === 'CRDT' ? '+' : ''}
-                    {formatCurrency(detail.amount, detail.currency)}
+                    <Amount value={detail.amount} currency={detail.currency} />
                   </p>
-                  {convertedLabel(detail.currency, detail.converted_amount, mainCurrency) && (
-                    <p className="text-xs text-[#5d605f]">
-                      {convertedLabel(detail.currency, detail.converted_amount, mainCurrency)}
-                    </p>
-                  )}
+                  <ConvertedAmount
+                    held={detail.currency}
+                    converted={detail.converted_amount}
+                    currency={mainCurrency}
+                    as="p"
+                    className="text-xs text-[#5d605f]"
+                  />
                 </div>
                 <div className="text-right text-xs text-[#5d605f]">
                   <p className="font-semibold text-[#303333]">
@@ -294,7 +299,7 @@ export function RecurringDetailDrawer({
               {detail.previous_amount && detail.price_changed_at && (
                 <p className="mt-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">
                   Cambio de importe desde{' '}
-                  {formatCurrency(detail.previous_amount, detail.currency)} el{' '}
+                  <Amount value={detail.previous_amount} currency={detail.currency} /> el{' '}
                   {formatDate(parseLocalDate(detail.price_changed_at), {
                     day: 'numeric',
                     month: 'short',
@@ -383,12 +388,13 @@ export function RecurringDetailDrawer({
                     >
                       Importe ({detail.currency})
                     </label>
-                    <input
+                    <AmountInput
                       id={`${fieldId}-amount`}
                       type="number"
                       step="0.01"
                       min="0.01"
                       required
+                      wrapperClassName="w-full text-sm"
                       value={form.amount}
                       onChange={(e) => setForm({ ...form, amount: e.target.value })}
                       className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
@@ -765,7 +771,7 @@ export function RecurringDetailDrawer({
                                 month: 'short',
                                 year: 'numeric',
                               })}{' '}
-                              ({formatCurrency(occ.amount, occ.currency)})
+                              ({formatAmountText(occ.amount, occ.currency)})
                             </option>
                           ))}
                         </select>
@@ -817,7 +823,7 @@ export function RecurringDetailDrawer({
                     <option value="">Selecciona la serie destino…</option>
                     {candidates.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.display_name} ({formatCurrency(s.amount, s.currency)} ·{' '}
+                        {s.display_name} ({formatAmountText(s.amount, s.currency)} ·{' '}
                         {periodicityLabel(s.periodicity)})
                       </option>
                     ))}
@@ -854,71 +860,70 @@ export function RecurringDetailDrawer({
                 </p>
               ) : (
                 <div className="mt-2.5 divide-y divide-[#f3f4f3] rounded-2xl border border-[#f0f1f0]">
-                  {detail.occurrences.map((occ) => {
-                    const approx = convertedLabel(
-                      occ.currency,
-                      occ.converted_amount,
-                      mainCurrency,
-                    );
-                    return (
-                      <div
-                        key={occ.id}
-                        className="flex items-center justify-between gap-3 px-3.5 py-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#303333]">
-                            {formatDate(parseLocalDate(occ.date), {
-                              day: 'numeric',
-                              month: 'short',
-                              year: 'numeric',
-                            })}
-                            <span className="ml-2 font-normal text-[#5d605f]">
-                              {occ.bank_name}
-                              {occ.account_iban ? ` · ${occ.account_iban}` : ''}
+                  {detail.occurrences.map((occ) => (
+                    <div
+                      key={occ.id}
+                      className="flex items-center justify-between gap-3 px-3.5 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#303333]">
+                          {formatDate(parseLocalDate(occ.date), {
+                            day: 'numeric',
+                            month: 'short',
+                            year: 'numeric',
+                          })}
+                          <span className="ml-2 font-normal text-[#5d605f]">
+                            {occ.bank_name}
+                            {occ.account_iban
+                              ? ` · ${hidden ? maskIban(occ.account_iban) : occ.account_iban}`
+                              : ''}
+                          </span>
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-[#5d605f]">
+                          {occ.description ? sentence(occ.description) : 'Movimiento'}
+                          {occ.match_method === 'manual' && (
+                            <span className="ml-1.5 rounded bg-[#e8f0f8] px-1.5 py-0.5 text-[10px] font-semibold text-[#0060ad]">
+                              Manual
                             </span>
-                          </p>
-                          <p className="mt-0.5 truncate text-xs text-[#5d605f]">
-                            {occ.description ?? 'Movimiento'}
-                            {occ.match_method === 'manual' && (
-                              <span className="ml-1.5 rounded bg-[#e8f0f8] px-1.5 py-0.5 text-[10px] font-semibold text-[#0060ad]">
-                                Manual
-                              </span>
-                            )}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          <div className="text-right tabular-nums">
-                            <p className="text-xs font-bold text-[#303333]">
-                              {formatCurrency(occ.amount, occ.currency)}
-                            </p>
-                            {approx && (
-                              <p className="text-[10px] text-[#5d605f]">{approx}</p>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            title="Desvincular movimiento"
-                            aria-label={`Desvincular el movimiento del ${formatDate(parseLocalDate(occ.date), { day: 'numeric', month: 'long' })}`}
-                            disabled={isBusy}
-                            onClick={() =>
-                              actions.unlinkOccurrence.mutate(
-                                {
-                                  chargeId: detail.id,
-                                  transactionId: occ.transaction_id,
-                                },
-                                outcome('No se pudo desvincular.', () =>
-                                  onActionMessage('Movimiento desvinculado'),
-                                ),
-                              )
-                            }
-                            className="rounded-lg p-1.5 text-[#9ca3af] hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
-                          >
-                            <Unlink size={13} />
-                          </button>
-                        </div>
+                          )}
+                        </p>
                       </div>
-                    );
-                  })}
+                      <div className="flex shrink-0 items-center gap-2">
+                        <div className="text-right tabular-nums">
+                          <p className="text-xs font-bold text-[#303333]">
+                            <Amount value={occ.amount} currency={occ.currency} />
+                          </p>
+                          <ConvertedAmount
+                            held={occ.currency}
+                            converted={occ.converted_amount}
+                            currency={mainCurrency}
+                            as="p"
+                            className="text-[10px] text-[#5d605f]"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          title="Desvincular movimiento"
+                          aria-label={`Desvincular el movimiento del ${formatDate(parseLocalDate(occ.date), { day: 'numeric', month: 'long' })}`}
+                          disabled={isBusy}
+                          onClick={() =>
+                            actions.unlinkOccurrence.mutate(
+                              {
+                                chargeId: detail.id,
+                                transactionId: occ.transaction_id,
+                              },
+                              outcome('No se pudo desvincular.', () =>
+                                onActionMessage('Movimiento desvinculado'),
+                              ),
+                            )
+                          }
+                          className="rounded-lg p-1.5 text-[#9ca3af] hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+                        >
+                          <Unlink size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

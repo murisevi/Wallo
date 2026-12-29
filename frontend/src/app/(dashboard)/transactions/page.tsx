@@ -32,9 +32,10 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useSetTransactionCategory, useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { onlyThisReason } from '@/lib/category-scope';
 import { queries } from '@/lib/queries';
-import { accountLabel, convertedLabel, formatDate as formatWith } from '@/lib/format';
+import { accountLabel, formatDate as formatWith, maskIban } from '@/lib/format';
 import {
   readTransactionFilters,
   transactionsHref,
@@ -44,6 +45,7 @@ import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
 import { useAuth } from '@/providers/auth-provider';
 import { AccountHeader } from '@/components/features/AccountHeader';
 import { AccountTabs } from '@/components/features/AccountTabs';
+import { ConvertedAmount } from '@/components/features/amounts';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { TransferBadge } from '@/components/features/transfers/TransferBadge';
@@ -245,6 +247,7 @@ interface CategoryModalProps {
 }
 
 function CategoryModal({ target, categories, onClose, onSaved }: CategoryModalProps) {
+  const { sentence } = useAmountText();
   const [selected, setSelected] = useState<string | null>(target.categoryId);
   const [onlyThis, setOnlyThis] = useState(false);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -296,7 +299,7 @@ function CategoryModal({ target, categories, onClose, onSaved }: CategoryModalPr
               {isShop ? 'Elegir categoría' : 'Editar categoría'}
             </p>
             <p className="mt-0.5 text-sm font-semibold text-[#303333] truncate max-w-[240px]">
-              {target.title}
+              {sentence(target.title)}
             </p>
           </div>
           <button
@@ -465,17 +468,19 @@ function TableRow({
   onToggleExpanded,
   onTransferChanged,
 }: TableRowProps) {
+  const { hidden, sentence } = useAmountText();
   // A transfer does not use its category, but gets it back if it is undone.
   const transfer = activeTransfer(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
-  const label =
-    txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción';
+  const label = sentence(
+    txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',
+  );
 
   const formattedDate = formatDate(txn.date);
 
   const colours = getCategoryColours(transfer ? null : txn.category_name, isCredit);
   const accountDisplay = accountLabel({ iban: txn.account_iban, currency: txn.currency });
-  const inEuros = convertedLabel(txn.currency, txn.amount_eur, 'EUR');
+  const hasEuroAmount = txn.currency !== 'EUR' && txn.amount_eur !== null;
   const confidenceLabel =
     txn.confidence_score != null ? `${Math.round(txn.confidence_score * 100)}%` : '—';
   const suggestionLabel = txn.suggested_category_name
@@ -653,10 +658,22 @@ function TableRow({
                   />
                 </div>
                 <dl className="mt-4 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <DetailItem label="Descripción completa" value={txn.description} />
-                  <DetailItem label="Acreedor" value={txn.creditor_name} />
-                  <DetailItem label="Deudor" value={txn.debtor_name} />
-                  <DetailItem label="IBAN" value={txn.account_iban} />
+                  <DetailItem
+                    label="Descripción completa"
+                    value={txn.description ? sentence(txn.description) : null}
+                  />
+                  <DetailItem
+                    label="Acreedor"
+                    value={txn.creditor_name ? sentence(txn.creditor_name) : null}
+                  />
+                  <DetailItem
+                    label="Deudor"
+                    value={txn.debtor_name ? sentence(txn.debtor_name) : null}
+                  />
+                  <DetailItem
+                    label="IBAN"
+                    value={hidden ? maskIban(txn.account_iban) : txn.account_iban}
+                  />
                   <DetailItem label="Fecha operación" value={formatDate(txn.date)} />
                   <DetailItem label="Fecha valor" value={formatDate(txn.value_date)} />
                   <DetailItem label="Estado" value={formatTransactionStatus(txn.status)} />
@@ -678,7 +695,18 @@ function TableRow({
                   <DetailItem label="Referencia banco" value={txn.entry_reference} />
                   <DetailItem label="Código banco" value={txn.bank_transaction_code} />
                   <DetailItem label="Moneda" value={txn.currency} />
-                  {inEuros && <DetailItem label="Importe en euros" value={inEuros} />}
+                  {hasEuroAmount && (
+                    <DetailItem
+                      label="Importe en euros"
+                      value={
+                        <ConvertedAmount
+                          held={txn.currency}
+                          converted={txn.amount_eur}
+                          currency="EUR"
+                        />
+                      }
+                    />
+                  )}
                 </dl>
               </div>
             </div>

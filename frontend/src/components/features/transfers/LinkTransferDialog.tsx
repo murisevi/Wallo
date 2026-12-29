@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { Transaction, TransferHalf } from '@/types';
 import { useLinkTransfer, useTransferCandidates } from '@/hooks/useTransfers';
-import { formatCurrency } from '@/lib/format';
+import { Amount } from '@/components/features/amounts';
 import { SAVINGS_NAMES } from '@/lib/savings';
 import { hasSameAmount } from '@/lib/transfers';
 import { TransferHalfSummary } from './TransferHalfSummary';
@@ -39,7 +39,6 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
 
   const product = transaction.transfer?.product;
   const isOutflow = Number(transaction.amount) < 0;
-  const amount = formatCurrency(Math.abs(Number(transaction.amount)), transaction.currency);
 
   function option(value: string, content: React.ReactNode) {
     return (
@@ -78,7 +77,8 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
             <h2 id="link-transfer-title" className="text-base font-bold text-[#303333]">
-              {isOutflow ? '¿Adónde fueron' : '¿De dónde vinieron'} estos {amount}?
+              {isOutflow ? '¿Adónde fueron' : '¿De dónde vinieron'} estos{' '}
+              <Amount value={Math.abs(Number(transaction.amount))} currency={transaction.currency} />?
             </h2>
             <p className="mt-1 text-xs text-[#5d605f]">
               Elige el movimiento de tu otra cuenta. Ninguno de los dos contará como gasto ni como

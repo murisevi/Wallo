@@ -8,6 +8,7 @@ const plain = (text: string | null) => text?.replace(/\u00a0/g, ' ');
 it('writes every currency with its own symbol or code', () => {
   assert.equal(plain(formatCurrency('75.00', 'DKK')), '75,00 DKK');
   assert.equal(plain(formatCurrency('-10.05', 'EUR')), '-10,05 €');
+  assert.equal(plain(formatCurrency('1234.56', 'EUR', 0)), '1235 €');
 });
 
 it('says what an amount in another currency is worth', () => {

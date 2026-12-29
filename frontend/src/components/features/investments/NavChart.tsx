@@ -10,8 +10,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { NavSeriesPoint } from '@/types/investments';
-import { formatFullDate, formatMoney, formatShortDateLabel } from './format';
+import { formatFullDate, formatShortDateLabel } from './format';
 
 interface NavChartProps {
   series: NavSeriesPoint[];
@@ -31,6 +32,7 @@ interface TooltipProps {
 }
 
 function NavTooltip({ active, payload, baseCurrency }: TooltipProps) {
+  const { money } = useAmountText();
   const datum = payload?.[0]?.payload;
   if (!active || !datum) return null;
   const diff = datum.value - datum.contributed;
@@ -47,7 +49,7 @@ function NavTooltip({ active, payload, baseCurrency }: TooltipProps) {
             Valor
           </span>
           <span className="font-bold text-[#303333]">
-            {formatMoney(datum.value, baseCurrency)}
+            {money(datum.value, baseCurrency)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4">
@@ -56,13 +58,13 @@ function NavTooltip({ active, payload, baseCurrency }: TooltipProps) {
             Aportado
           </span>
           <span className="font-medium text-[#5d605f]">
-            {formatMoney(datum.contributed, baseCurrency)}
+            {money(datum.contributed, baseCurrency)}
           </span>
         </div>
         <div className="flex items-center justify-between gap-4 border-t border-[#f3f4f3] pt-1">
           <span className="text-[#5d605f]">Diferencia</span>
           <span className={`font-semibold ${diffClass}`}>
-            {formatMoney(diff, baseCurrency, { signed: true })}
+            {money(diff, baseCurrency, { signed: true })}
           </span>
         </div>
       </div>
@@ -71,6 +73,7 @@ function NavTooltip({ active, payload, baseCurrency }: TooltipProps) {
 }
 
 export default function NavChart({ series, baseCurrency }: NavChartProps) {
+  const { money } = useAmountText();
   const data: ChartDatum[] = series.map((pt) => ({
     day: pt.day,
     value: Number.parseFloat(pt.value),
@@ -129,7 +132,7 @@ export default function NavChart({ series, baseCurrency }: NavChartProps) {
             width={76}
             domain={['auto', 'auto']}
             tickFormatter={(v: number) =>
-              formatMoney(v, baseCurrency, { decimals: 0 })
+              money(v, baseCurrency, { decimals: 0 })
             }
           />
           <Tooltip content={<NavTooltip baseCurrency={baseCurrency} />} />

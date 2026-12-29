@@ -8,7 +8,7 @@ import {
   useRecurringList,
 } from '@/hooks/useRecurringCharges';
 import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
-import { formatCurrency } from '@/lib/format';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { buildSeedCreateValues, periodicityLabel, recurringLinkLabel } from '@/lib/recurring';
 import { activeTransfer } from '@/lib/transfers';
 import type { Transaction } from '@/types';
@@ -30,6 +30,7 @@ export function TransactionRecurringAction({
   const [linking, setLinking] = useState(false);
   const [selectedChargeId, setSelectedChargeId] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const { amount: formatAmountText } = useAmountText();
 
   const isTransfer = Boolean(activeTransfer(transaction));
   const isZero = Number(transaction.amount) === 0;
@@ -143,7 +144,7 @@ export function TransactionRecurringAction({
                 <option value="">Elige una serie…</option>
                 {candidateSeries.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.display_name} ({formatCurrency(s.amount, s.currency)} ·{' '}
+                    {s.display_name} ({formatAmountText(s.amount, s.currency)} ·{' '}
                     {periodicityLabel(s.periodicity)})
                   </option>
                 ))}

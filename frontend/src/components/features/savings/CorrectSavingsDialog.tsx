@@ -2,7 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { SavingsSummary } from '@/types';
+import { AmountInput } from '@/components/features/amounts';
+import { useHiddenAmounts } from '@/hooks/useHiddenAmounts';
 import { useCorrectSavings } from '@/hooks/useTransfers';
+import { areAmountsHidden } from '@/lib/hidden-amounts';
 import { parseBalance, SAVINGS_NAMES } from '@/lib/savings';
 
 interface CorrectSavingsDialogProps {
@@ -12,15 +15,23 @@ interface CorrectSavingsDialogProps {
 
 /** Type the balance that Revolut shows, to include the interests. */
 export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogProps) {
+  const hidden = useHiddenAmounts();
   const [typed, setTyped] = useState(savings.balance.replace('.', ','));
   const correct = useCorrectSavings(savings);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const balance = parseBalance(typed);
 
   // The browser keeps the focus inside and closes it with Escape.
+  // When amounts are hidden, focus Cancel so the balance stays covered until touched.
   useEffect(() => {
     const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+      if (areAmountsHidden()) cancelRef.current?.focus();
+      else inputRef.current?.focus();
+    }
   }, []);
 
   return (
@@ -55,11 +66,13 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
         >
           {SAVINGS_NAMES[savings.product]} ({savings.currency})
         </label>
-        <input
+        <AmountInput
+          ref={inputRef}
           id="savings-balance"
           inputMode="decimal"
           autoComplete="off"
-          autoFocus
+          autoFocus={!hidden}
+          wrapperClassName="mt-1.5 w-full text-lg"
           value={typed}
           onChange={(event) => {
             if (correct.isError) correct.reset();
@@ -68,7 +81,7 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
           onFocus={(event) => event.target.select()}
           aria-invalid={balance === null}
           aria-describedby="savings-balance-error"
-          className="mt-1.5 w-full rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-lg font-bold tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/40"
+          className="w-full rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-lg font-bold tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/40"
         />
         <p id="savings-balance-error" role="alert" className="mt-1.5 text-xs text-red-600">
           {correct.isError
@@ -80,7 +93,9 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
 
         <div className="mt-4 flex gap-2">
           <button
+            ref={cancelRef}
             type="button"
+            autoFocus={hidden}
             onClick={onClose}
             className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
           >

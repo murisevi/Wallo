@@ -1,7 +1,7 @@
 'use client';
 
 import type { Budget } from '@/types/budget';
-import { numberFormat } from '@/lib/format';
+import { Amount } from '@/components/features/amounts';
 
 const DONUT_COLORS: Record<string, string> = {
   'shopping-cart': '#16a34a',
@@ -16,14 +16,6 @@ const DONUT_COLORS: Record<string, string> = {
   users:           '#0891b2',
 };
 const DEFAULT_COLOR = '#94a3b8';
-
-function formatEur(value: number): string {
-  return numberFormat({
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 2,
-  }).format(value);
-}
 
 interface BudgetDonutChartProps {
   budgets: Budget[];
@@ -102,7 +94,7 @@ export function BudgetDonutChart({ budgets, totalSpent }: BudgetDonutChartProps)
           Total
         </span>
         <span className="text-sm font-extrabold text-[#303333]">
-          {formatEur(parseFloat(totalSpent))}
+          <Amount value={totalSpent} currency="EUR" />
         </span>
       </div>
     </div>

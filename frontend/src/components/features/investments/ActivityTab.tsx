@@ -3,14 +3,10 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
+import { Money, Quantity } from '@/components/features/amounts';
 import { useInvestmentActivity } from '@/hooks/useInvestments';
 import type { ActivityItem } from '@/types/investments';
-import {
-  formatFullDate,
-  formatMoney,
-  formatQuantity,
-  sectionLabel,
-} from './format';
+import { formatFullDate, sectionLabel } from './format';
 
 const PAGE_SIZE = 20;
 
@@ -246,23 +242,24 @@ export function ActivityTab({ emptySections }: ActivityTabProps) {
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-4 py-4 text-right text-xs text-[#5d605f] tabular-nums">
-                      {item.quantity !== null && item.price !== null
-                        ? `${formatQuantity(item.quantity)} × ${formatMoney(item.price, item.currency)}`
-                        : '—'}
+                      {item.quantity !== null && item.price !== null ? (
+                        <>
+                          <Quantity value={item.quantity} /> ×{' '}
+                          <Money value={item.price} currency={item.currency} />
+                        </>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className="whitespace-nowrap py-4 pl-4 pr-6 text-right tabular-nums">
                       <p
                         className={`font-bold ${amountClass(item.amount_base)}`}
                       >
-                        {formatMoney(item.amount_base, baseCurrency, {
-                          signed: true,
-                        })}
+                        <Money value={item.amount_base} currency={baseCurrency} signed />
                       </p>
                       {foreign && (
                         <p className="text-xs text-[#5d605f]">
-                          {formatMoney(item.amount, item.currency, {
-                            signed: true,
-                          })}
+                          <Money value={item.amount} currency={item.currency} signed />
                         </p>
                       )}
                     </td>
@@ -305,20 +302,18 @@ export function ActivityTab({ emptySections }: ActivityTabProps) {
                     </p>
                     {item.quantity !== null && item.price !== null && (
                       <p className="mt-0.5 text-xs text-[#5d605f] tabular-nums">
-                        {formatQuantity(item.quantity)} ×{' '}
-                        {formatMoney(item.price, item.currency)}
+                        <Quantity value={item.quantity} /> ×{' '}
+                        <Money value={item.price} currency={item.currency} />
                       </p>
                     )}
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
                     <p className={`text-sm font-bold ${amountClass(item.amount_base)}`}>
-                      {formatMoney(item.amount_base, baseCurrency, {
-                        signed: true,
-                      })}
+                      <Money value={item.amount_base} currency={baseCurrency} signed />
                     </p>
                     {foreign && (
                       <p className="text-xs text-[#5d605f]">
-                        {formatMoney(item.amount, item.currency, { signed: true })}
+                        <Money value={item.amount} currency={item.currency} signed />
                       </p>
                     )}
                   </div>

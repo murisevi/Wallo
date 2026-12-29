@@ -2,13 +2,9 @@
 
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
+import { Money, Quantity } from '@/components/features/amounts';
 import type { PositionResponse } from '@/types/investments';
-import {
-  formatMoney,
-  formatPercent,
-  formatQuantity,
-  sectionLabel,
-} from './format';
+import { formatPercent, sectionLabel } from './format';
 
 type SortKey = 'weight' | 'gain' | 'return';
 type SortDirection = 'asc' | 'desc';
@@ -187,18 +183,18 @@ export function PositionsTable({
                   </td>
                   <td className="px-4 py-4 text-right tabular-nums">
                     <p className="font-medium text-[#303333]">
-                      {formatQuantity(pos.quantity)}
+                      <Quantity value={pos.quantity} />
                     </p>
                     <p className="text-xs text-[#5d605f]">
-                      {formatMoney(pos.mark_price, pos.currency)}
+                      <Money value={pos.mark_price} currency={pos.currency} />
                     </p>
                   </td>
                   <td className="px-4 py-4 text-right tabular-nums">
                     <p className="font-semibold text-[#303333]">
-                      {formatMoney(pos.value_base, baseCurrency)}
+                      <Money value={pos.value_base} currency={baseCurrency} />
                     </p>
                     <p className="text-xs text-[#5d605f]">
-                      Coste {formatMoney(pos.cost_base, baseCurrency)}
+                      Coste <Money value={pos.cost_base} currency={baseCurrency} />
                     </p>
                   </td>
                   <td className="px-4 py-4 text-right font-semibold text-[#303333] tabular-nums">
@@ -206,15 +202,10 @@ export function PositionsTable({
                   </td>
                   <td className="px-4 py-4 text-right tabular-nums">
                     <p className={`font-semibold ${signedToneClass(pnl)}`}>
-                      {formatMoney(pos.unrealized_pnl_base, baseCurrency, {
-                        signed: true,
-                      })}
+                      <Money value={pos.unrealized_pnl_base} currency={baseCurrency} signed />
                     </p>
                     <p className="text-xs text-[#5d605f]">
-                      Total{' '}
-                      {formatMoney(pos.total_return_base, baseCurrency, {
-                        signed: true,
-                      })}
+                      Total <Money value={pos.total_return_base} currency={baseCurrency} signed />
                     </p>
                   </td>
                   <td
@@ -259,7 +250,7 @@ export function PositionsTable({
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
                   <p className="font-bold text-[#303333]">
-                    {formatMoney(pos.value_base, baseCurrency)}
+                    <Money value={pos.value_base} currency={baseCurrency} />
                   </p>
                   <p className="text-xs font-semibold text-[#0060ad]">
                     {formatPercent(pos.weight, { decimals: 1 })}
@@ -271,15 +262,13 @@ export function PositionsTable({
                 <div>
                   <p className="text-[#5d605f]">Títulos</p>
                   <p className="mt-0.5 font-semibold text-[#303333]">
-                    {formatQuantity(pos.quantity)}
+                    <Quantity value={pos.quantity} />
                   </p>
                 </div>
                 <div>
                   <p className="text-[#5d605f]">Ganancia</p>
                   <p className={`mt-0.5 font-semibold ${signedToneClass(pnl)}`}>
-                    {formatMoney(pos.unrealized_pnl_base, baseCurrency, {
-                      signed: true,
-                    })}
+                    <Money value={pos.unrealized_pnl_base} currency={baseCurrency} signed />
                   </p>
                 </div>
                 <div className="text-right">

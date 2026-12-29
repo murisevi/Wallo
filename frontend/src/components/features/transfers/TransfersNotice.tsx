@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { ArrowLeftRight } from 'lucide-react';
 import type { TransfersLeftOut } from '@/types/reports';
-import { formatCurrency } from '@/lib/format';
+import { Amount } from '@/components/features/amounts';
 
 interface TransfersNoticeProps {
   transfers: TransfersLeftOut;
@@ -18,7 +18,12 @@ export function TransfersNotice({ transfers, href }: TransfersNoticeProps) {
       <ArrowLeftRight size={14} className="mt-[3px] shrink-0" />
       <span>
         No incluye traspasos entre tus cuentas: {transfers.count}
-        {hasAmount ? `, por ${formatCurrency(transfers.amount, 'EUR')}` : ''}.{' '}
+        {hasAmount && (
+          <>
+            , por <Amount value={transfers.amount} currency="EUR" />
+          </>
+        )}
+        .{' '}
         <Link href={href} className="font-semibold text-[#0060ad] hover:underline">
           Ver traspasos
         </Link>

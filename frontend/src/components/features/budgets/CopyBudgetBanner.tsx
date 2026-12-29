@@ -1,22 +1,13 @@
 'use client';
 
 import { Copy, X } from 'lucide-react';
+import { Amount } from '@/components/features/amounts';
 import type { CopySource } from '@/types/budget';
-import { numberFormat } from '@/lib/format';
 
 const MONTH_NAMES = [
   'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
   'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
 ];
-
-function formatEur(value: string | number): string {
-  const num = typeof value === 'string' ? parseFloat(value) : value;
-  return numberFormat({
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 2,
-  }).format(num);
-}
 
 interface CopyBudgetBannerProps {
   /** Target month (1-12) */
@@ -57,7 +48,7 @@ export function CopyBudgetBanner({
           ¿Copiar los de {sourceMonthName}?{' '}
           <span className="font-semibold">
             {count} {count === 1 ? 'categoría' : 'categorías'},{' '}
-            {formatEur(total)} en total.
+            <Amount value={total} currency="EUR" /> en total.
           </span>
         </p>
 

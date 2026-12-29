@@ -10,9 +10,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { TimeDataPoint } from '@/types/reports';
-
-const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
 interface IncomeExpensesLineChartProps {
   dataPoints: TimeDataPoint[];
@@ -22,6 +21,7 @@ const INCOME_COLOR = '#1A5632';
 const EXPENSE_COLOR = '#2471A3';
 
 export default function IncomeExpensesLineChart({ dataPoints }: IncomeExpensesLineChartProps) {
+  const { amount } = useAmountText();
   const data = dataPoints.map((p) => ({
     label: p.label,
     Ingresos: parseFloat(p.income),
@@ -62,10 +62,10 @@ export default function IncomeExpensesLineChart({ dataPoints }: IncomeExpensesLi
         />
         <YAxis
           hide
-          tickFormatter={(v: number) => fmt.format(v)}
+          tickFormatter={(v: number) => amount(v, 'EUR')}
         />
         <Tooltip
-          formatter={(value, name) => [fmt.format(Number(value)), name as string]}
+          formatter={(value, name) => [amount(Number(value), 'EUR'), name as string]}
           contentStyle={{ borderRadius: 8, fontSize: 13 }}
         />
         <Legend

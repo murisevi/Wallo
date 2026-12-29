@@ -2,8 +2,9 @@
 
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { Amount, ConvertedAmount } from '@/components/features/amounts';
 import { useRecurringPayments } from '@/hooks/useRecurringCharges';
-import { convertedLabel, formatCurrency, formatDate } from '@/lib/format';
+import { formatDate } from '@/lib/format';
 import {
   periodicityLabel,
   projectMonthEvents,
@@ -200,7 +201,6 @@ export function RecurringCalendar({
               const isCredit = ev.charge.direction === 'CRDT';
               // What was really paid, or what the series usually costs
               const { amount, currency, converted_amount } = ev.payment ?? ev.charge;
-              const approx = convertedLabel(currency, converted_amount, mainCurrency);
               return (
                 <button
                   key={`${ev.charge.id}-${idx}`}
@@ -229,11 +229,15 @@ export function RecurringCalendar({
                         }`}
                       >
                         {isCredit ? '+' : ''}
-                        {formatCurrency(amount, currency)}
+                        <Amount value={amount} currency={currency} />
                       </p>
-                      {approx && (
-                        <p className="text-[11px] text-[#5d605f]">{approx}</p>
-                      )}
+                      <ConvertedAmount
+                        held={currency}
+                        converted={converted_amount}
+                        currency={mainCurrency}
+                        as="p"
+                        className="text-[11px] text-[#5d605f]"
+                      />
                     </div>
                   </div>
                 </button>

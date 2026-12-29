@@ -1,17 +1,9 @@
 'use client';
 
 import { BudgetDonutChart } from './BudgetDonutChart';
+import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { BudgetSummary } from '@/types/budget';
-import { numberFormat } from '@/lib/format';
-
-function formatEur(value: string | number): string {
-  const num = typeof value === 'string' ? parseFloat(value) : value;
-  return numberFormat({
-    style: 'currency',
-    currency: 'EUR',
-    minimumFractionDigits: 2,
-  }).format(num);
-}
 
 function statusBadgeClass(status: string): string {
   if (status === 'SUPERADO') return 'bg-red-100 text-red-700';
@@ -24,6 +16,7 @@ interface BudgetSummaryCardProps {
 }
 
 export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
+  const { sentence } = useAmountText();
   const availableNum = parseFloat(data.total_available);
   const isOverBudget = availableNum < 0;
 
@@ -42,7 +35,7 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
               <p className="text-xs font-semibold text-[#5d605f]">Gasto Total</p>
               <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="text-3xl font-extrabold tracking-tight text-[#303333]">
-                  {formatEur(data.total_spent)}
+                  <Amount value={data.total_spent} currency="EUR" />
                 </span>
                 <span
                   className={`rounded-full px-3 py-0.5 text-xs font-bold ${statusBadgeClass(data.status)}`}
@@ -57,7 +50,7 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
                 <div className="mb-1 flex items-center justify-between text-xs text-[#5d605f]">
                   <span>Progreso mensual</span>
                   <span className="font-semibold">
-                    {data.percentage.toFixed(0)}% de {formatEur(data.total_limit)}
+                    {data.percentage.toFixed(0)}% de <Amount value={data.total_limit} currency="EUR" />
                   </span>
                 </div>
                 <div className="h-3 overflow-hidden rounded-full bg-gray-200">
@@ -75,10 +68,11 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
         <div className="shrink-0 rounded-xl border border-[#e8e9e8] bg-white p-4 lg:w-64">
           <p className="text-xs font-semibold text-[#5d605f]">Disponible</p>
           <p className={`mt-0.5 text-2xl font-extrabold ${isOverBudget ? 'text-red-600' : 'text-green-600'}`}>
-            {isOverBudget ? '' : '+'}{formatEur(data.total_available)}
+            {isOverBudget ? '' : '+'}
+            <Amount value={data.total_available} currency="EUR" />
           </p>
           <p className="mt-2 text-xs leading-relaxed text-[#5d605f]">
-            {data.comparison_message}
+            {sentence(data.comparison_message)}
           </p>
         </div>
       </div>

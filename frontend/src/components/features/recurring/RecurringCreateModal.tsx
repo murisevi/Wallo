@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { AmountInput } from '@/components/features/amounts';
 import { useCategories } from '@/hooks/useCategories';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
 import { periodicityLabel, toIsoDate } from '@/lib/recurring';
@@ -206,13 +207,14 @@ export function RecurringCreateModal({
               >
                 Importe
               </label>
-              <input
+              <AmountInput
                 id={`${fieldId}-amount`}
                 type="number"
                 step="0.01"
                 min="0.01"
                 required
                 placeholder="0.00"
+                wrapperClassName="w-full text-sm"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 className="w-full rounded-xl bg-[#f3f4f3] px-3.5 py-2.5 text-sm tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"

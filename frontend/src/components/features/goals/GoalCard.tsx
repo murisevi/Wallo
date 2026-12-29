@@ -10,6 +10,7 @@ import {
 import { GoalProgressBar } from './GoalProgressBar';
 import { ContributionPanel } from './ContributionPanel';
 import { ContributionHistory } from './ContributionHistory';
+import { Amount } from '@/components/features/amounts';
 import type { SavingsGoal } from '@/types/goals';
 import { formatDate } from '@/lib/format';
 
@@ -20,8 +21,6 @@ const GOAL_ICONS: Record<string, LucideIcon> = {
   coffee: Coffee, sun: Sun, umbrella: Umbrella, anchor: Anchor, target: Target,
   trophy: Trophy,
 };
-
-const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
 const PACE_LABELS: Record<string, { label: string; cls: string }> = {
   ahead: { label: 'Adelantado', cls: 'bg-green-100 text-green-700' },
@@ -41,8 +40,6 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
   const [showPanel, setShowPanel] = useState(false);
   const Icon = GOAL_ICONS[goal.icon] ?? PiggyBank;
   const pace = goal.pace_status ? PACE_LABELS[goal.pace_status] : null;
-  const current = parseFloat(goal.current_amount);
-  const target = parseFloat(goal.target_amount);
   const daysLeft = goal.days_remaining;
 
   let deadlineText: { text: string; cls: string } | null = null;
@@ -91,7 +88,8 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
         <div className="mt-3">
           <div className="mb-1 flex items-center justify-between">
             <span className="text-xs text-[#5d605f]">
-              {fmt.format(current)} de {fmt.format(target)}
+              <Amount value={goal.current_amount} currency="EUR" /> de{' '}
+              <Amount value={goal.target_amount} currency="EUR" />
             </span>
             <span className="text-xs font-semibold" style={{ color: goal.color }}>
               {goal.percentage.toFixed(0)}%

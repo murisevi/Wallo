@@ -6,6 +6,7 @@ import {
   GraduationCap, Laptop, Gift, Music, Camera, Book, Coffee,
   Sun, Umbrella, Anchor, Target, Trophy, X, type LucideIcon,
 } from 'lucide-react';
+import { AmountInput } from '@/components/features/amounts';
 import type { GoalUpdate, SavingsGoal } from '@/types/goals';
 
 const ICONS: { name: string; Icon: LucideIcon }[] = [
@@ -94,8 +95,9 @@ export function EditGoalModal({
             <label className="mb-1 block text-xs font-medium text-[#5d605f]">
               Importe objetivo (€) *
             </label>
-            <input
+            <AmountInput
               type="number"
+              wrapperClassName="w-full text-sm"
               value={targetAmount}
               onChange={(e) => setTargetAmount(e.target.value)}
               min="0.01"
@@ -108,8 +110,9 @@ export function EditGoalModal({
             <label className="mb-1 block text-xs font-medium text-[#5d605f]">
               Aportación mensual (€) — opcional
             </label>
-            <input
+            <AmountInput
               type="number"
+              wrapperClassName="w-full text-sm"
               value={monthlyContribution}
               onChange={(e) => setMonthlyContribution(e.target.value)}
               min="0.01"

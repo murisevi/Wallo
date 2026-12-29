@@ -5,7 +5,9 @@ active development. It lets users create an account, connect bank accounts throu
 PSD2/Open Banking with Enable Banking, import Interactive Brokers investment
 portfolios in read-only mode via Flex Web Service, synchronize balances and
 transactions, categorize transactions, manage budgets, detect recurring
-charges, view reports, and virtually allocate money to savings goals.
+charges, view reports, virtually allocate money to savings goals, and hide
+monetary amounts and full IBANs on screen with a header eye toggle stored per
+browser.
 
 ## Stack
 

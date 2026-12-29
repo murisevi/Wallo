@@ -1,7 +1,8 @@
 'use client';
 
 import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Eye, XCircle } from 'lucide-react';
-import { convertedLabel, formatCurrency, formatDate, parseLocalDate } from '@/lib/format';
+import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { formatDate, parseLocalDate } from '@/lib/format';
 import { periodicityLabel, signalLabel } from '@/lib/recurring';
 import type { RecurringCharge } from '@/types/recurring';
 
@@ -39,7 +40,6 @@ export function RecurringReviewQueue({
     <div className="space-y-3">
       {items.map((item) => {
         const isCredit = item.direction === 'CRDT';
-        const approx = convertedLabel(item.currency, item.converted_amount, mainCurrency);
         const hasRange =
           item.amount_min &&
           item.amount_max &&
@@ -107,8 +107,8 @@ export function RecurringReviewQueue({
                   {hasRange && (
                     <p className="mt-1 text-xs tabular-nums text-[#5d605f]">
                       Rango observado:{' '}
-                      {formatCurrency(item.amount_min!, item.currency)} –{' '}
-                      {formatCurrency(item.amount_max!, item.currency)}
+                      <Amount value={item.amount_min} currency={item.currency} /> –{' '}
+                      <Amount value={item.amount_max} currency={item.currency} />
                     </p>
                   )}
 
@@ -134,9 +134,15 @@ export function RecurringReviewQueue({
                   }`}
                 >
                   {isCredit ? '+' : ''}
-                  {formatCurrency(item.amount, item.currency)}
+                  <Amount value={item.amount} currency={item.currency} />
                 </p>
-                {approx && <p className="text-xs text-[#5d605f]">{approx}</p>}
+                <ConvertedAmount
+                  held={item.currency}
+                  converted={item.converted_amount}
+                  currency={mainCurrency}
+                  as="p"
+                  className="text-xs text-[#5d605f]"
+                />
               </div>
             </div>
 

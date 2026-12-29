@@ -1,7 +1,6 @@
 import { GoalProgressBar } from './GoalProgressBar';
+import { Amount } from '@/components/features/amounts';
 import type { GoalSummary } from '@/types/goals';
-
-const fmt = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
 interface GoalSummaryCardProps {
   summary: GoalSummary;
@@ -16,9 +15,6 @@ export function GoalSummaryCard({
 }: GoalSummaryCardProps) {
   const saved = parseFloat(summary.total_saved);
   const target = parseFloat(summary.total_target);
-  const totalBalance = parseFloat(summary.total_balance);
-  const reserved = parseFloat(summary.reserved_for_goals);
-  const available = parseFloat(summary.available_to_reserve);
   const globalPct = target > 0 ? (saved / target) * 100 : 0;
 
   return (
@@ -29,8 +25,12 @@ export function GoalSummaryCard({
             Total reservado
           </p>
           <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-3xl font-bold text-[#303333]">{fmt.format(saved)}</span>
-            <span className="text-sm text-[#9ca3af]">de {fmt.format(target)}</span>
+            <span className="text-3xl font-bold text-[#303333]">
+              <Amount value={summary.total_saved} currency="EUR" />
+            </span>
+            <span className="text-sm text-[#9ca3af]">
+              de <Amount value={summary.total_target} currency="EUR" />
+            </span>
           </div>
           <div className="mt-3">
             <GoalProgressBar percentage={globalPct} height="h-2.5" />
@@ -38,15 +38,21 @@ export function GoalSummaryCard({
           <div className="mt-4 grid gap-3 border-t border-[#edf0ef] pt-4 text-sm sm:grid-cols-3">
             <div>
               <p className="text-xs text-[#9ca3af]">Saldo conectado</p>
-              <p className="font-semibold text-[#303333]">{fmt.format(totalBalance)}</p>
+              <p className="font-semibold text-[#303333]">
+                <Amount value={summary.total_balance} currency="EUR" />
+              </p>
             </div>
             <div>
               <p className="text-xs text-[#9ca3af]">Reservado</p>
-              <p className="font-semibold text-[#0060ad]">{fmt.format(reserved)}</p>
+              <p className="font-semibold text-[#0060ad]">
+                <Amount value={summary.reserved_for_goals} currency="EUR" />
+              </p>
             </div>
             <div>
               <p className="text-xs text-[#9ca3af]">Disponible</p>
-              <p className="font-semibold text-[#216c36]">{fmt.format(available)}</p>
+              <p className="font-semibold text-[#216c36]">
+                <Amount value={summary.available_to_reserve} currency="EUR" />
+              </p>
             </div>
           </div>
         </div>

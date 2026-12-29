@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   Area,
   AreaChart,
@@ -10,9 +10,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { BalanceEvolutionResponse } from '@/types/reports';
-
-const fmtEur = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' });
 
 interface BalanceEvolutionChartProps {
   data: BalanceEvolutionResponse;
@@ -22,6 +22,7 @@ type DisplayMode = 'eur' | 'pct';
 
 export default function BalanceEvolutionChart({ data }: BalanceEvolutionChartProps) {
   const [mode, setDisplayMode] = useState<DisplayMode>('eur');
+  const { amount } = useAmountText();
 
   const isPositive = parseFloat(data.total_change) >= 0;
   const areaColor = isPositive ? '#1A5632' : '#C0392B';
@@ -57,15 +58,20 @@ export default function BalanceEvolutionChart({ data }: BalanceEvolutionChartPro
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <SummaryTile
           label="Patrimonio inicial"
-          value={fmtEur.format(parseFloat(data.start_balance))}
+          value={<Amount value={data.start_balance} currency="EUR" />}
         />
         <SummaryTile
           label="Patrimonio final"
-          value={fmtEur.format(parseFloat(data.end_balance))}
+          value={<Amount value={data.end_balance} currency="EUR" />}
         />
         <SummaryTile
           label="Variación"
-          value={`${totalChange >= 0 ? '+' : ''}${fmtEur.format(totalChange)}`}
+          value={
+            <>
+              {totalChange >= 0 ? '+' : ''}
+              <Amount value={totalChange} currency="EUR" />
+            </>
+          }
           positive={totalChange >= 0}
         />
         <SummaryTile
@@ -123,14 +129,14 @@ export default function BalanceEvolutionChart({ data }: BalanceEvolutionChartPro
             tickLine={false}
             width={mode === 'eur' ? 72 : 48}
             tickFormatter={(v: number) =>
-              mode === 'eur' ? fmtEur.format(v) : `${v.toFixed(1)}%`
+              mode === 'eur' ? amount(v, 'EUR') : `${v.toFixed(1)}%`
             }
           />
           <Tooltip
             contentStyle={{ borderRadius: 8, fontSize: 13 }}
             formatter={(value) =>
               mode === 'eur'
-                ? [fmtEur.format(Number(value)), 'Patrimonio']
+                ? [amount(Number(value), 'EUR'), 'Patrimonio']
                 : [`${Number(value).toFixed(2)}%`, 'Variación acum.']
             }
           />
@@ -159,7 +165,7 @@ function SummaryTile({
   positive,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   positive?: boolean;
 }) {
   const color =

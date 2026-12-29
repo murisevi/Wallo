@@ -2,7 +2,7 @@
 
 import { ArrowDownLeft, ArrowUpRight, CalendarClock, Scale } from 'lucide-react';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
-import { formatCurrency } from '@/lib/format';
+import { Amount } from '@/components/features/amounts';
 import { projectedMonthEndBalance } from '@/lib/recurring';
 import type { RecurringSummary } from '@/types/recurring';
 
@@ -39,10 +39,10 @@ export function RecurringSummaryCards({
             </div>
           </div>
           <p className="mt-3 text-2xl font-extrabold tabular-nums text-[#303333]">
-            {formatCurrency(summary.monthly_expenses, cur)}
+            <Amount value={summary.monthly_expenses} currency={cur} />
           </p>
           <p className="mt-1 text-xs tabular-nums text-[#5d605f]">
-            {formatCurrency(summary.annual_expenses, cur)} / año
+            <Amount value={summary.annual_expenses} currency={cur} /> / año
           </p>
         </div>
 
@@ -57,10 +57,10 @@ export function RecurringSummaryCards({
             </div>
           </div>
           <p className="mt-3 text-2xl font-extrabold tabular-nums text-[#1a6b3c]">
-            +{formatCurrency(summary.monthly_income, cur)}
+            +<Amount value={summary.monthly_income} currency={cur} />
           </p>
           <p className="mt-1 text-xs tabular-nums text-[#5d605f]">
-            +{formatCurrency(summary.annual_income, cur)} / año
+            +<Amount value={summary.annual_income} currency={cur} /> / año
           </p>
         </div>
 
@@ -80,7 +80,7 @@ export function RecurringSummaryCards({
             }`}
           >
             {net > 0 ? '+' : ''}
-            {formatCurrency(summary.monthly_net, cur)}
+            <Amount value={summary.monthly_net} currency={cur} />
           </p>
           <p className="mt-1 text-xs text-[#5d605f]">
             {summary.active_count}{' '}
@@ -106,11 +106,11 @@ export function RecurringSummaryCards({
           </div>
           <div className="mt-3 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
             <span className="text-lg font-extrabold text-[#303333]">
-              -{formatCurrency(summary.remaining_this_month_expenses, cur)}
+              -<Amount value={summary.remaining_this_month_expenses} currency={cur} />
             </span>
             {parseFloat(summary.remaining_this_month_income) > 0 && (
               <span className="text-sm font-bold text-[#1a6b3c]">
-                +{formatCurrency(summary.remaining_this_month_income, cur)}
+                +<Amount value={summary.remaining_this_month_income} currency={cur} />
               </span>
             )}
           </div>
@@ -118,7 +118,7 @@ export function RecurringSummaryCards({
             <p className="mt-1.5 text-xs tabular-nums text-[#5d605f]">
               Tras pagos/cobros previstos este mes:{' '}
               <strong className="font-semibold text-[#303333]">
-                {formatCurrency(projected, cur)}
+                <Amount value={projected} currency={cur} />
               </strong>
             </p>
           ) : (

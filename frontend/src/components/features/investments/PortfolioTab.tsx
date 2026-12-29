@@ -3,10 +3,11 @@
 import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { LazyAllocationChart } from '@/components/charts';
+import { Money } from '@/components/features/amounts';
 import { useInvestmentPortfolio } from '@/hooks/useInvestments';
 import { MetricCard } from './MetricCard';
 import { PositionsTable } from './PositionsTable';
-import { formatMoney, formatNumber, formatPercent } from './format';
+import { formatNumber, formatPercent } from './format';
 import { METRIC_HELP } from './metricHelp';
 
 type AllocationDimension = 'asset' | 'currency' | 'country';
@@ -117,7 +118,7 @@ export function PortfolioTab({ emptySections }: PortfolioTabProps) {
               <span className="font-semibold">Dinero prestado (margen)</span>
             </div>
             <span className="font-bold tabular-nums">
-              {formatMoney(allocation.borrowed_cash, baseCurrency)}
+              <Money value={allocation.borrowed_cash} currency={baseCurrency} />
             </span>
           </div>
         )}

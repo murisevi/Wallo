@@ -1,4 +1,7 @@
+'use client';
+
 import { CreditCard, TrendingUp } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { Transaction } from '@/types';
 import { CategoryBadge } from './CategoryBadge';
 import { MovementAmount } from './MovementAmount';
@@ -11,13 +14,15 @@ interface TransactionRowProps {
 }
 
 export function TransactionRow({ transaction }: TransactionRowProps) {
+  const { sentence } = useAmountText();
   const isCredit = transaction.credit_debit_indicator === 'CRDT';
 
-  const label =
+  const label = sentence(
     transaction.description ??
-    transaction.creditor_name ??
-    transaction.debtor_name ??
-    'Transacción';
+      transaction.creditor_name ??
+      transaction.debtor_name ??
+      'Transacción',
+  );
 
   const formattedDate = formatDate(new Date(transaction.date + 'T00:00:00'), {
     day: 'numeric',

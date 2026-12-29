@@ -6,6 +6,7 @@ import {
   ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, Plane, Users, HelpCircle,
 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
+import { AmountInput } from '@/components/features/amounts';
 import type { Budget } from '@/types/budget';
 
 const ICON_MAP: Record<string, React.ElementType> = {
@@ -109,13 +110,15 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333]">
                   {b.category_name}
                 </span>
-                <input
+                <AmountInput
                   type="number"
                   min="0.01"
                   step="0.01"
+                  align="right"
+                  wrapperClassName="w-24 text-sm"
                   value={limits[b.id] ?? ''}
                   onChange={(e) => setLimits((prev) => ({ ...prev, [b.id]: e.target.value }))}
-                  className="w-24 rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
+                  className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
                 />
                 <span className="text-xs text-[#5d605f]">€</span>
                 <button

@@ -1,8 +1,10 @@
 'use client';
 
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from 'recharts';
+import { Money } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { AllocationSlice } from '@/types/investments';
-import { formatMoney, formatPercent } from './format';
+import { formatPercent } from './format';
 
 const PALETTE = [
   '#0060ad',
@@ -37,6 +39,7 @@ interface TooltipProps {
 }
 
 function AllocationTooltip({ active, payload, baseCurrency }: TooltipProps) {
+  const { money } = useAmountText();
   const slice = payload?.[0]?.payload;
   if (!active || !slice) return null;
 
@@ -45,7 +48,7 @@ function AllocationTooltip({ active, payload, baseCurrency }: TooltipProps) {
       <p className="font-semibold text-[#303333]">{slice.label}</p>
       <p className="mt-1 tabular-nums text-[#5d605f]">
         <strong className="text-[#303333]">
-          {formatMoney(slice.value, baseCurrency)}
+          {money(slice.value, baseCurrency)}
         </strong>{' '}
         ({formatPercent(slice.weight, { decimals: 1 })})
       </p>
@@ -121,7 +124,7 @@ export default function AllocationChart({
                 {formatPercent(entry.weight, { decimals: 1 })}
               </span>
               <span className="ml-2 text-xs text-[#5d605f]">
-                {formatMoney(entry.value, baseCurrency)}
+                <Money value={entry.value} currency={baseCurrency} />
               </span>
             </div>
           </li>
