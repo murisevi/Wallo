@@ -3,18 +3,6 @@
 import type { Budget } from '@/types/budget';
 import { Amount } from '@/components/features/amounts';
 
-const DONUT_COLORS: Record<string, string> = {
-  'shopping-cart': '#16a34a',
-  utensils:        '#d97706',
-  car:             '#ef4444',
-  home:            '#2563eb',
-  heart:           '#ec4899',
-  shirt:           '#9333ea',
-  book:            '#4f46e5',
-  repeat:          '#7c3aed',
-  plane:           '#0284c7',
-  users:           '#0891b2',
-};
 const DEFAULT_COLOR = '#94a3b8';
 
 interface BudgetDonutChartProps {
@@ -26,9 +14,9 @@ export function BudgetDonutChart({ budgets, totalSpent }: BudgetDonutChartProps)
   const chartData = budgets
     .filter((b) => parseFloat(b.amount_spent) > 0)
     .map((b) => ({
-      name: b.category_name,
+      id: b.id,
       value: parseFloat(b.amount_spent),
-      color: DONUT_COLORS[b.category_icon] ?? DEFAULT_COLOR,
+      color: b.category_color ?? DEFAULT_COLOR,
     }));
 
   if (chartData.length < 2) return null;
@@ -75,7 +63,7 @@ export function BudgetDonutChart({ budgets, totalSpent }: BudgetDonutChartProps)
         {/* Coloured segments */}
         {segments.map((seg) => (
           <circle
-            key={seg.name}
+            key={seg.id}
             cx={cx}
             cy={cy}
             r={r}

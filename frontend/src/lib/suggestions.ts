@@ -7,6 +7,11 @@ import type {
 export const movementsLabel = (count: number) =>
   `${count} ${count === 1 ? 'movimiento' : 'movimientos'}`;
 
+/** What it sells changes each time, so an answer is only for its last movement. */
+export function isDecidedOneByOne({ correction_scope }: UnconfirmedMerchant): boolean {
+  return correction_scope !== undefined && correction_scope !== 'merchant_default';
+}
+
 /** What the list shows as the suggestion of each shop, for the server to compare. */
 export function seenSuggestions(merchants: UnconfirmedMerchant[]): SeenSuggestion[] {
   return merchants.flatMap(({ transaction_id, suggested_category }) =>

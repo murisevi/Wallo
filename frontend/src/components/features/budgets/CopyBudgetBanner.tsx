@@ -33,6 +33,7 @@ export function CopyBudgetBanner({
   const currentMonthName = MONTH_NAMES[month - 1];
   const count = copySource.budget_count;
   const total = copySource.total_limit;
+  const omitted = copySource.omitted_categories ?? [];
 
   return (
     <div className="flex items-start gap-4 rounded-2xl border border-[#0060ad]/20 bg-[#e8f0f8] p-5">
@@ -51,6 +52,11 @@ export function CopyBudgetBanner({
             <Amount value={total} currency="EUR" /> en total.
           </span>
         </p>
+        {omitted.length > 0 && (
+          <p className="mt-1 text-xs text-[#5d605f]">
+            No se copia {omitted.join(' ni ')}: ya no admite presupuestos nuevos.
+          </p>
+        )}
 
         <div className="mt-3 flex gap-2">
           <button

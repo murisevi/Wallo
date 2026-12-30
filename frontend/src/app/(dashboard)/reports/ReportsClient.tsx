@@ -2,7 +2,6 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQueryClient } from '@tanstack/react-query';
 import PeriodSelector from '@/components/features/PeriodSelector';
 import DateNavigator from '@/components/features/DateNavigator';
 import ExportCSVButton from '@/components/features/ExportCSVButton';
@@ -20,7 +19,7 @@ import {
 import { useAccounts } from '@/hooks/useAccounts';
 import { useNearViewport } from '@/hooks/useNearViewport';
 import { useCashflow, useReportsOverview } from '@/hooks/useReports';
-import { queries } from '@/lib/queries';
+import { UNCATEGORIZED } from '@/lib/categories';
 import { DEFAULT_VIEW_PERIOD, reportParams } from '@/lib/report-period';
 import { transactionsHref } from '@/lib/transaction-filters';
 import { TRANSFERS_FILTER } from '@/lib/transfers';
@@ -131,7 +130,6 @@ function ErrorCard({ onRetry }: { onRetry: () => void }) {
 export default function ReportsClient() {
   const today = new Date();
   const router = useRouter();
-  const queryClient = useQueryClient();
 
   // ── User-selectable period (month | quarter | year) ──────────────────────
   const [viewPeriod, setViewPeriod] = useState<ViewPeriod>(DEFAULT_VIEW_PERIOD);
@@ -202,28 +200,16 @@ export default function ReportsClient() {
   const { overview: reports, selection: charted } = shown;
 
   // ── Category click → navigate to /transactions with filters ─────────────
-  const handleCategoryClick = useCallback(async (categoryName: string) => {
+  const handleCategoryClick = useCallback((categoryId: string | null) => {
     const { dateFrom, dateTo } = getDateRange(
       charted.viewPeriod,
       charted.refDate,
       charted.weekFilter,
     );
-    const params = new URLSearchParams({ date_from: dateFrom, date_to: dateTo });
-
-    if (categoryName === 'Sin categoría' || categoryName === 'Sin categoria') {
-      params.set('category_id', 'uncategorized');
-    } else {
-      const categories = await queryClient
-        .ensureQueryData(queries.categories())
-        .catch(() => []);
-      const cat = categories.find(
-        (c) => c.name.toLowerCase() === categoryName.toLowerCase(),
-      );
-      if (cat) params.set('category_id', cat.id);
-    }
-
-    router.push(`/transactions?${params.toString()}`);
-  }, [charted, queryClient, router]);
+    router.push(
+      transactionsHref({ categoryId: categoryId ?? UNCATEGORIZED, dateFrom, dateTo }),
+    );
+  }, [charted, router]);
 
   // ── Dynamic subtitles ─────────────────────────────────────────────────────
   const period = [charted.viewPeriod, charted.refDate, charted.weekFilter] as const;

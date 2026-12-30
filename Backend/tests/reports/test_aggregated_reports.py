@@ -18,8 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.models import User
 from app.auth.service import create_user_session
 from app.banking.models import BankAccount, BankConnection
-from app.categories.models import Category
 from app.categories.catalog import CATALOG, NON_SPENDING_CATEGORIES
+from app.categories.models import Category
 from app.reports import service
 from app.reports.schemas import CategorySpending, PeriodEnum
 from app.transactions.models import Transaction

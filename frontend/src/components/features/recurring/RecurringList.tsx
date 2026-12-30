@@ -30,6 +30,9 @@ interface RecurringListProps {
   isResuming?: boolean;
 }
 
+const categoryOf = (item: RecurringCharge) =>
+  item.category_display_name ?? item.category_name;
+
 export function RecurringList({
   items,
   mainCurrency,
@@ -47,7 +50,7 @@ export function RecurringList({
     if (
       trimmed &&
       !item.display_name.toLowerCase().includes(trimmed) &&
-      !(item.category_name ?? '').toLowerCase().includes(trimmed)
+      !(categoryOf(item) ?? '').toLowerCase().includes(trimmed)
     ) {
       return false;
     }
@@ -207,7 +210,7 @@ export function RecurringList({
                           })}
                         </>
                       )}
-                      {item.category_name && ` · ${item.category_name}`}
+                      {categoryOf(item) && ` · ${categoryOf(item)}`}
                       {item.occurrence_count > 0 &&
                         ` · ${item.occurrence_count} ${
                           item.occurrence_count === 1 ? 'movimiento' : 'movimientos'

@@ -1,6 +1,6 @@
 // Shared TypeScript interfaces matching backend Pydantic schemas.
 
-import type { Category } from '@/types/categories';
+import type { Category, CorrectionScope } from '@/types/categories';
 import type { SavingsGoal } from '@/types/goals';
 import type { RecurringCharge, RecurringStatus } from '@/types/recurring';
 
@@ -146,7 +146,9 @@ export interface Transaction {
   // Categorization fields
   category_id: string | null;
   category: Category | null;
+  /** The internal name. What the user reads is `category_display_name`. */
   category_name: string | null;
+  category_display_name?: string | null;
   category_icon: string | null;
   categorization_method:
     | 'rule_based'
@@ -161,9 +163,11 @@ export interface Transaction {
   is_manually_corrected: boolean;
   /** Whether a correction can reach others of the same shop or person. */
   has_merchant: boolean;
+  correction_scope?: CorrectionScope;
   suggested_category_id: string | null;
   suggested_category: Category | null;
   suggested_category_name: string | null;
+  suggested_category_display_name?: string | null;
   suggested_category_icon: string | null;
   suggested_categorization_method: 'keyword_suggested' | 'merchant_suggested' | null;
   suggested_confidence_score: number | null;

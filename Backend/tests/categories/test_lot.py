@@ -77,6 +77,10 @@ async def email_of(db: AsyncSession, books: Books) -> str:
     return email
 
 
+def is_private(path: Path) -> bool:
+    return stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
 async def look(
     db: AsyncSession, books: Books, path: Path, **options: Any
 ) -> dict[uuid.UUID, dict[str, Any]]:
@@ -107,7 +111,7 @@ async def test_look_apply_and_go_back(
 
     assert await state(db) == before
     assert await db.scalar(select(func.count(CategoryRun.id))) == 0
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    assert is_private(path)
     assert {ids[name]: "moves" if had[name] else "fills" for name in NOW} | {
         ids["doubt"]: "suggests"
     } == {id_: each["kind"] for id_, each in seen.items()}

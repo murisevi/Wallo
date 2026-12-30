@@ -37,7 +37,7 @@ export function useSetTransactionCategory() {
         });
         return 1;
       }
-      const result = await categoryApi.correctTransactionCategory(transactionId, categoryId);
+      const result = await categoryApi.correctMerchantCategory(transactionId, categoryId);
       return 1 + result.also_updated;
     },
     onSuccess: () => {

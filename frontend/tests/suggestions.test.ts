@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { acceptedMessage, seenSuggestions } from '@/lib/suggestions';
+import { acceptedMessage, isDecidedOneByOne, seenSuggestions } from '@/lib/suggestions';
 import type { Category, UnconfirmedMerchant } from '@/types/categories';
 
 const food: Category = {
@@ -20,6 +20,13 @@ it('confirms the category that the list shows, and not only its movement', () =>
   assert.deepEqual(seenSuggestions([shop('a', food), shop('b', null)]), [
     { transaction_id: 'a', category_id: 'food' },
   ]);
+});
+
+it('knows which shops cannot be confirmed all at once', () => {
+  const mixed = { ...shop('a', food), correction_scope: 'single_default' } as const;
+  assert.equal(isDecidedOneByOne(mixed), true);
+  assert.equal(isDecidedOneByOne({ ...mixed, correction_scope: 'merchant_default' }), false);
+  assert.equal(isDecidedOneByOne(shop('a', food)), false);
 });
 
 it('says how many were left because they had changed', () => {

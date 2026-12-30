@@ -3,8 +3,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { AmountInput } from '@/components/features/amounts';
+import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { useCategories } from '@/hooks/useCategories';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
+import { selectableCategories } from '@/lib/categories';
 import { periodicityLabel, toIsoDate } from '@/lib/recurring';
 import type {
   RecurringCreatePayload,
@@ -75,7 +77,10 @@ export function RecurringCreateModal({
   const [nextDate, setNextDate] = useState(
     initialValues?.next_predicted_date ?? toIsoDate(new Date()),
   );
-  const [categoryId, setCategoryId] = useState(initialValues?.category_id ?? '');
+  const [chosenId, setCategoryId] = useState(initialValues?.category_id ?? '');
+  const offered = selectableCategories(categories ?? []);
+  // A former category stays in its movements, but nothing new can have it.
+  const categoryId = !categories || offered.some((each) => each.id === chosenId) ? chosenId : '';
   const [isInstallment, setIsInstallment] = useState(false);
   const [installmentTotal, setInstallmentTotal] = useState('');
   const [contractEndDate, setContractEndDate] = useState('');
@@ -293,11 +298,10 @@ export function RecurringCreateModal({
                 className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2.5 text-sm text-[#303333] outline-none"
               >
                 <option value="">Sin categoría</option>
-                {(categories ?? []).map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
+                <CategoryOptions
+                  categories={offered}
+                  first={direction === 'CRDT' ? 'income' : 'expense'}
+                />
               </select>
             </div>
             <div>

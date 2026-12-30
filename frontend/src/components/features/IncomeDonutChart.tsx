@@ -20,7 +20,8 @@ export default function IncomeDonutChart({
   const total = parseFloat(totalIncome);
 
   const data = categories.map((c) => ({
-    name: c.name,
+    id: c.category_id,
+    name: c.display_name,
     value: parseFloat(c.amount),
     percentage: c.percentage,
     color: c.color,
@@ -63,8 +64,8 @@ export default function IncomeDonutChart({
             strokeWidth={2}
             stroke="#fff"
           >
-            {data.map((entry, idx) => (
-              <Cell key={idx} fill={entry.color} />
+            {data.map((entry) => (
+              <Cell key={entry.id ?? 'none'} fill={entry.color} />
             ))}
           </Pie>
           <Tooltip
@@ -86,12 +87,16 @@ export default function IncomeDonutChart({
       {/* Legend grid */}
       <div className="grid w-full grid-cols-2 gap-x-4 gap-y-2">
         {categories.map((c) => (
-          <div key={c.name} className="flex items-center gap-2">
+          <div
+            key={c.category_id ?? 'none'}
+            title={c.display_name}
+            className="flex min-w-0 items-center gap-2"
+          >
             <span
               className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
               style={{ backgroundColor: c.color }}
             />
-            <span className="truncate text-sm text-gray-600">{c.name}</span>
+            <span className="truncate text-sm text-gray-600">{c.display_name}</span>
             <span className="ml-auto text-sm font-semibold text-gray-900">{c.percentage}%</span>
           </div>
         ))}

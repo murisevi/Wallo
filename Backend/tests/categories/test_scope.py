@@ -1,7 +1,6 @@
 """What a correction teaches, and what it leaves alone. Every name is made up."""
 
 import uuid
-from collections.abc import AsyncGenerator
 from typing import Any
 
 import pytest
@@ -272,6 +271,9 @@ async def test_the_block_to_confirm_says_how_far_it_goes(
     response = await owner.get("/api/v1/categories/unconfirmed")
 
     assert response.status_code == 200, response.text
+    assert {(each["date"], each["amount"]) for each in response.json()} == {
+        ("2025-03-05", "-9.99")
+    }
     scopes = {
         each["name"].upper(): each["correction_scope"] for each in response.json()
     }

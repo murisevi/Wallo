@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date as date_type
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -71,6 +73,10 @@ class UnconfirmedMerchant(BaseModel):
     # The last of its movements without one. Correcting it settles the others, unless
     # the scope says that each one is different.
     transaction_id: uuid.UUID
+    # When and how much it was, to tell it apart from the others.
+    date: date_type
+    amount: Decimal
+    currency: str
     name: str
     # Those without a category. A correction can also reach some that have one.
     movements: int

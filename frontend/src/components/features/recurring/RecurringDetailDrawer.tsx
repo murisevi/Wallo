@@ -15,12 +15,14 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Amount, AmountInput, ConvertedAmount } from '@/components/features/amounts';
+import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import {
   useRecurringChargeActions,
   useRecurringDetail,
 } from '@/hooks/useRecurringCharges';
+import { selectableCategories } from '@/lib/categories';
 import { formatDate, maskIban, parseLocalDate } from '@/lib/format';
 import {
   buildRecurringUpdate,
@@ -488,11 +490,10 @@ export function RecurringDetailDrawer({
                       className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
                     >
                       <option value="">Sin categoría</option>
-                      {(categories ?? []).map((cat) => (
-                        <option key={cat.id} value={cat.id}>
-                          {cat.name}
-                        </option>
-                      ))}
+                      <CategoryOptions
+                        categories={selectableCategories(categories ?? [], detail.category_id)}
+                        first={detail.direction === 'CRDT' ? 'income' : 'expense'}
+                      />
                     </select>
                   </div>
                   <div>

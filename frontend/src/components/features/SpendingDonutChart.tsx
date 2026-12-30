@@ -9,7 +9,8 @@ interface SpendingDonutChartProps {
   totalSpending: string;
   categories: CategorySpending[];
   periodLabel: string;
-  onCategoryClick?: (categoryName: string) => void;
+  /** Null for the movements without a category. */
+  onCategoryClick?: (categoryId: string | null) => void;
 }
 
 export default function SpendingDonutChart({
@@ -22,7 +23,8 @@ export default function SpendingDonutChart({
   const total = parseFloat(totalSpending);
 
   const data = categories.map((c) => ({
-    name: c.name,
+    id: c.category_id,
+    name: c.display_name,
     value: parseFloat(c.amount),
     percentage: c.percentage,
     color: c.color,
@@ -68,14 +70,12 @@ export default function SpendingDonutChart({
             style={{ cursor: onCategoryClick ? 'pointer' : 'default' }}
             onClick={
               onCategoryClick
-                ? (entry: { name?: string }) => {
-                    if (entry.name) onCategoryClick(entry.name);
-                  }
+                ? (_entry: unknown, index: number) => onCategoryClick(data[index].id)
                 : undefined
             }
           >
-            {data.map((entry, idx) => (
-              <Cell key={idx} fill={entry.color} />
+            {data.map((entry) => (
+              <Cell key={entry.id ?? 'none'} fill={entry.color} />
             ))}
           </Pie>
           <Tooltip
@@ -97,20 +97,21 @@ export default function SpendingDonutChart({
       {/* Legend grid */}
       <div className="grid w-full grid-cols-2 gap-x-4 gap-y-2">
         {categories.map((c) => (
-          <div
-            key={c.name}
-            className={`flex items-center gap-2 rounded-md px-1 py-0.5 transition-colors ${
-              onCategoryClick ? 'cursor-pointer hover:bg-gray-50' : ''
-            }`}
-            onClick={() => onCategoryClick?.(c.name)}
+          <button
+            key={c.category_id ?? 'none'}
+            type="button"
+            title={c.display_name}
+            disabled={!onCategoryClick}
+            className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors enabled:cursor-pointer enabled:hover:bg-gray-50"
+            onClick={() => onCategoryClick?.(c.category_id)}
           >
             <span
               className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
               style={{ backgroundColor: c.color }}
             />
-            <span className="truncate text-sm text-gray-600">{c.name}</span>
+            <span className="truncate text-sm text-gray-600">{c.display_name}</span>
             <span className="ml-auto text-sm font-semibold text-gray-900">{c.percentage}%</span>
-          </div>
+          </button>
         ))}
       </div>
 

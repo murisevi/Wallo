@@ -80,6 +80,9 @@ async def list_unconfirmed(
     return [
         UnconfirmedMerchant(
             transaction_id=transaction.id,
+            date=transaction.date,
+            amount=transaction.amount,
+            currency=transaction.currency,
             name=string.capwords(merchant.name),
             movements=total,
             correction_scope=scope_of(merchant),
