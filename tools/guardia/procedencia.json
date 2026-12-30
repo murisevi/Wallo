@@ -29,7 +29,27 @@
     ],
     "huellas_sha256": [
       "b179add486f3c7e1a11795d0948ce1744fbd1981d9c97ab48bb943099ab83982",
-      "bbb011054ca051c10be5d18345af9e3e0741769a5d1c2915c31b070fe105dece"
+      "bbb011054ca051c10be5d18345af9e3e0741769a5d1c2915c31b070fe105dece",
+      "76a477f9d6f5c972a38825a79c99d770f605d528466e70a25da4eaabef88758e"
+    ]
+  },
+  "tarjetas_ejemplo_tests": {
+    "descripcion": "Huellas SHA-256 de numeros de tarjeta de prueba publicos (Visa y Mastercard) o inventados, validos solo en estas rutas. Los dos text_cleaner.py solo los llevan en el historial. Una tarjeta real nunca se autoriza aqui: su huella se puede adivinar.",
+    "rutas_permitidas": [
+      "Backend/tests/",
+      "Backend/app/categories/text_cleaner.py",
+      "Backend/app/recurring_charges/text_cleaner.py"
+    ],
+    "huellas_sha256": [
+      "9bbef19476623ca56c17da75fd57734dbf82530686043a6e491c6d71befe8f6e",
+      "2f725bbd1f405a1ed0336abaf85ddfeb6902a9984a76fd877c3b5cc3b5085a82",
+      "9faf5e6fa9843871f0fd7a237e16ea505c8b87057aee38f00626e5d5b26b243a"
+    ]
+  },
+  "correos_autor_publicados": {
+    "descripcion": "Huella SHA-256, en minusculas, del correo con el que ya estan firmados commits publicos. Solo se acepta en metadatos, nunca en archivos, y el modo que exige correo anonimo lo sigue rechazando. Va como huella para no escribirlo aqui.",
+    "huellas_sha256": [
+      "e864573f5a8a2c5bd79ab295b6ff06d917961dd87c97c40710dee8d804470708"
     ]
   },
   "dominios_correo_sinteticos": [
@@ -44,6 +64,7 @@
   ],
   "correos_servicio_metadatos": [
     {"local": "noreply", "dominio": "github.com"},
+    {"local": "support", "dominio": "github.com"},
     {"local": "noreply", "dominio": "anthropic.com"},
     {"local": "49699333+dependabot[bot]", "dominio": "users.noreply.github.com"},
     {"local": "dependabot[bot]", "dominio": "users.noreply.github.com"}

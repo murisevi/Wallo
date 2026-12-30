@@ -25,8 +25,9 @@ Cubre todos los casos de la tabla de salida de Fase 1 del plan:
    desarrollo simultaneas sin permisos sensibles de Wallo.
 9. T1.7 simulacion de CI: rango intermedio, historial incompleto y revision programada
    que cubre tambien ramas distintas de main y etiquetas. Con los pasos reales de ci.yml
-   sin modificar, un PR no puede autorizar sus propios archivos, IBAN, dominios ni
-   correos de servicio (proteger .github/ y tools/guardia/ corresponde a reglas de GitHub).
+   sin modificar, un PR no puede autorizar sus propios archivos, IBAN, tarjetas, dominios
+   ni correos de servicio o de autor (proteger .github/ y tools/guardia/ corresponde a
+   reglas de GitHub).
 10. Regresiones: contenido exclusivo de una fusion, destino sustituido, aprobacion de un solo
     uso con el broker real, rutas ocultas, limites de la lista, binarios en el inventario,
     choque de ganchos, instalacion verificada de Gitleaks y rechazos de los propios archivos.
@@ -694,7 +695,7 @@ def check_detection(lab: Lab) -> None:
             "dependabot",
             "dependabot[bot]",
             dep_bot,
-            "chore(deps): bump example",
+            f"chore(deps): bump example\n\nSigned-off-by: dependabot[bot] <support{at}github.com>",
         ),
         (
             "coauthored_service",
@@ -727,6 +728,34 @@ def check_detection(lab: Lab) -> None:
     content_report = lab.guard(content_svc)
     assert content_report.codigo_salida == EXIT_DETECTION, content_report.to_dict()
     assert "correo_personal" in _classes(content_report)
+
+    # El correo de autor ya publicado se acepta en metadatos, no en archivos ni en nombres
+    # de rama, y nunca donde se exige uno anonimo
+    published = lab.tmp / "procedencia_autor.json"
+    shutil.copyfile(PROVENANCE_PATH, published)
+    _mutate_json(
+        published,
+        lambda data: data["correos_autor_publicados"]["huellas_sha256"].append(
+            sha256_bytes(M_EMAIL.encode())
+        ),
+    )
+    reduced: dict[str, Any] = {"private_list_path": None, "private_key_path": None}
+
+    def as_author(repo: Path, **kwargs: Any) -> set[str]:
+        return _classes(lab.guard(repo, "ci", provenance_path=published, **reduced, **kwargs))
+
+    author = _init_work_repo(lab.tmp / "case_autor", email=M_EMAIL.title())
+    _commit_file(author, "ok.txt", "limpio\n", f"feat: x\n\nSigned-off-by: Dev <{M_EMAIL}>")
+    assert _classes(lab.guard(author, "ci", **reduced)) == {"correo_personal"}
+    assert as_author(author) == set()
+    assert as_author(author, require_anonymous_email=True) == {"metadatos_autor"}
+    _git(author, "branch", M_EMAIL)
+    assert as_author(author, ref_prefixes=["refs/heads/"]) == {"correo_personal"}
+    _commit_file(author, "ok.txt", "limpio\n\n", f"feat: y\n\nCo-Authored-By: Otro <otra{at}gmail.com>")
+    assert as_author(author) == {"correo_personal"}
+    in_file = _init_work_repo(lab.tmp / "case_autor_en_archivo")
+    _commit_file(in_file, "contacto.txt", f"Soporte {M_EMAIL}\n", "docs: contacto")
+    assert as_author(in_file) == {"correo_personal"}
 
     # Un submodulo apunta a contenido que esta revision no puede leer
     linked = _init_work_repo(lab.tmp / "case_submodulo")
@@ -781,6 +810,16 @@ def check_paths(_lab: Lab) -> None:
     assert classes("Backend/tests/x/test_x.py", M_IBAN.encode()) == {"iban"}
     for path in ("Backend/app/x.py", "Backend/scripts/perf/seed.py.txt", ".Backend/tests/x.py"):
         assert classes(path, sample.encode()) == {"iban"}, path
+
+    # Y las tarjetas de prueba, igual: con separadores o sin ellos, y sin tapar a otra
+    card = "4" + "1" * 15
+    spaced = " ".join(card[i : i + 4] for i in range(0, 16, 4))
+    for text in (card, spaced, spaced.replace(" ", "-")):
+        assert classes("Backend/tests/x/test_x.py", text.encode()) == set(), text
+        for path in ("Backend/app/x.py", "frontend/src/x.ts", ".Backend/tests/x.py"):
+            assert classes(path, text.encode()) == {"tarjeta"}, path
+    for text in (M_CARD, f"{card}\n{M_CARD}"):
+        assert classes("Backend/tests/x/test_x.py", text.encode()) == {"tarjeta"}
 
     # Variables vacias seguidas no son un secreto; un valor en la linea siguiente, si
     name = "JWT_SECRET" + "_KEY"
@@ -857,6 +896,12 @@ def check_control_errors(lab: Lab) -> None:
             json.dumps({"version": 1, "archivos_autorizados": {"a.sql": entry}}), encoding="utf-8"
         )
         assert _control_code(lab.guard(repo, provenance_path=bad)) == "provenance_schema"
+    # Tampoco vale un numero o un correo escrito en claro en lugar de su huella
+    for section in ("ibans_ejemplo_tests", "tarjetas_ejemplo_tests", "correos_autor_publicados"):
+        for wrong in ({"huellas_sha256": ["en-claro"]}, ["en-claro"]):
+            shutil.copyfile(PROVENANCE_PATH, bad)
+            _mutate_json(bad, lambda data, s=section, w=wrong: data.update({s: w}))
+            assert _control_code(lab.guard(repo, provenance_path=bad)) == "provenance_schema"
 
 
 # ── T1.6: destino, aprobacion y entrega ──
@@ -1479,7 +1524,7 @@ def _check_ci_self_approval(lab: Lab) -> None:
     clean = _commit_file(repo, "limpio.py", "x = 1\n", "feat: limpio")
     assert _run_ci_guard(lab, repo, "pull_request", base, clean) == (guard_step, 0, set())
 
-    # Cada forma de autorizarse: binario, texto aplazado, IBAN y dominio de correo
+    # Cada forma de autorizarse: binario, texto aplazado, IBAN, tarjeta y correos
     image = b"\x89PNG\r\n\x1a\n\x00\x00"
     dump = f"tarjeta;{M_CARD}\n".encode()
     local, _, domain = M_EMAIL.partition("@")
@@ -1491,6 +1536,13 @@ def _check_ci_self_approval(lab: Lab) -> None:
     def approve_iban(data: dict[str, Any]) -> None:
         data["ibans_ejemplo_tests"]["rutas_permitidas"].append("cuenta.py")
         data["ibans_ejemplo_tests"]["huellas_sha256"].append(sha256_bytes(M_IBAN.encode()))
+
+    def approve_card(data: dict[str, Any]) -> None:
+        data["tarjetas_ejemplo_tests"]["rutas_permitidas"].append("pago.py")
+        data["tarjetas_ejemplo_tests"]["huellas_sha256"].append(sha256_bytes(M_CARD.encode()))
+
+    def approve_author(data: dict[str, Any]) -> None:
+        data["correos_autor_publicados"]["huellas_sha256"].append(sha256_bytes(M_EMAIL.encode()))
 
     def approve_domain(data: dict[str, Any]) -> None:
         data["dominios_correo_sinteticos"].append(domain)
@@ -1521,6 +1573,20 @@ def _check_ci_self_approval(lab: Lab) -> None:
             approve_iban,
             "iban",
             "feat: se autoriza a si mismo",
+        ),
+        (
+            "pago.py",
+            f"card = '{M_CARD}'\n".encode(),
+            approve_card,
+            "tarjeta",
+            "feat: se autoriza a si mismo",
+        ),
+        (
+            "autor.txt",
+            b"ok = 1\n",
+            approve_author,
+            "correo_personal",
+            f"feat: cambio\n\nSigned-off-by: Dev <{M_EMAIL}>",
         ),
         (
             "contacto.py",

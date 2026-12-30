@@ -120,6 +120,13 @@ _SECRET_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
+# Apartados de procedencia.json que autorizan valores sueltos por su huella
+_FINGERPRINT_SECTIONS = (
+    "ibans_ejemplo_tests",
+    "tarjetas_ejemplo_tests",
+    "correos_autor_publicados",
+)
+
 _DNI_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE"
 
 
@@ -253,11 +260,15 @@ def load_provenance(path: Path) -> dict[str, Any]:
             "provenance_schema", "Falta archivos_autorizados en procedencia.json."
         )
     # Cada autorizacion cubre una version concreta ya revisada, nunca una ruta entera.
-    ibans = data.get("ibans_ejemplo_tests") or {}
     fingerprints = [
         entry.get("sha256") if isinstance(entry, dict) and entry.get("revisado") is True else None
         for entry in approved.values()
-    ] + (list(ibans.get("huellas_sha256") or []) if isinstance(ibans, dict) else [None])
+    ]
+    for section in _FINGERPRINT_SECTIONS:
+        cfg = data.get(section) or {}
+        fingerprints += (
+            list(cfg.get("huellas_sha256") or []) if isinstance(cfg, dict) else [None]
+        )
     if not all(isinstance(fp, str) and _SHA256_RE.fullmatch(fp) for fp in fingerprints):
         raise ControlError(
             "provenance_schema",
@@ -296,6 +307,12 @@ def _allowed_service_emails(provenance: dict[str, Any]) -> set[str]:
     }
 
 
+def _is_published_author_email(email: str, provenance: dict[str, Any]) -> bool:
+    """Correo de autor que ya es publico en el historial. Solo vale para metadatos."""
+    cfg = provenance.get("correos_autor_publicados") or {}
+    return sha256_bytes(email.encode("utf-8")) in (cfg.get("huellas_sha256") or [])
+
+
 def normalize_repo_path(rel_path: str) -> str:
     """Quita solo prefijos ``./`` completos: el punto de un archivo oculto es parte del nombre."""
     while rel_path.startswith("./"):
@@ -326,9 +343,12 @@ def _is_forbidden_path(rel_path: str) -> bool:
     )
 
 
-def _allowed_test_iban(rel_path: str, iban: str, provenance: dict[str, Any]) -> bool:
-    cfg = provenance.get("ibans_ejemplo_tests") or {}
-    if sha256_bytes(iban.encode("ascii")) not in (cfg.get("huellas_sha256") or []):
+def _allowed_example(
+    section: str, rel_path: str, value: str, provenance: dict[str, Any]
+) -> bool:
+    """Numero de ejemplo autorizado por su valor exacto y solo en las rutas del apartado."""
+    cfg = provenance.get(section) or {}
+    if sha256_bytes(value.encode("utf-8")) not in (cfg.get("huellas_sha256") or []):
         return False
     path = normalize_repo_path(rel_path)
     return any(
@@ -364,14 +384,18 @@ def scan_text_generic(
     # 2. IBAN (mod-97 valido)
     for match in _IBAN_RE.finditer(text):
         iban = match.group(1)
-        if _valid_iban_mod97(iban) and not _allowed_test_iban(rel_path, iban, provenance):
+        if _valid_iban_mod97(iban) and not _allowed_example(
+            "ibans_ejemplo_tests", rel_path, iban, provenance
+        ):
             add("iban", "iban_mod97")
             break
 
     # 3. Tarjetas (Luhn valido)
     for match in _CARD_CANDIDATE_RE.finditer(text):
         digits = re.sub(r"[ -]", "", match.group(0))
-        if _valid_luhn(digits):
+        if _valid_luhn(digits) and not _allowed_example(
+            "tarjetas_ejemplo_tests", rel_path, digits, provenance
+        ):
             add("tarjeta", "pan_luhn")
             break
 
@@ -398,6 +422,8 @@ def scan_text_generic(
             domain = match.group(2).casefold()
             full_email = f"{local}@{domain}".casefold()
             if full_email in allowed_service_emails:
+                continue
+            if alcance == "metadatos" and _is_published_author_email(full_email, provenance):
                 continue
             if domain not in allowed_domains and not domain.endswith(".example.com"):
                 add("correo_personal", "email_no_sintetico")
