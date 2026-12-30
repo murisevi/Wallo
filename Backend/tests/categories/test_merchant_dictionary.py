@@ -76,7 +76,7 @@ class TestMatchKnownMerchant:
         ("text", "expected"),
         [
             ("Basic-Fit", "Ocio"),
-            ("APPLE.COM/BILL", "Otros gastos"),
+            ("AMAZON.WEB-SERVICES", "Suscripciones"),
             ("www.booking.com", "Viajes"),
         ],
     )

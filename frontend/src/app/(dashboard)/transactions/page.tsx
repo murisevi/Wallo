@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -13,27 +13,18 @@ import {
   SlidersHorizontal,
   Pencil,
   X,
-  ShoppingCart,
-  Utensils,
-  Car,
-  Home,
-  Heart,
-  Shirt,
-  BookOpen,
   Repeat,
   TrendingUp,
-  Plane,
-  Users,
-  CreditCard,
   Calendar,
   Info,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useSetTransactionCategory, useTransactions } from '@/hooks/useTransactions';
+import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
-import { onlyThisReason } from '@/lib/category-scope';
+import { categoryLabel, NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
+import { scopeOf } from '@/lib/category-scope';
 import { queries } from '@/lib/queries';
 import { accountLabel, formatDate as formatWith, maskIban } from '@/lib/format';
 import {
@@ -46,6 +37,9 @@ import { useAuth } from '@/providers/auth-provider';
 import { AccountHeader } from '@/components/features/AccountHeader';
 import { AccountTabs } from '@/components/features/AccountTabs';
 import { ConvertedAmount } from '@/components/features/amounts';
+import { CategoryDialog, type CategoryTarget } from '@/components/features/categories/CategoryDialog';
+import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
+import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { TransferBadge } from '@/components/features/transfers/TransferBadge';
@@ -55,106 +49,9 @@ import { recurringLinkLabel } from '@/lib/recurring';
 import { UnconfirmedMerchants } from '@/components/features/UnconfirmedMerchants';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
-import type { Category } from '@/types/categories';
+import type { UnconfirmedMerchant } from '@/types/categories';
 
 const PAGE_SIZE = 20;
-
-// ─── Category icon map (lucide icon name → component) ───────────────────────
-
-const ICON_MAP: Record<string, React.ElementType> = {
-  'shopping-cart': ShoppingCart,
-  utensils: Utensils,
-  car: Car,
-  home: Home,
-  heart: Heart,
-  shirt: Shirt,
-  book: BookOpen,
-  repeat: Repeat,
-  'trending-up': TrendingUp,
-  plane: Plane,
-  users: Users,
-};
-
-// ─── Category colour map (by name slug) ──────────────────────────────────────
-
-const CATEGORY_COLOURS: Record<string, { bg: string; text: string; iconBg: string; iconColor: string }> = {
-  'alimentación': {
-    bg: 'bg-green-50', text: 'text-green-800',
-    iconBg: 'bg-green-100', iconColor: 'text-green-600',
-  },
-  'ocio y cenas': {
-    bg: 'bg-blue-50', text: 'text-blue-800',
-    iconBg: 'bg-blue-100', iconColor: 'text-blue-600',
-  },
-  'transporte': {
-    bg: 'bg-orange-50', text: 'text-orange-800',
-    iconBg: 'bg-orange-100', iconColor: 'text-orange-500',
-  },
-  'hogar y servicios': {
-    bg: 'bg-teal-50', text: 'text-teal-800',
-    iconBg: 'bg-teal-100', iconColor: 'text-teal-600',
-  },
-  'salud': {
-    bg: 'bg-rose-50', text: 'text-rose-800',
-    iconBg: 'bg-rose-100', iconColor: 'text-rose-500',
-  },
-  'ropa': {
-    bg: 'bg-purple-50', text: 'text-purple-800',
-    iconBg: 'bg-purple-100', iconColor: 'text-purple-500',
-  },
-  'educación': {
-    bg: 'bg-indigo-50', text: 'text-indigo-800',
-    iconBg: 'bg-indigo-100', iconColor: 'text-indigo-500',
-  },
-  'suscripciones': {
-    bg: 'bg-amber-50', text: 'text-amber-800',
-    iconBg: 'bg-amber-100', iconColor: 'text-amber-500',
-  },
-  'viajes': {
-    bg: 'bg-sky-50', text: 'text-sky-800',
-    iconBg: 'bg-sky-100', iconColor: 'text-sky-600',
-  },
-  'pagos a personas': {
-    bg: 'bg-cyan-50', text: 'text-cyan-800',
-    iconBg: 'bg-cyan-100', iconColor: 'text-cyan-600',
-  },
-};
-
-const DEFAULT_EXPENSE_COLOURS = {
-  bg: 'bg-[#f3f4f3]', text: 'text-[#5d605f]',
-  iconBg: 'bg-[#f3f4f3]', iconColor: 'text-[#5d605f]',
-};
-
-const INCOME_COLOURS = {
-  bg: 'bg-emerald-50', text: 'text-emerald-800',
-  iconBg: 'bg-emerald-100', iconColor: 'text-emerald-600',
-};
-
-function getCategoryColours(name: string | null, isCredit: boolean) {
-  if (!name) return isCredit ? INCOME_COLOURS : DEFAULT_EXPENSE_COLOURS;
-  return CATEGORY_COLOURS[name.toLowerCase()] ?? DEFAULT_EXPENSE_COLOURS;
-}
-
-function getCategoryIcon(icon: string | null): React.ElementType {
-  if (!icon) return CreditCard;
-  return ICON_MAP[icon.toLowerCase()] ?? CreditCard;
-}
-
-function renderCategoryIcon(icon: string | null, className: string) {
-  const iconName = icon?.toLowerCase();
-  if (iconName === 'shopping-cart') return <ShoppingCart size={15} className={className} />;
-  if (iconName === 'utensils') return <Utensils size={15} className={className} />;
-  if (iconName === 'car') return <Car size={15} className={className} />;
-  if (iconName === 'home') return <Home size={15} className={className} />;
-  if (iconName === 'heart') return <Heart size={15} className={className} />;
-  if (iconName === 'shirt') return <Shirt size={15} className={className} />;
-  if (iconName === 'book') return <BookOpen size={15} className={className} />;
-  if (iconName === 'repeat') return <Repeat size={15} className={className} />;
-  if (iconName === 'trending-up') return <TrendingUp size={15} className={className} />;
-  if (iconName === 'plane') return <Plane size={15} className={className} />;
-  if (iconName === 'users') return <Users size={15} className={className} />;
-  return <CreditCard size={15} className={className} />;
-}
 
 function formatDate(value: string | null): string {
   if (!value) return '—';
@@ -215,227 +112,31 @@ function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void 
   );
 }
 
-// ─── Category edit modal ─────────────────────────────────────────────────────
-
-/** What the user is choosing a category for: a movement, or a shop in all of them. */
-interface CategoryTarget {
-  transactionId: string;
-  title: string;
-  isIncome: boolean;
-  /** Whether Wallo can recognise others of the same shop or person. */
-  hasMerchant: boolean;
-  categoryId: string | null;
-  /** Of the shop, when it is not about a single movement. */
-  movements?: number;
-}
+// ─── Category ────────────────────────────────────────────────────────────────
 
 function targetOf(txn: Transaction): CategoryTarget {
   return {
     transactionId: txn.id,
     title: txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',
     isIncome: txn.credit_debit_indicator === 'CRDT',
-    hasMerchant: txn.has_merchant,
-    categoryId: txn.category_id ?? txn.suggested_category_id ?? null,
+    scope: scopeOf(txn),
+    categoryId: txn.category_id,
+    suggestedId: txn.category_id ? null : txn.suggested_category_id,
   };
 }
 
-interface CategoryModalProps {
-  target: CategoryTarget;
-  categories: Category[];
-  onClose: () => void;
-  onSaved: (changed: number) => void;
-}
-
-function CategoryModal({ target, categories, onClose, onSaved }: CategoryModalProps) {
-  const { sentence } = useAmountText();
-  const [selected, setSelected] = useState<string | null>(target.categoryId);
-  const [onlyThis, setOnlyThis] = useState(false);
-  const overlayRef = useRef<HTMLDivElement>(null);
-  const isShop = target.movements !== undefined;
-  const ownType = target.isIncome ? 'income' : 'expense';
-  // For a whole shop, a category of the other kind would only be for one movement.
-  const offered = [
-    ...categories.filter((c) => c.type === ownType),
-    ...(isShop ? [] : categories.filter((c) => c.type !== ownType)),
-  ];
-  const onlyThisBecause = onlyThisReason(
-    target,
-    categories.find((c) => c.id === selected) ?? null,
-  );
-
-  const mutation = useSetTransactionCategory();
-
-  function handleSave() {
-    mutation.mutate(
-      {
-        transactionId: target.transactionId,
-        categoryId: selected,
-        onlyThis: onlyThis || onlyThisBecause !== null,
-      },
-      {
-        onSuccess: (changed) => {
-          onSaved(changed);
-          onClose();
-        },
-      },
-    );
-  }
-
-  function handleOverlayClick(e: React.MouseEvent) {
-    if (e.target === overlayRef.current) onClose();
-  }
-
-  return (
-    <div
-      ref={overlayRef}
-      onClick={handleOverlayClick}
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
-    >
-      <div className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-        {/* Header */}
-        <div className="mb-4 flex items-start justify-between">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-[#5d605f]">
-              {isShop ? 'Elegir categoría' : 'Editar categoría'}
-            </p>
-            <p className="mt-0.5 text-sm font-semibold text-[#303333] truncate max-w-[240px]">
-              {sentence(target.title)}
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1 text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] transition-colors"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* Category list */}
-        <div className="max-h-72 space-y-1.5 overflow-y-auto">
-          {/* "Sin categoría" option */}
-          {!isShop && (
-            <button
-              onClick={() => setSelected(null)}
-              className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
-                selected === null
-                  ? 'bg-[#0060ad]/10 text-[#0060ad] font-semibold ring-1 ring-[#0060ad]/20'
-                  : 'hover:bg-[#f3f4f3] text-[#5d605f]'
-              }`}
-            >
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#f3f4f3]">
-                <CreditCard size={14} className="text-[#5d605f]" />
-              </div>
-              Sin categoría
-            </button>
-          )}
-
-          {offered.map((cat) => {
-            const Icon = getCategoryIcon(cat.icon);
-            const colours = getCategoryColours(cat.name, false);
-            const isActive = selected === cat.id;
-            return (
-              <button
-                key={cat.id}
-                onClick={() => setSelected(cat.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors ${
-                  isActive
-                    ? 'bg-[#0060ad]/10 text-[#0060ad] font-semibold ring-1 ring-[#0060ad]/20'
-                    : 'hover:bg-[#f3f4f3] text-[#303333]'
-                }`}
-              >
-                <div
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${colours.iconBg}`}
-                >
-                  <Icon size={14} className={colours.iconColor} />
-                </div>
-                <span className="flex-1">{cat.name}</span>
-                {cat.is_custom && (
-                  <span className="text-[10px] font-medium text-[#5d605f] opacity-60">custom</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Scope */}
-        {isShop ? (
-          <p className="mt-4 text-xs text-[#5d605f]">
-            Se aplica a todos sus movimientos sin corregir y a los próximos.
-          </p>
-        ) : onlyThisBecause ? (
-          <p className="mt-4 text-xs text-[#5d605f]">{onlyThisBecause}</p>
-        ) : (
-          <fieldset className="mt-4 space-y-1">
-            <legend className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-              Aplicar a
-            </legend>
-            <ScopeOption
-              checked={!onlyThis}
-              onSelect={() => setOnlyThis(false)}
-              label="Todos los de este comercio o persona"
-              hint="También los anteriores que no hayas corregido y los próximos."
-            />
-            <ScopeOption
-              checked={onlyThis}
-              onSelect={() => setOnlyThis(true)}
-              label="Solo este movimiento"
-              hint="Los demás siguen igual."
-            />
-          </fieldset>
-        )}
-
-        {/* Actions */}
-        <div className="mt-5 flex gap-2">
-          <button
-            onClick={onClose}
-            className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors"
-          >
-            Cancelar
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={mutation.isPending || (isShop && selected === null)}
-            className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60 transition-all"
-          >
-            {mutation.isPending ? 'Guardando…' : 'Guardar'}
-          </button>
-        </div>
-        {mutation.isError && (
-          <p className="mt-2 text-center text-xs text-red-600">
-            Error al guardar. Inténtalo de nuevo.
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ScopeOption({
-  checked,
-  onSelect,
-  label,
-  hint,
-}: {
-  checked: boolean;
-  onSelect: () => void;
-  label: string;
-  hint: string;
-}) {
-  return (
-    <label className="flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-1.5 hover:bg-[#f3f4f3]">
-      <input
-        type="radio"
-        name="category-scope"
-        checked={checked}
-        onChange={onSelect}
-        className="mt-0.5 accent-[#0060ad]"
-      />
-      <span>
-        <span className="block text-sm font-medium text-[#303333]">{label}</span>
-        <span className="block text-xs text-[#5d605f]">{hint}</span>
-      </span>
-    </label>
-  );
+function targetOfShop(merchant: UnconfirmedMerchant): CategoryTarget {
+  const { date, amount, currency } = merchant;
+  return {
+    transactionId: merchant.transaction_id,
+    title: merchant.name,
+    isIncome: false,
+    scope: merchant.correction_scope ?? 'merchant_default',
+    categoryId: null,
+    suggestedId: merchant.suggested_category?.id ?? null,
+    movement: date && amount && currency ? { date, amount, currency } : undefined,
+    isShop: true,
+  };
 }
 
 // ─── Table row ───────────────────────────────────────────────────────────────
@@ -478,13 +179,14 @@ function TableRow({
 
   const formattedDate = formatDate(txn.date);
 
-  const colours = getCategoryColours(transfer ? null : txn.category_name, isCredit);
   const accountDisplay = accountLabel({ iban: txn.account_iban, currency: txn.currency });
   const hasEuroAmount = txn.currency !== 'EUR' && txn.amount_eur !== null;
   const confidenceLabel =
     txn.confidence_score != null ? `${Math.round(txn.confidence_score * 100)}%` : '—';
-  const suggestionLabel = txn.suggested_category_name
-    ? `${txn.suggested_category_name}${
+  const categoryName = txn.category_display_name ?? txn.category_name;
+  const suggestedName = txn.suggested_category_display_name ?? txn.suggested_category_name;
+  const suggestionLabel = suggestedName
+    ? `${suggestedName}${
         txn.suggested_confidence_score != null
           ? ` (${Math.round(txn.suggested_confidence_score * 100)}%)`
           : ''
@@ -507,15 +209,13 @@ function TableRow({
         {/* Merchant */}
         <td className="py-4 px-4 max-w-[220px]">
           <div className="flex items-center gap-3 min-w-0">
-            <div
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${
-                isCredit ? INCOME_COLOURS.iconBg : colours.iconBg
-              }`}
-            >
-              {isCredit
-                ? <TrendingUp size={15} className={INCOME_COLOURS.iconColor} />
-                : renderCategoryIcon(transfer ? null : txn.category_icon, colours.iconColor)}
-            </div>
+            {isCredit ? (
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100">
+                <TrendingUp size={15} className="text-emerald-600" />
+              </div>
+            ) : (
+              <CategoryIcon category={transfer ? null : txn.category} />
+            )}
             <div className="min-w-0">
               <span
                 title={label}
@@ -550,27 +250,27 @@ function TableRow({
           ) : txn.category ? (
             <span onClick={(event) => event.stopPropagation()}>
               <CategoryBadge
-                name={txn.category.name}
+                name={categoryLabel(txn.category)}
                 color={txn.category.color}
                 method={txn.categorization_method}
                 onClick={() => onEdit(txn)}
               />
             </span>
-          ) : txn.category_name ? (
+          ) : categoryName ? (
             // Fallback: name string without color object (shouldn't happen with new backend)
             <span className="inline-block rounded-full bg-[#f3f4f3] px-3 py-1 text-xs font-semibold text-[#5d605f]">
-              {txn.category_name}
+              {categoryName}
             </span>
           ) : txn.suggested_category ? (
             <span onClick={(event) => event.stopPropagation()}>
               <CategoryBadge
-                name={`Sugerida: ${txn.suggested_category.name}`}
+                name={`Sugerida: ${categoryLabel(txn.suggested_category)}`}
                 color={txn.suggested_category.color}
                 method={txn.suggested_categorization_method}
                 onClick={() => onEdit(txn)}
               />
             </span>
-          ) : txn.suggested_category_name ? (
+          ) : suggestedName ? (
             <button
               onClick={(event) => {
                 event.stopPropagation();
@@ -578,7 +278,7 @@ function TableRow({
               }}
               className="inline-block rounded-full border border-dashed border-[#0060ad]/40 bg-[#e8f0f8] px-3 py-1 text-xs font-semibold text-[#0060ad]"
             >
-              Sugerida: {txn.suggested_category_name}
+              Sugerida: {suggestedName}
             </button>
           ) : (
             <button
@@ -681,7 +381,7 @@ function TableRow({
                     label="Tipo"
                     value={isCredit ? 'Ingreso (CRDT)' : 'Cargo (DBIT)'}
                   />
-                  <DetailItem label="Categoría" value={transfer ? 'Traspaso' : (txn.category_name ?? 'Sin categoría')} />
+                  <DetailItem label="Categoría" value={transfer ? 'Traspaso' : (categoryName ?? NO_CATEGORY_LABEL)} />
                   <DetailItem label="Sugerencia" value={suggestionLabel} />
                   <DetailItem
                     label="Método sugerencia"
@@ -952,9 +652,8 @@ export default function TransactionsPage() {
       {/* Toast notification */}
       {toast && <Toast toast={toast} onDismiss={() => setToast(null)} />}
 
-      {/* Category edit modal */}
       {editing && categories && (
-        <CategoryModal
+        <CategoryDialog
           target={editing}
           categories={categories}
           onClose={() => setEditing(null)}
@@ -1019,16 +718,7 @@ export default function TransactionsPage() {
         {/* About every account, so only in the first view of all of them. */}
         <UnconfirmedMerchants
           visible={!accountId && page === 1 && !hasActiveFilters}
-          onChoose={(merchant) =>
-            setEditing({
-              transactionId: merchant.transaction_id,
-              title: merchant.name,
-              isIncome: false,
-              categoryId: merchant.suggested_category?.id ?? null,
-              hasMerchant: true,
-              movements: merchant.movements,
-            })
-          }
+          onChoose={(merchant) => setEditing(targetOfShop(merchant))}
           onDone={(message) => setToast({ message, type: 'success' })}
           onFailed={(message) => setToast({ message, type: 'error' })}
         />
@@ -1070,13 +760,9 @@ export default function TransactionsPage() {
                 className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-3 pr-8 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all appearance-none"
               >
                 <option value="">Todas</option>
-                <option value="uncategorized">Sin categoría</option>
+                <option value={UNCATEGORIZED}>{NO_CATEGORY_LABEL}</option>
                 <option value={TRANSFERS_FILTER}>Traspasos</option>
-                {(categories ?? []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                <CategoryOptions categories={categories ?? []} />
               </select>
             </div>
 

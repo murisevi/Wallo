@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -10,6 +11,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     DateTime,
     Enum,
     Float,
@@ -18,11 +20,18 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    and_,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.categories.catalog import (
+    FORMER_CATEGORIES,
+    NON_SPENDING_CATEGORIES,
+    Entry,
+    find_entry,
+)
 from app.database import Base
 
 
@@ -71,6 +80,70 @@ class Category(Base):
         foreign_keys="CategoryCorrection.corrected_category_id",
         back_populates="corrected_category",
     )
+
+    # ── What the API says about it, which is not stored ──────────────────────
+
+    @property
+    def is_system(self) -> bool:
+        return self.user_id is None and not self.is_custom
+
+    @property
+    def _entry(self) -> Entry | None:
+        return find_entry(self.name, self.type, is_system=self.is_system)
+
+    @property
+    def display_name(self) -> str:
+        return self._entry.display_name if self._entry else self.name
+
+    @property
+    def description(self) -> str:
+        return self._entry.description if self._entry else ""
+
+    @property
+    def aliases(self) -> list[str]:
+        """Other words to look for it, also the name before the present one."""
+        return [*self._entry.aliases, self.name] if self._entry else []
+
+    @property
+    def quick_order(self) -> int | None:
+        return self._entry.quick_order if self._entry else None
+
+    @property
+    def selectable(self) -> bool:
+        return not (self._entry and self._entry.is_former)
+
+    @property
+    def is_special(self) -> bool:
+        """An investment: that money is neither spent nor earned."""
+        return self._entry is not None and self._entry.is_special
+
+    @property
+    def budgetable(self) -> bool:
+        return self.type == "expense" and self.selectable and not self.is_special
+
+    @property
+    def is_one_off(self) -> bool:
+        return self._entry is not None and self._entry.is_one_off
+
+
+def _is_system_one_of(names: Collection[str]) -> ColumnElement[bool]:
+    """False, and not NULL, for a movement without a category."""
+    return and_(
+        Category.user_id.is_(None),
+        Category.is_custom.is_(False),
+        func.coalesce(Category.name, "").in_(names),
+    )
+
+
+def is_special() -> ColumnElement[bool]:
+    """The same as ``Category.is_special``, for a query."""
+    return _is_system_one_of(NON_SPENDING_CATEGORIES)
+
+
+def is_budgetable() -> ColumnElement[bool]:
+    """The same as ``Category.budgetable``, for a query."""
+    left_out = NON_SPENDING_CATEGORIES | FORMER_CATEGORIES
+    return and_(Category.type == "expense", ~_is_system_one_of(left_out))
 
 
 class CategoryCorrection(Base):

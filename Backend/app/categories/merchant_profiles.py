@@ -297,16 +297,32 @@ def _was_undone() -> ColumnElement[bool]:
     )
 
 
+def _is_after_the_catalogue() -> ColumnElement[bool]:
+    """It was stored when all the categories of the system were already there.
+
+    New categories bring new rules. What there was before them only changes with
+    app.categories.lot, where somebody looks at it first and it can be undone.
+    """
+    installed = (
+        select(func.max(Category.created_at))
+        .where(Category.user_id.is_(None), Category.is_custom.is_(False))
+        .scalar_subquery()
+    )
+    return Transaction.created_at >= installed
+
+
 def _is_waiting() -> ColumnElement[bool]:
     """Movements without a category whose shop now has a profile to look at.
 
-    It does not match those that already took it into account, so it needs no mark, and
-    it finds those that a sync stored while the profile was being filled in.
+    It needs no mark, and it finds those that a sync stored while the profile was being
+    filled in. A few match although they already took it into account, because a profile
+    is not always enough: deciding them again changes nothing.
     """
     return and_(
         Transaction.category_id.is_(None),
         Transaction.is_manually_corrected.is_(False),
         ~_was_undone(),
+        _is_after_the_catalogue(),
         Merchant.status == "done",
         Merchant.category_id.is_not(None),
         or_(
@@ -372,8 +388,8 @@ async def fill_gaps(sessions: Sessions, redis: Any | None) -> None:
                     .with_for_update(of=Transaction, skip_locked=True)
                 )
             ).all()
-            if waiting:
-                await categorize_batch(db, list(waiting), user_id)
+            await categorize_batch(db, list(waiting), user_id)
+            if any(db.is_modified(movement) for movement in waiting):
                 await commit_and_invalidate_dashboard(db, redis, user_id)
 
 

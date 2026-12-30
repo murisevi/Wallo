@@ -191,7 +191,9 @@ class Person:
                 choice = TransactionCategoryUpdate(category_id=category)
                 await update_transaction_category(db, self.id, movement, choice)
             else:
-                await correct_category(db, self.id, movement, category)
+                await correct_category(
+                    db, self.id, movement, category, apply_to_similar=True
+                )
             await db.commit()
 
     async def rule(

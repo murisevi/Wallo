@@ -174,7 +174,7 @@ async def test_reports_match_the_row_by_row_conversion(
         if row.amount < 0:
             spent[row.category or "Sin categoría"] -= row.in_euros
         elif row.amount > 0:
-            earned[row.category or "Ingresos"] += row.in_euros
+            earned[row.category or "Sin categoría"] += row.in_euros
 
     result = await service.get_overview(db, books.user_id, period, ref)
 

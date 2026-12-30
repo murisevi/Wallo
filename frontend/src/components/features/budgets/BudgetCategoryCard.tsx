@@ -1,39 +1,11 @@
 'use client';
 
 import Link from 'next/link';
-import {
-  ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, Plane, Users, HelpCircle,
-} from 'lucide-react';
 import type { Budget } from '@/types/budget';
 import { Amount } from '@/components/features/amounts';
+import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
-
-const ICON_MAP: Record<string, React.ElementType> = {
-  'shopping-cart': ShoppingCart,
-  utensils: Utensils,
-  car: Car,
-  home: Home,
-  heart: Heart,
-  shirt: Shirt,
-  book: BookOpen,
-  repeat: Repeat,
-  plane: Plane,
-  users: Users,
-};
-
-const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
-  'shopping-cart': { bg: 'bg-green-100',  icon: 'text-green-600' },
-  utensils:        { bg: 'bg-amber-100',  icon: 'text-amber-600' },
-  car:             { bg: 'bg-red-100',    icon: 'text-red-500' },
-  home:            { bg: 'bg-blue-100',   icon: 'text-blue-600' },
-  heart:           { bg: 'bg-pink-100',   icon: 'text-pink-500' },
-  shirt:           { bg: 'bg-purple-100', icon: 'text-purple-600' },
-  book:            { bg: 'bg-indigo-100', icon: 'text-indigo-600' },
-  repeat:          { bg: 'bg-violet-100', icon: 'text-violet-600' },
-  plane:           { bg: 'bg-sky-100',    icon: 'text-sky-600' },
-  users:           { bg: 'bg-cyan-100',   icon: 'text-cyan-600' },
-};
 
 function progressBarColor(pct: number): string {
   if (pct >= 100) return 'bg-red-500';
@@ -56,8 +28,6 @@ interface BudgetCategoryCardProps {
 
 export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
   const pct = Math.min(budget.percentage, 100);
-  const colors = CATEGORY_COLORS[budget.category_icon] ?? { bg: 'bg-gray-100', icon: 'text-gray-500' };
-  const Icon = ICON_MAP[budget.category_icon] ?? HelpCircle;
 
   const dateFrom = `${budget.year}-${String(budget.month).padStart(2, '0')}-01`;
   const dateTo = lastDayOfMonth(budget.year, budget.month);
@@ -75,13 +45,15 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
     >
       {/* Top row: icon + name + amounts */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <div
-          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${colors.bg}`}
-        >
-          <Icon size={18} className={colors.icon} />
-        </div>
+        <CategoryIcon
+          category={{ icon: budget.category_icon, color: budget.category_color }}
+          className="h-10 w-10"
+          size={18}
+        />
 
-        <p className="flex-1 text-sm font-bold text-[#303333]">{budget.category_name}</p>
+        <p className="flex-1 text-sm font-bold text-[#303333]">
+          {budget.category_display_name ?? budget.category_name}
+        </p>
 
         <p className="ml-auto shrink-0 text-xs text-[#5d605f]">
           Gastado{' '}

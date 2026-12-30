@@ -2,38 +2,10 @@
 
 import { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
-import {
-  ShoppingCart, Utensils, Car, Home, Heart, Shirt, BookOpen, Repeat, Plane, Users, HelpCircle,
-} from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
 import { AmountInput } from '@/components/features/amounts';
+import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import type { Budget } from '@/types/budget';
-
-const ICON_MAP: Record<string, React.ElementType> = {
-  'shopping-cart': ShoppingCart,
-  utensils: Utensils,
-  car: Car,
-  home: Home,
-  heart: Heart,
-  shirt: Shirt,
-  book: BookOpen,
-  repeat: Repeat,
-  plane: Plane,
-  users: Users,
-};
-
-const CATEGORY_COLORS: Record<string, { bg: string; icon: string }> = {
-  'shopping-cart': { bg: 'bg-green-100',  icon: 'text-green-600' },
-  utensils:        { bg: 'bg-amber-100',  icon: 'text-amber-600' },
-  car:             { bg: 'bg-red-100',    icon: 'text-red-500' },
-  home:            { bg: 'bg-blue-100',   icon: 'text-blue-600' },
-  heart:           { bg: 'bg-pink-100',   icon: 'text-pink-500' },
-  shirt:           { bg: 'bg-purple-100', icon: 'text-purple-600' },
-  book:            { bg: 'bg-indigo-100', icon: 'text-indigo-600' },
-  repeat:          { bg: 'bg-violet-100', icon: 'text-violet-600' },
-  plane:           { bg: 'bg-sky-100',    icon: 'text-sky-600' },
-  users:           { bg: 'bg-cyan-100',   icon: 'text-cyan-600' },
-};
 
 interface EditBudgetsModalProps {
   budgets: Budget[];
@@ -97,18 +69,14 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
             </p>
           )}
           {budgets.map((b) => {
-            const colors = CATEGORY_COLORS[b.category_icon] ?? { bg: 'bg-gray-100', icon: 'text-gray-500' };
-            const Icon = ICON_MAP[b.category_icon] ?? HelpCircle;
             return (
               <div
                 key={b.id}
                 className="flex items-center gap-3 rounded-xl border border-[#f3f4f3] p-3"
               >
-                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${colors.bg}`}>
-                  <Icon size={15} className={colors.icon} />
-                </div>
+                <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333]">
-                  {b.category_name}
+                  {b.category_display_name ?? b.category_name}
                 </span>
                 <AmountInput
                   type="number"

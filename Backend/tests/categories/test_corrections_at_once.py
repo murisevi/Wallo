@@ -90,7 +90,7 @@ async def test_a_correction_for_all_respects_what_was_decided_meanwhile(
     async def correct_all() -> int:
         async with sessions() as db:
             _, changed = await correct_category(
-                db, user, first, await category(db, "Regalos")
+                db, user, first, await category(db, "Educación")
             )
             await db.commit()
             return changed
@@ -108,10 +108,10 @@ async def test_a_correction_for_all_respects_what_was_decided_meanwhile(
         changed = await general
 
     assert await stored(sessions) == {
-        first: ("Regalos", "manual"),
+        first: ("Educación", "manual"),
         blank: (None, None),
         chosen: ("Salud", "manual"),
-        other: ("Regalos", "merchant_map"),
+        other: ("Educación", "merchant_map"),
     }
     assert changed == 1
 
@@ -149,10 +149,10 @@ async def test_two_corrections_for_all_do_not_block_each_other(
             await db.commit()
 
     async with asyncio.timeout(20):
-        await asyncio.gather(correct(ids[0], "Regalos"), correct(ids[1], "Salud"))
+        await asyncio.gather(correct(ids[0], "Educación"), correct(ids[1], "Salud"))
 
     after = await stored(sessions)
-    assert after[ids[0]] == ("Regalos", "manual")
+    assert after[ids[0]] == ("Educación", "manual")
     assert after[ids[1]] == ("Salud", "manual")
 
 
@@ -179,7 +179,7 @@ async def test_a_sync_and_a_correction_that_do_not_see_each_other(
             ],
         )
         gifts, other_income = [
-            await category(db, name) for name in ("Regalos", "Otros ingresos")
+            await category(db, name) for name in ("Educación", "Otros ingresos")
         ]
         for key in ("TRUX UNO", "TRUX DOS"):
             db.add(
@@ -210,7 +210,9 @@ async def test_a_sync_and_a_correction_that_do_not_see_each_other(
         async with sessions() as db:
             for each in old:
                 chosen = other_income if each.amount > 0 else gifts
-                _, changed = await correct_category(db, user, each.id, chosen)
+                _, changed = await correct_category(
+                    db, user, each.id, chosen, apply_to_similar=True
+                )
                 assert changed == 0
             await db.commit()
         # Not even if the task is there in between.
@@ -237,7 +239,7 @@ async def test_a_shop_that_the_user_taught_is_not_asked(
     first, second = await purchases(sessions, account, 2)
     async with sessions() as db:
         await correct_category(
-            db, account.user_id, first, await category(db, "Regalos")
+            db, account.user_id, first, await category(db, "Educación")
         )
         await db.execute(
             update(Transaction)
@@ -256,7 +258,7 @@ async def test_a_shop_that_the_user_taught_is_not_asked(
         assert await find_shops(db) == {}
 
     await follow_corrections(sessions, None)
-    assert (await stored(sessions))[second] == ("Regalos", "merchant_map")
+    assert (await stored(sessions))[second] == ("Educación", "merchant_map")
 
 
 async def test_the_last_choice_is_the_one_that_was_saved_last(
@@ -296,7 +298,7 @@ async def test_a_batch_with_many_shops(
     """PostgreSQL does not accept as many values in a query as shops there are here."""
     shops = islice(product(ascii_uppercase, repeat=4), 32_768)
     movements = [
-        movement(account, f"Zunexa {''.join(letters)}", code="CARD_PAYMENT", mcc="5411")
+        movement(account, f"Zunexa{''.join(letters)}", code="CARD_PAYMENT", mcc="5411")
         for letters in shops
     ]
     async with sessions() as db:

@@ -79,37 +79,8 @@ const INCOME_PALETTE = [
   '#A9CCE3',
 ];
 
-const EXPENSE_COLORS: Record<string, string> = {
-  vivienda: '#1B4F72',
-  alimentación: '#5DADE2',
-  alimentacion: '#5DADE2',
-  ocio: '#E74C3C',
-  transporte: '#2ECC71',
-  salud: '#F39C12',
-  educación: '#8E44AD',
-  educacion: '#8E44AD',
-  ropa: '#E67E22',
-  tecnología: '#2980B9',
-  tecnologia: '#2980B9',
-  restaurantes: '#C0392B',
-  'restaurantes y bares': '#C0392B',
-  supermercado: '#27AE60',
-  suscripciones: '#9B59B6',
-  viajes: '#16A085',
-  gimnasio: '#D35400',
-  seguros: '#2C3E50',
-  suministros: '#7F8C8D',
-  'ocio y cenas': '#E74C3C',
-  'otros gastos': '#95A5A6',
-  'sin categoría': '#BDC3C7',
-  'sin categoria': '#BDC3C7',
-};
 const CENTER_COLOR = '#5D6D7E';
 const DEFAULT_EXPENSE_COLOR = '#95A5A6';
-
-function expenseColor(label: string): string {
-  return EXPENSE_COLORS[label.toLowerCase()] ?? DEFAULT_EXPENSE_COLOR;
-}
 
 // ─── Data transformation — build 3-column layout ──────────────────────────────
 
@@ -134,6 +105,7 @@ interface FlowItem {
   id: string;
   label: string;
   value: number;
+  color?: string;
 }
 
 const sum = (items: { value: number }[]) => items.reduce((total, item) => total + item.value, 0);
@@ -159,10 +131,12 @@ function buildGraph(data: CashflowResponse): TransformedGraph | null {
     label,
     value: parseFloat(amount),
   }));
-  const spent = data.expenses.map(({ label, amount }) => ({
-    id: `cat_${label}`,
+  // By its id: a category of the user can be called like one of the system.
+  const spent = data.expenses.map(({ category_id, label, amount, color }) => ({
+    id: `cat_${category_id ?? 'uncategorized'}`,
     label,
     value: parseFloat(amount),
+    color,
   }));
   const totalIncome = sum(income);
   const totalSpent = sum(spent);
@@ -170,12 +144,13 @@ function buildGraph(data: CashflowResponse): TransformedGraph | null {
   const mainIncome = mergeSmall(
     income,
     (item, index) => index < MAX_INCOME && item.value / totalIncome >= MIN_INCOME_PCT,
-    { id: 'income_otros', label: 'Otros ingresos' },
+    { id: 'small_income', label: 'Resto de ingresos' },
   );
   const mainExpense = mergeSmall(
     spent,
     (item) => item.value / totalSpent >= MIN_EXPENSE_PCT,
-    { id: 'cat_otros', label: 'Otros gastos' },
+    // Not "Otros gastos", which is one of the categories.
+    { id: 'small_expenses', label: 'Resto de categorías' },
   );
 
   const centerLabel = `Flujo de caja`;
@@ -200,7 +175,7 @@ function buildGraph(data: CashflowResponse): TransformedGraph | null {
       label: e.label,
       amount: e.value,
       column: 'right' as const,
-      color: expenseColor(e.label),
+      color: e.color ?? DEFAULT_EXPENSE_COLOR,
     })),
   ];
 

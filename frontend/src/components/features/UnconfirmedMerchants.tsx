@@ -4,7 +4,15 @@ import { useState } from 'react';
 import { Store } from 'lucide-react';
 import { useAcceptSuggestions, useUnconfirmedMerchants } from '@/hooks/useTransactions';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
-import { acceptedMessage, movementsLabel, seenSuggestions } from '@/lib/suggestions';
+import { Amount } from '@/components/features/amounts';
+import { categoryLabel } from '@/lib/categories';
+import { formatDate } from '@/lib/format';
+import {
+  acceptedMessage,
+  isDecidedOneByOne,
+  movementsLabel,
+  seenSuggestions,
+} from '@/lib/suggestions';
 import type { UnconfirmedMerchant } from '@/types/categories';
 
 const FIRST_ONES = 5;
@@ -15,6 +23,20 @@ interface UnconfirmedMerchantsProps {
   onChoose: (merchant: UnconfirmedMerchant) => void;
   onDone: (message: string) => void;
   onFailed: (message: string) => void;
+}
+
+/** What is waiting. In a shop with everything, the purchase that comes next. */
+function gapsOf(merchant: UnconfirmedMerchant): React.ReactNode {
+  const { movements, date, amount, currency } = merchant;
+  const gaps = `${movements} sin categoría`;
+  if (!isDecidedOneByOne(merchant) || !date || !amount || !currency) return gaps;
+  return (
+    <>
+      {gaps}, de una en una. La última, del{' '}
+      {formatDate(new Date(`${date}T00:00:00`), { day: 'numeric', month: 'short' })}:{' '}
+      <Amount value={Math.abs(Number(amount))} currency={currency} />
+    </>
+  );
 }
 
 /** The shops that Wallo is not sure about. Without any, it shows nothing. */
@@ -33,14 +55,21 @@ export function UnconfirmedMerchants({
   // Until the new list arrives, the shops just confirmed are still in this one.
   const busy = confirm.isPending || isFetching;
   const shown = showAll ? merchants : merchants.slice(0, FIRST_ONES);
-  const suggested = shown.filter((merchant) => merchant.suggested_category);
+  // Those that sell a bit of everything are never confirmed all at once.
+  const suggested = shown.filter(
+    (merchant) => merchant.suggested_category && !isDecidedOneByOne(merchant),
+  );
 
   function handleConfirm(merchant: UnconfirmedMerchant) {
     const { name, suggested_category } = merchant;
     confirm.mutate(seenSuggestions([merchant]), {
       onSuccess: ({ accepted, also_updated }) =>
         accepted
-          ? onDone(`${name}: ${movementsLabel(1 + also_updated)} en ${suggested_category?.name}`)
+          ? onDone(
+              `${name}: ${movementsLabel(1 + also_updated)} en ${
+                suggested_category && categoryLabel(suggested_category)
+              }`,
+            )
           : onFailed(`${name} ha cambiado mientras tanto. No se ha confirmado.`),
       onError: () => onFailed('No se pudo confirmar la categoría'),
     });
@@ -65,7 +94,8 @@ export function UnconfirmedMerchants({
             Por confirmar
           </h2>
           <p className="mt-0.5 text-xs text-[#5d605f]">
-            Wallo no está seguro de estos comercios. Tu respuesta vale para todos sus movimientos.
+            Wallo no está seguro de estos comercios. Tu respuesta vale para todos sus movimientos,
+            salvo en los que venden de todo.
           </p>
         </div>
         {suggested.length > 1 && (
@@ -94,14 +124,14 @@ export function UnconfirmedMerchants({
                 <p title={merchant.name} className="truncate text-sm font-semibold text-[#303333]">
                   {merchant.name}
                 </p>
-                <p className="text-xs text-[#5d605f]">{movementsLabel(merchant.movements)}</p>
+                <p className="text-xs text-[#5d605f]">{gapsOf(merchant)}</p>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {merchant.suggested_category && (
                 <>
                   <CategoryBadge
-                    name={merchant.suggested_category.name}
+                    name={categoryLabel(merchant.suggested_category)}
                     color={merchant.suggested_category.color}
                     method="merchant_suggested"
                   />
@@ -109,7 +139,7 @@ export function UnconfirmedMerchants({
                     type="button"
                     onClick={() => handleConfirm(merchant)}
                     disabled={busy}
-                    aria-label={`Confirmar ${merchant.suggested_category.name} para ${merchant.name}`}
+                    aria-label={`Confirmar ${categoryLabel(merchant.suggested_category)} para ${merchant.name}`}
                     className="rounded-lg bg-[#0060ad] px-2.5 py-1.5 text-xs font-bold text-white transition-all hover:opacity-90 disabled:opacity-60 sm:px-3"
                   >
                     Confirmar

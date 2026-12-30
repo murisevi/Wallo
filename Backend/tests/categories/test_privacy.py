@@ -80,7 +80,11 @@ async def test_a_correction_changes_nothing_for_others() -> None:
         await db.flush()
 
         await correct_category(
-            db, teacher.user_id, corrected.id, categories["Educación"]
+            db,
+            teacher.user_id,
+            corrected.id,
+            categories["Educación"],
+            apply_to_similar=True,
         )
         await db.commit()
 
@@ -103,7 +107,11 @@ async def test_deleting_a_user_leaves_nothing_of_what_they_taught() -> None:
         db.add(movement)
         await db.flush()
         await correct_category(
-            db, account.user_id, movement.id, categories["Educación"]
+            db,
+            account.user_id,
+            movement.id,
+            categories["Educación"],
+            apply_to_similar=True,
         )
         await db.commit()
 

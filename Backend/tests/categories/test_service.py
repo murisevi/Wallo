@@ -286,7 +286,9 @@ class TestCorrectCategory:
         transaction: Transaction,
     ) -> None:
         """A CategoryCorrection row is persisted."""
-        await correct_category(db, user.id, transaction.id, category.id)
+        await correct_category(
+            db, user.id, transaction.id, category.id, apply_to_similar=True
+        )
 
         rows = (
             await db.execute(
@@ -310,7 +312,9 @@ class TestCorrectCategory:
         transaction: Transaction,
     ) -> None:
         """A LearnedCategory is added so next sync auto-categorises the merchant."""
-        await correct_category(db, user.id, transaction.id, category.id)
+        await correct_category(
+            db, user.id, transaction.id, category.id, apply_to_similar=True
+        )
 
         mapping = (
             await db.execute(
@@ -373,7 +377,9 @@ class TestCorrectCategory:
         db.add(other_category)
         await db.flush()
 
-        await correct_category(db, user.id, transaction.id, category.id)
+        await correct_category(
+            db, user.id, transaction.id, category.id, apply_to_similar=True
+        )
 
         txn2 = Transaction(
             user_id=user.id,
@@ -399,7 +405,7 @@ class TestCorrectCategory:
         await db.flush()
 
         _result, also_updated = await correct_category(
-            db, user.id, txn2.id, other_category.id
+            db, user.id, txn2.id, other_category.id, apply_to_similar=True
         )
         mapping = (
             await db.execute(
@@ -441,7 +447,7 @@ class TestCorrectCategory:
         await db.flush()
 
         _result, also_updated = await correct_category(
-            db, user.id, transaction.id, category.id
+            db, user.id, transaction.id, category.id, apply_to_similar=True
         )
         await db.refresh(txn2)
 
@@ -475,7 +481,7 @@ class TestCorrectCategory:
         await db.flush()
 
         _result, also_updated = await correct_category(
-            db, user.id, transaction.id, category.id
+            db, user.id, transaction.id, category.id, apply_to_similar=True
         )
         await db.refresh(txn2)
 

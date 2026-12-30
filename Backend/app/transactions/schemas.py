@@ -7,7 +7,8 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.categories.schemas import CategoryResponse
+from app.categories.models import Category
+from app.categories.schemas import CategoryResponse, CorrectionScope
 from app.core.validation import STORABLE
 from app.transfers.schemas import TransferResponse
 
@@ -70,11 +71,13 @@ class TransactionResponse(BaseModel):
     account_iban: str | None = None
     # Whether a correction can reach others of the same shop or person.
     has_merchant: bool = False
+    correction_scope: CorrectionScope = "single_only"
 
     # Categorisation fields
     category_id: uuid.UUID | None = None
     category: CategoryResponse | None = None  # nested category object
     category_name: str | None = None  # convenience duplicate for frontend
+    category_display_name: str | None = None  # what the user reads
     category_icon: str | None = None  # convenience duplicate for frontend
     categorization_method: str | None = None
     confidence_score: float | None = None  # 0.0 - 1.0
@@ -84,6 +87,7 @@ class TransactionResponse(BaseModel):
     suggested_category_id: uuid.UUID | None = None
     suggested_category: CategoryResponse | None = None
     suggested_category_name: str | None = None
+    suggested_category_display_name: str | None = None
     suggested_category_icon: str | None = None
     suggested_categorization_method: str | None = None
     suggested_confidence_score: float | None = None
@@ -96,6 +100,21 @@ class TransactionResponse(BaseModel):
     recurring_display_name: str | None = None
     # A suggested series is only a guess until the user confirms it.
     recurring_status: str | None = None
+
+    def set_categories(
+        self, category: Category | None, suggested: Category | None
+    ) -> None:
+        """Fill in the details of both, which are in another table."""
+        if category is not None:
+            self.category = CategoryResponse.model_validate(category)
+            self.category_name = category.name
+            self.category_display_name = category.display_name
+            self.category_icon = category.icon
+        if suggested is not None:
+            self.suggested_category = CategoryResponse.model_validate(suggested)
+            self.suggested_category_name = suggested.name
+            self.suggested_category_display_name = suggested.display_name
+            self.suggested_category_icon = suggested.icon
 
 
 class TransactionCategoryUpdate(BaseModel):

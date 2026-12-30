@@ -12,15 +12,22 @@ from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import batched
 
+from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.categories.keyword_rules import match_keyword_rule
+from app.categories.catalog import BY_HAND
+from app.categories.keyword_rules import match_keyword_rule, match_reason
 from app.categories.mcc_mapping import match_mcc_category
-from app.categories.merchant_dictionary import match_known_merchant
-from app.categories.merchant_model import MIN_CONFIDENCE
+from app.categories.merchant_dictionary import (
+    is_mixed_shop,
+    match_known_merchant,
+    suggest_for_mixed_shop,
+)
+from app.categories.merchant_model import MIN_CONFIDENCE, has_changed
 from app.categories.merchant_name import (
     Party,
+    find_reason,
     fold,
     is_specific,
     merchant_key,
@@ -33,8 +40,9 @@ from app.categories.models import (
     LearnedCategory,
     Merchant,
 )
-from app.categories.schemas import CategoryResponse
+from app.categories.schemas import CategoryResponse, CorrectionScope
 from app.transactions.models import Transaction
+from app.transfers.service import is_transfer
 
 logger = logging.getLogger(__name__)
 
@@ -91,28 +99,39 @@ class _Decision:
 
 # The key of a merchant, and whether it is about its income.
 _Taught = tuple[str, bool]
-# The brand and what it sells. Two chains can have the same name.
-_Chain = tuple[str, uuid.UUID | None]
+# The brand and what it sells. Two chains can have the same name. The last value tells
+# apart the profiles whose category meant something else: they may not be the same.
+_Chain = tuple[str, uuid.UUID | None, bool]
 
 
-def _chain_of(brand: str | None, sells: uuid.UUID | None) -> _Chain | None:
-    return (brand, sells) if brand and is_specific(merchant_key(brand)) else None
+def _chain_of(
+    brand: str | None,
+    sells: uuid.UUID | None,
+    category: str | None,
+    version: int | None,
+) -> _Chain | None:
+    if not brand or not is_specific(merchant_key(brand)):
+        return None
+    return brand, sells, has_changed(category, version)
 
 
 @dataclass(frozen=True, slots=True)
 class _Profile:
     """What a shop sells, for everyone."""
 
-    category_id: uuid.UUID | None
+    category: str | None
     confidence: float
     chain: _Chain | None
+    # Its category meant something else, so now it is only good to suggest.
+    has_changed: bool
 
 
 @dataclass(frozen=True)
 class _Catalogue:
     """The categories and merchants of a user, for a whole batch."""
 
-    # (name, type) → id
+    # (name, type) → id. Only those of the system: a custom one with the same name is
+    # of the user, who decides what goes there.
     by_name: dict[tuple[str, str], uuid.UUID]
     # What the user taught about a merchant, its expenses and its income apart. The
     # expenses also tell about the other shops of its chain.
@@ -127,42 +146,61 @@ async def _load_catalogue(
     categories = (
         await db.execute(
             select(Category.id, Category.name, Category.type)
-            .where(or_(Category.user_id.is_(None), Category.user_id == user_id))
-            # System ones last: they win over a custom one with the same name.
-            .order_by(Category.user_id.is_(None), Category.created_at)
+            .where(Category.user_id.is_(None), Category.is_custom.is_(False))
+            # If there are two, the first one that was created, as in the seed.
+            .order_by(Category.created_at.desc(), Category.id.desc())
         )
     ).all()
     rules = (
         await db.execute(
-            select(LearnedCategory, Merchant.brand, Merchant.category_id)
+            select(
+                LearnedCategory,
+                Merchant.brand,
+                Merchant.category_id,
+                Category.name,
+                Merchant.prompt_version,
+            )
             .outerjoin(Merchant, Merchant.key == LearnedCategory.merchant_key)
+            .outerjoin(Category, Category.id == Merchant.category_id)
             .where(LearnedCategory.user_id == user_id)
         )
     ).all()
     of_chain: dict[_Chain, list[LearnedCategory]] = defaultdict(list)
-    for rule, brand, sells in rules:
-        if not rule.is_income and (chain := _chain_of(brand, sells)):
+    for rule, brand, category_id, category, version in rules:
+        chain = _chain_of(brand, category_id, category, version)
+        if chain and not rule.is_income:
             of_chain[chain].append(rule)
     profiles: dict[str, _Profile] = {}
     for keys in batched(sorted(shops), QUERY_SIZE):
-        for key, category_id, confidence, brand in await db.execute(
+        for key, confidence, brand, category_id, category, version in await db.execute(
             select(
-                Merchant.key, Merchant.category_id, Merchant.confidence, Merchant.brand
-            ).where(Merchant.key.in_(keys), Merchant.status.in_(("done", "unknown")))
+                Merchant.key,
+                Merchant.confidence,
+                Merchant.brand,
+                Merchant.category_id,
+                Category.name,
+                Merchant.prompt_version,
+            )
+            .outerjoin(Category, Category.id == Merchant.category_id)
+            .where(Merchant.key.in_(keys), Merchant.status.in_(("done", "unknown")))
         ):
-            chain = _chain_of(brand, category_id)
-            profiles[key] = _Profile(category_id, confidence or 0.0, chain)
+            profiles[key] = _Profile(
+                category,
+                confidence or 0.0,
+                _chain_of(brand, category_id, category, version),
+                has_changed(category, version),
+            )
     return _Catalogue(
         by_name={(name, kind): id_ for id_, name, kind in categories},
         learned={
             (rule.merchant_key, rule.is_income): rule.category_id
-            for rule, _, _ in rules
+            for rule, *_ in rules
             if not rule.is_ambiguous
         },
         chains={
-            chain: category_id
+            chain: agreed
             for chain, taught in of_chain.items()
-            if (category_id := _agreed_category(taught))
+            if (agreed := _agreed_category(taught))
         },
         profiles=profiles,
     )
@@ -175,57 +213,70 @@ def _agreed_category(rules: Collection[LearnedCategory]) -> uuid.UUID | None:
 
 
 def _decide(item: _Item, party: Party, catalogue: _Catalogue) -> _Decision | None:
-    """The first layer that answers, from most to least reliable. None if none does."""
-    category_type = "income" if item.amount > 0 else "expense"
+    """The first layer that is sure, from most to least reliable.
 
-    def decide(name: str | None, confidence: float, method: str) -> _Decision | None:
+    If none is, the best suggestion. None if there is nothing to say.
+    """
+    is_income = item.amount > 0
+    category_type = "income" if is_income else "expense"
+
+    def say(
+        name: str | None, confidence: float, method: str, *, sure: bool = True
+    ) -> _Decision | None:
         category_id = catalogue.by_name.get((name, category_type)) if name else None
-        return _Decision(category_id, confidence, method) if category_id else None
+        if category_id is None:
+            return None
+        suggestion = not sure or name in BY_HAND
+        return _Decision(category_id, confidence, method, suggestion)
 
     # Without a key there is nothing learned.
-    if taught := catalogue.learned.get((party.key, item.amount > 0)):
+    if taught := catalogue.learned.get((party.key, is_income)):
         return _Decision(taught, 1.0, "merchant_map")
 
-    if category_type == "income":
-        return decide(_income_category(item.text, party), 0.88, "rule_based")
+    if is_income:
+        return say(_income_category(item, party), 0.88, "rule_based")
     # Elsewhere, the names of shops only cause mistakes: "Ana Netflix" is a person.
     if party.type not in ("card", "direct_debit"):
-        return decide(_expense_category(item.text, party), 0.85, "rule_based")
+        if party.type == "interest":  # The bank charges it, but it is not a fee
+            return say("Comisiones bancarias", 0.60, "keyword_suggested", sure=False)
+        return say(_expense_category(item, party), 0.85, "rule_based")
 
     profile = catalogue.profiles.get(party.key)
     if profile and profile.chain and (taught := catalogue.chains.get(profile.chain)):
         return _Decision(taught, 1.0, "merchant_map")
 
-    dict_match = match_known_merchant(party.name)
-    if dict_match and (decision := decide(*dict_match, "global_dict")):
-        return decision
+    # Neither its profile nor its code say what was bought there.
+    if is_mixed_shop(party.name):
+        guess = suggest_for_mixed_shop(party.name)
+        return say(guess, 0.60, "merchant_suggested", sure=False)
 
-    kw_match = match_keyword_rule(party.name)
-    word = decide(*kw_match, "keyword_rule") if kw_match else None
-    if word and word.confidence >= THRESHOLD_AUTO:
-        return word
-
-    sold = None
-    if profile and profile.category_id:
-        sold = _Decision(profile.category_id, profile.confidence, "merchant_profile")
-        if sold.confidence >= MIN_CONFIDENCE:
-            return sold
-
+    answers = []
+    if known := match_known_merchant(party.name):
+        answers.append(say(*known, "global_dict"))
+    if word := match_keyword_rule(party.name):
+        is_sure = word[1] >= THRESHOLD_AUTO
+        answers.append(say(*word, "keyword_rule", sure=is_sure))
+    if profile:
+        is_sure = profile.confidence >= MIN_CONFIDENCE and not profile.has_changed
+        sold = profile.category
+        if profile.has_changed and sold == "Vivienda" and party.type == "card":
+            sold = "Muebles y hogar"  # A rent is hardly ever paid by card
+        answers.append(say(sold, profile.confidence, "merchant_profile", sure=is_sure))
     # The code of a bill that only names the gateway is the one of the gateway.
     is_blind = party.type == "direct_debit" and names_only_a_gateway(party.name)
-    mcc_match = None if is_blind else match_mcc_category(item.mcc)
-    if mcc_match and (decision := decide(*mcc_match, "mcc")):
-        return decision
+    if not is_blind and (code := match_mcc_category(item.mcc)):
+        answers.append(say(*code, "mcc", sure=code[1] >= THRESHOLD_AUTO))
 
-    suggestions = [
-        replace(decision, method=method, suggestion=True)
-        for decision, method in (
-            (sold, "merchant_suggested"),
-            (word, "keyword_suggested"),
-        )
-        if decision
-    ]
-    return max(suggestions, key=lambda each: each.confidence, default=None)
+    found = [answer for answer in answers if answer]
+    for answer in found:
+        if not answer.suggestion:
+            return answer
+    best = max(found, key=lambda each: each.confidence, default=None)
+    if best is None:
+        return None
+    is_word = best.method == "keyword_rule"
+    method = "keyword_suggested" if is_word else "merchant_suggested"
+    return replace(best, method=method)
 
 
 def _classify(
@@ -249,12 +300,61 @@ async def read_merchants(transactions: Collection[Transaction]) -> list[Party]:
     return await asyncio.to_thread(lambda: [item.party() for item in items])
 
 
+def scope_of(party: Party, *, in_transfer: bool = False) -> CorrectionScope:
+    """Whether this movement says something about the others of its merchant.
+
+    What somebody is paid for changes each time, and so does what is bought in a shop
+    with everything: there it is only learned if the user asks for it.
+    """
+    if not party.key or in_transfer:
+        return "single_only"
+    is_shop = party.type in ("card", "direct_debit", "refund", "payroll")
+    if is_shop and not is_mixed_shop(party.name):
+        return "merchant_default"
+    return "single_default"
+
+
+def _is_for_all(
+    scope: CorrectionScope, category: Category, apply_to_similar: bool | None
+) -> bool:
+    if scope == "single_only":
+        return False
+    if scope == "single_default" or category.is_one_off:
+        return apply_to_similar is True
+    return apply_to_similar is not False
+
+
+async def find_category(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    category_id: uuid.UUID,
+    *,
+    current_id: uuid.UUID | None = None,
+) -> Category | None:
+    """A category that the user can choose now, or that it already had.
+
+    None if it is not theirs. Raises 422 if it is a former one.
+    """
+    category = await db.scalar(
+        select(Category).where(
+            Category.id == category_id,
+            or_(Category.user_id.is_(None), Category.user_id == user_id),
+        )
+    )
+    if category and not category.selectable and category.id != current_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Esa categoría es antigua y ya no se puede elegir",
+        )
+    return category
+
+
 def shop_key(party: Party) -> str | None:
     """The merchant whose profile says what was bought, if it was a purchase."""
     return (party.key or None) if party.is_purchase else None
 
 
-async def _decide_all(
+async def decide_all(
     db: AsyncSession, transactions: Collection[Transaction], user_id: uuid.UUID
 ) -> tuple[list[str | None], list[_Decision | None]]:
     """The shop and the category of each one, without changing them."""
@@ -277,7 +377,7 @@ async def categorize_batch(
     """
     if not transactions:
         return transactions
-    shops, decisions = await _decide_all(db, transactions, user_id)
+    shops, decisions = await decide_all(db, transactions, user_id)
     for transaction, shop, decision in zip(transactions, shops, decisions, strict=True):
         transaction.merchant_key = shop
         if decision is None:
@@ -322,11 +422,14 @@ async def correct_category(
     user_id: uuid.UUID,
     transaction_id: uuid.UUID,
     new_category_id: uuid.UUID,
+    *,
+    apply_to_similar: bool | None = None,
 ) -> tuple[Transaction, int]:
     """Correct a movement and the others of its merchant, also the next ones.
 
-    Returns how many others changed. Raises ValueError if the transaction or the
-    category is not the user's.
+    ``apply_to_similar`` is what the user chose. Without it, only the others of a shop
+    follow: see ``scope_of``. Returns how many others changed. Raises ValueError if the
+    transaction or the category is not the user's.
     """
     await lock_corrections(db, user_id)
     transaction = await db.scalar(
@@ -336,16 +439,15 @@ async def correct_category(
     )
     if transaction is None:
         raise ValueError(f"Transaction {transaction_id} not found")
-    category_id = await db.scalar(
-        select(Category.id).where(
-            Category.id == new_category_id,
-            or_(Category.user_id.is_(None), Category.user_id == user_id),
-        )
+    category = await find_category(
+        db, user_id, new_category_id, current_id=transaction.category_id
     )
-    if category_id is None:
+    if category is None:
         raise ValueError(f"Category {new_category_id} not found")
 
-    also_updated = await _correct(db, user_id, [(transaction, category_id)])
+    also_updated = await _correct(
+        db, user_id, [(transaction, category)], apply_to_similar
+    )
 
     logger.info(
         "Category corrected: tx=%s -> category=%s (%d additional updated)",
@@ -361,7 +463,9 @@ async def accept_suggestions(
 ) -> dict[str, int]:
     """Accept the category that the user saw as a suggestion for each movement.
 
-    Meanwhile it may have changed, or the user may have decided it somewhere else.
+    Meanwhile it may have changed, or the user may have decided it somewhere else. The
+    others of its merchant only follow if one movement is enough to tell: here nobody
+    was asked about it.
     """
     await lock_corrections(db, user_id)
     transactions = await db.scalars(
@@ -370,14 +474,26 @@ async def accept_suggestions(
             Transaction.id.in_(seen),
             Transaction.user_id == user_id,
             not_by_hand(),
+            ~is_transfer(),
         )
         .order_by(Transaction.id)
         .with_for_update()
     )
+    categories = {
+        category.id: category
+        for category in await db.scalars(
+            select(Category).where(
+                Category.id.in_(set(seen.values())),
+                or_(Category.user_id.is_(None), Category.user_id == user_id),
+            )
+        )
+        if category.selectable
+    }
     choices = [
-        (transaction, seen[transaction.id])
+        (transaction, categories[seen[transaction.id]])
         for transaction in transactions
         if transaction.suggested_category_id == seen[transaction.id]
+        and seen[transaction.id] in categories
     ]
     also_updated = await _correct(db, user_id, choices)
     return {
@@ -390,28 +506,33 @@ async def accept_suggestions(
 async def _correct(
     db: AsyncSession,
     user_id: uuid.UUID,
-    choices: Sequence[tuple[Transaction, uuid.UUID]],
+    choices: Sequence[tuple[Transaction, Category]],
+    apply_to_similar: bool | None = None,
 ) -> int:
     """Do what the user says of some movements, and learn it for the others.
 
     First everything that the user said, and then what follows from all of it together:
     that way no choice changes another one. Returns how many others changed.
     """
-    types = {
-        id_: kind
-        for id_, kind in await db.execute(
-            select(Category.id, Category.type).where(
-                Category.id.in_({category_id for _, category_id in choices})
+    in_transfer = set(
+        await db.scalars(
+            select(Transaction.id).where(
+                Transaction.id.in_([transaction.id for transaction, _ in choices]),
+                is_transfer(),
             )
         )
-    }
+    )
     said: dict[_Taught, dict[uuid.UUID, uuid.UUID]] = defaultdict(dict)
-    for transaction, category_id in choices:
+    for transaction, category in choices:
+        category_id = category.id
         party = read_merchant(transaction)
         is_income = transaction.amount > 0
+        scope = scope_of(party, in_transfer=transaction.id in in_transfer)
         # A refund can go to a category of expenses, but only that one: Wallo does not
         # give those categories to what comes in.
-        teaches = party.key and is_income == (types[category_id] == "income")
+        teaches = is_income == (category.type == "income") and _is_for_all(
+            scope, category, apply_to_similar
+        )
         db.add(
             CategoryCorrection(
                 user_id=user_id,
@@ -615,7 +736,7 @@ async def follow_what_was_taught(
 
     Take ``lock_corrections`` before reading them.
     """
-    _, decisions = await _decide_all(db, transactions, user_id)
+    _, decisions = await decide_all(db, transactions, user_id)
     to_change: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
     for transaction, decision in zip(transactions, decisions, strict=True):
         if decision and decision.method == "merchant_map":
@@ -633,12 +754,18 @@ async def _load_chain_mates(
     """The merchants of the same chain as each one, itself included."""
     brands = select(Merchant.brand).where(Merchant.key.in_(merchants))
     chains: dict[_Chain, set[str]] = defaultdict(set)
-    for key, brand, sells in await db.execute(
-        select(Merchant.key, Merchant.brand, Merchant.category_id).where(
-            Merchant.brand.in_(brands)
+    for key, brand, category_id, category, version in await db.execute(
+        select(
+            Merchant.key,
+            Merchant.brand,
+            Merchant.category_id,
+            Category.name,
+            Merchant.prompt_version,
         )
+        .outerjoin(Category, Category.id == Merchant.category_id)
+        .where(Merchant.brand.in_(brands))
     ):
-        if chain := _chain_of(brand, sells):
+        if chain := _chain_of(brand, category_id, category, version):
             chains[chain].add(key)
     return {key: mates for mates in chains.values() for key in mates & merchants}
 
@@ -710,32 +837,42 @@ async def create_custom_category(
 
 _BROKER = re.compile(r"\b(?:INTERACTIVE\s+BROKERS|IBKR)\b")
 _PAYROLL = re.compile(r"\b(?:NOMINA|SALARIO)\b")
+# Only in the description: they are also in the name of some companies.
+_PAYROLL_IN_ENGLISH = re.compile(r"\b(?:SALARY|PAYROLL|WAGES)\b")
 _REFUND = re.compile(
     r"\b(?:DEVOLUCION|REEMBOLSO|RETROCESION|BONIFICACION|LIQUIDACION)\b"
 )
 
 
-def _income_category(text: str, party: Party) -> str | None:
+def _income_category(item: _Item, party: Party) -> str | None:
+    text = item.text
     if _BROKER.search(text):
         return "Retirada de inversión"
     if party.type == "payroll" or _PAYROLL.search(text):
         return "Nómina"
     if party.type in ("refund", "card") or _REFUND.search(text):
         return "Devoluciones"
+    if _PAYROLL_IN_ENGLISH.search(fold(item.description)):
+        return "Nómina"
     if party.type in ("transfer", "person") or "TRANSFERENCIA" in text.split():
         return "Transferencias recibidas"
     return None
 
 
-def _expense_category(text: str, party: Party) -> str | None:
+def _expense_category(item: _Item, party: Party) -> str | None:
     """For what is neither a card payment nor a direct debit."""
     if party.type in ("transfer", "person"):
-        if _BROKER.search(text):
+        if _BROKER.search(item.text):
             return "Inversión"
+        if reason := match_reason(find_reason(item.description)):
+            return reason
         # A company sells something, but the transfer does not say what.
         return "Pagos a personas" if party.is_person else None
-    if party.type in ("cash", "fee", "interest"):
-        return "Otros gastos"
+    if party.type == "fee":
+        return "Comisiones bancarias"
+    # The code of a deposit is also of cash, but that money does not go out.
+    if party.type == "cash" and "CDPT" not in (item.bank_code or "").upper():
+        return "Efectivo retirado"
     return None
 
 

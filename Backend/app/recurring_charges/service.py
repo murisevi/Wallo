@@ -13,12 +13,13 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
+from app.categories.service import find_category
 from app.core.logging_utils import mask_iban, opaque_ref
 from app.exchange_rates.models import ExchangeRate
 from app.exchange_rates.service import Rates, load_rates
@@ -752,6 +753,7 @@ def _to_response(
     resp = RecurringChargeResponse.model_validate(rc)
     if category is not None:
         resp.category_name = category.name
+        resp.category_display_name = category.display_name
         resp.category_icon = category.icon
     if rates is not None:
         conv = rates.convert(rc.amount, rc.currency, today, user_currency)
@@ -1115,17 +1117,14 @@ async def payments_of_month(
 
 
 async def _validate_category_ownership(
-    db: AsyncSession, user_id: uuid.UUID, category_id: uuid.UUID | None
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    category_id: uuid.UUID | None,
+    current_id: uuid.UUID | None = None,
 ) -> None:
     if category_id is None:
         return
-    cat = await db.scalar(
-        select(Category.id).where(
-            Category.id == category_id,
-            or_(Category.user_id.is_(None), Category.user_id == user_id),
-        )
-    )
-    if cat is None:
+    if await find_category(db, user_id, category_id, current_id=current_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Category not found"
         )
@@ -1395,7 +1394,9 @@ async def update_charge(
     fields = data.model_fields_set
 
     if "category_id" in fields:
-        await _validate_category_ownership(db, user_id, data.category_id)
+        await _validate_category_ownership(
+            db, user_id, data.category_id, rc.category_id
+        )
     if "account_id" in fields:
         await _validate_account_ownership(db, user_id, data.account_id)
 

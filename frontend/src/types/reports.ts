@@ -13,7 +13,10 @@ export type PeriodEnum = 'month' | 'quarter' | 'year' | 'week';
 export type ViewPeriod = 'month' | 'quarter' | 'year';
 
 export interface CategorySpending {
+  /** Null for the movements without a category. Two can have the same name. */
+  category_id: string | null;
   name: string;
+  display_name: string;
   /** Decimal serialised as string */
   amount: string;
   percentage: number;
@@ -44,10 +47,16 @@ export interface CashflowItem {
   amount: string;
 }
 
+export interface CashflowExpense extends CashflowItem {
+  /** Null for the movements without a category. Two can have the same name. */
+  category_id: string | null;
+  color: string;
+}
+
 /** Income by payer and expenses by category, each with the largest first. */
 export interface CashflowResponse {
   income: CashflowItem[];
-  expenses: CashflowItem[];
+  expenses: CashflowExpense[];
 }
 
 export interface BalanceEvolutionPoint {

@@ -1,0 +1,236 @@
+'use client';
+
+import { useEffect, useId, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useSetTransactionCategory } from '@/hooks/useTransactions';
+import { selectableCategories } from '@/lib/categories';
+import { followsByDefault, onlyThisReason } from '@/lib/category-scope';
+import { formatDate } from '@/lib/format';
+import type { Category, CorrectionScope } from '@/types/categories';
+import { CategoryPicker } from './CategoryPicker';
+
+/** What the user is choosing a category for: a movement, or a shop in all of them. */
+export interface CategoryTarget {
+  transactionId: string;
+  title: string;
+  isIncome: boolean;
+  scope: CorrectionScope;
+  categoryId: string | null;
+  suggestedId: string | null;
+  /** To tell the movement apart, when only the name of its shop was in sight. */
+  movement?: { date: string; amount: string; currency: string };
+  /** From the list of shops, where a gap or an income make no sense. */
+  isShop?: boolean;
+}
+
+interface CategoryDialogProps {
+  target: CategoryTarget;
+  categories: Category[];
+  onClose: () => void;
+  onSaved: (changed: number) => void;
+}
+
+export function CategoryDialog({ target, categories, onClose, onSaved }: CategoryDialogProps) {
+  const { sentence } = useAmountText();
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { categoryId, suggestedId, isIncome, isShop = false } = target;
+  const current = categoryId ?? undefined;
+  // Undefined until there is something to save: null is choosing to leave the gap.
+  const [selected, setSelected] = useState<string | null | undefined>(
+    current ?? suggestedId ?? undefined,
+  );
+  // What the user says of the others. Until then, it depends on the category.
+  const [saidFollow, setSaidFollow] = useState<boolean | null>(null);
+  const mutation = useSetTransactionCategory();
+
+  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  const close = () => dialogRef.current?.close();
+
+  const offered = selectableCategories(categories, categoryId);
+  const chosen = offered.find((each) => each.id === selected) ?? null;
+  const ownType = isIncome ? 'income' : 'expense';
+  const [showsOther, setShowsOther] = useState(chosen !== null && chosen.type !== ownType);
+  const listed = offered.filter((each) => (each.type === ownType) !== showsOther);
+
+  const onlyThisBecause = onlyThisReason(target, chosen);
+  const follows = !onlyThisBecause && (saidFollow ?? followsByDefault(target, chosen));
+
+  function handleSave() {
+    if (selected === undefined) return;
+    mutation.mutate(
+      { transactionId: target.transactionId, categoryId: selected, onlyThis: !follows },
+      {
+        onSuccess: (changed) => {
+          onSaved(changed);
+          close();
+        },
+      },
+    );
+  }
+
+  function handleOther() {
+    setShowsOther(!showsOther);
+    // What was chosen in the other list would be saved without seeing it.
+    setSelected(current);
+  }
+
+  const forAll = (
+    <ScopeOption
+      key="all"
+      checked={follows}
+      onSelect={() => setSaidFollow(true)}
+      label={
+        target.scope === 'merchant_default'
+          ? 'Todos los de este comercio'
+          : 'Todos los de este comercio o persona'
+      }
+      hint="También los anteriores que no hayas corregido, los próximos y, si es una cadena, sus otras tiendas."
+    />
+  );
+  const forThis = (
+    <ScopeOption
+      key="this"
+      checked={!follows}
+      onSelect={() => setSaidFollow(false)}
+      label="Solo este movimiento"
+      hint="Los demás siguen igual."
+    />
+  );
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === dialogRef.current) close();
+      }}
+      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+    >
+      <div className="p-4 sm:p-6">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2
+              id={titleId}
+              className="text-xs font-bold uppercase tracking-widest text-[#5d605f]"
+            >
+              {isShop ? 'Elegir categoría' : 'Editar categoría'}
+            </h2>
+            <p className="mt-0.5 truncate text-sm font-semibold text-[#303333]">
+              {sentence(target.title)}
+            </p>
+            {target.movement && (
+              <p className="text-xs text-[#5d605f]">
+                {formatDate(new Date(`${target.movement.date}T00:00:00`), {
+                  day: 'numeric',
+                  month: 'long',
+                  year: 'numeric',
+                })}
+                {' · '}
+                <Amount value={target.movement.amount} currency={target.movement.currency} />
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Cerrar"
+            className="rounded-lg p-1 text-[#5d605f] transition-colors hover:bg-[#f3f4f3] hover:text-[#303333]"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        <CategoryPicker
+          key={String(showsOther)}
+          categories={listed}
+          value={selected}
+          onChange={setSelected}
+          suggestedId={suggestedId}
+          allowNone={!isShop}
+        />
+        {!isShop && (
+          <button
+            type="button"
+            onClick={handleOther}
+            className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline"
+          >
+            {isIncome
+              ? showsOther
+                ? 'No es una devolución'
+                : 'Me devuelven un gasto'
+              : showsOther
+                ? 'Ver las categorías de gastos'
+                : 'Ver las categorías de ingresos'}
+          </button>
+        )}
+
+        {selected === undefined ? null : onlyThisBecause ? (
+          <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
+        ) : (
+          <fieldset className="mt-3 space-y-0.5">
+            <legend className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+              Aplicar a
+            </legend>
+            {target.scope === 'merchant_default' ? [forAll, forThis] : [forThis, forAll]}
+          </fieldset>
+        )}
+
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            onClick={close}
+            className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={mutation.isPending || selected === undefined}
+            className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
+          >
+            {mutation.isPending ? 'Guardando…' : 'Guardar'}
+          </button>
+        </div>
+        {mutation.isError && (
+          <p role="alert" className="mt-2 text-center text-xs text-red-600">
+            {mutation.error.message}
+          </p>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
+interface ScopeOptionProps {
+  checked: boolean;
+  onSelect: () => void;
+  label: string;
+  hint: string;
+}
+
+function ScopeOption({ checked, onSelect, label, hint }: ScopeOptionProps) {
+  return (
+    <label className="flex cursor-pointer items-start gap-2.5 rounded-xl px-2 py-1.5 hover:bg-[#f3f4f3]">
+      <input
+        type="radio"
+        name="category-scope"
+        checked={checked}
+        onChange={onSelect}
+        className="mt-0.5 accent-[#0060ad]"
+      />
+      <span>
+        <span className="block text-sm font-medium text-[#303333]">{label}</span>
+        <span className="block text-xs text-[#5d605f]">{hint}</span>
+      </span>
+    </label>
+  );
+}

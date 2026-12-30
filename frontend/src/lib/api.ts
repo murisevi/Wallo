@@ -368,14 +368,14 @@ export const categoryApi = {
     return api.post<Category>('/categories/', data);
   },
 
-  /** Correct a movement and teach it for all those of the same merchant. */
-  correctTransactionCategory(
+  /** Correct a movement and all those of the same merchant, because the user says so. */
+  correctMerchantCategory(
     transactionId: string,
     categoryId: string,
   ): Promise<CategoryCorrectionResponse> {
     return api.patch<CategoryCorrectionResponse>(
       `/categories/transactions/${transactionId}/category`,
-      { category_id: categoryId },
+      { category_id: categoryId, apply_to_similar: true },
     );
   },
 

@@ -1,12 +1,34 @@
 // Category domain TypeScript interfaces — mirrors backend app/categories/schemas.py
 
+/**
+ * What a correction does with the other movements of the same merchant.
+ * - `single_only`: nothing, and it cannot.
+ * - `single_default`: nothing, unless the user asks for it.
+ * - `merchant_default`: they follow, unless the user says no.
+ */
+export type CorrectionScope = 'single_only' | 'single_default' | 'merchant_default';
+
+/** What is optional may be missing while a former version of the server is running. */
 export interface Category {
   id: string;
+  /** The internal one. To show it, see `categoryLabel`. */
   name: string;
+  display_name?: string;
   icon: string;
   color: string;
   type: 'expense' | 'income';
   is_custom: boolean;
+  /** What goes there, with examples. Empty for the ones of the user. */
+  description?: string;
+  /** Other words to find it. */
+  aliases?: string[];
+  /** Its place among the usual ones, or null if it goes with the rest. */
+  quick_order?: number | null;
+  /** False for the former ones: some movements still have them. */
+  selectable?: boolean;
+  budgetable?: boolean;
+  /** The reason of one purchase, which its shop does not tell. */
+  is_one_off?: boolean;
 }
 
 /** Mirrors TransactionResponse with categorization fields populated. */
@@ -62,11 +84,18 @@ export interface CategoryCorrectionResponse {
   also_updated: number;
 }
 
-/** A shop without a category. Correcting its movement settles all the others. */
+/** A shop without a category, by the last of its movements without one. */
 export interface UnconfirmedMerchant {
   transaction_id: string;
+  /** ISO 8601 date string */
+  date?: string;
+  /** Decimal serialised as string — signed */
+  amount?: string;
+  currency?: string;
   name: string;
+  /** Those without a category. A correction can also reach some that have one. */
   movements: number;
+  correction_scope?: CorrectionScope;
   suggested_category: Category | null;
 }
 

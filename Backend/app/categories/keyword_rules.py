@@ -14,7 +14,7 @@ import re
 
 # ── Keyword rule table ─────────────────────────────────────────────────────────
 # Keys: uppercase keyword that appears in cleaned descriptions.
-# Values: exact category name from seed.py DEFAULT_CATEGORIES.
+# Values: the internal name of a category of catalog.py.
 # Listed longest-first within each group — the sort at module load handles order.
 
 KEYWORD_RULES: dict[str, str] = {
@@ -79,17 +79,35 @@ KEYWORD_RULES: dict[str, str] = {
     "AUTOLAVADO": "Transporte",
     "PARKING": "Transporte",
     "PEAJE": "Transporte",
-    "ESTANCO": "Otros gastos",
 
     # ── Vivienda ──────────────────────────────────────────────────────────────
-    "FERRETERIA": "Vivienda",
-    "FONTANERO": "Vivienda",
-    "ELECTRICISTA": "Vivienda",
-    "CARPINTERO": "Vivienda",
-    "REFORMAS": "Vivienda",
-    "PINTOR": "Vivienda",
-    "CERRAJERO": "Vivienda",
     "COMUNIDAD": "Vivienda",    # "CUOTA COMUNIDAD VECINOS"
+
+    # ── Muebles y hogar ───────────────────────────────────────────────────────
+    "FERRETERIA": "Muebles y hogar",
+    "FONTANERO": "Muebles y hogar",
+    "ELECTRICISTA": "Muebles y hogar",
+    "CARPINTERO": "Muebles y hogar",
+    "REFORMAS": "Muebles y hogar",
+    "PINTOR": "Muebles y hogar",
+    "CERRAJERO": "Muebles y hogar",
+    "ELECTRODOMESTICOS": "Muebles y hogar",
+    "MUEBLES": "Muebles y hogar",
+
+    # ── Cuidado personal ──────────────────────────────────────────────────────
+    "PELUQUERIA": "Cuidado personal",    # "PELUQUERIA CANINA" is longer, so it wins
+    "PERFUMERIA": "Cuidado personal",
+    "BARBERSHOP": "Cuidado personal",
+    "BARBERIA": "Cuidado personal",
+    "ESTETICA": "Cuidado personal",
+    "COIFFEUR": "Cuidado personal",
+    "FRISEUR": "Cuidado personal",
+    "FRISOR": "Cuidado personal",
+
+    # ── Seguros ───────────────────────────────────────────────────────────────
+    "ASEGURADORA": "Seguros",
+    "SEGUROS": "Seguros",
+    "POLIZA": "Seguros",
 
     # ── Educación ─────────────────────────────────────────────────────────────
     "AUTOESCUELA": "Educación",
@@ -108,7 +126,6 @@ KEYWORD_RULES: dict[str, str] = {
     "ESPECTACULO": "Ocio",
     "CONCIERTO": "Ocio",
     "GIMNASIO": "Ocio",
-    "DISCOTECA": "Ocio",
     "LOTERIA": "Ocio",
     "JUEGOS": "Ocio",
     "FERIA": "Ocio",
@@ -121,11 +138,11 @@ KEYWORD_RULES: dict[str, str] = {
 SUGGESTION_KEYWORD_RULES: dict[str, str] = {
     "EVENTOS": "Ocio",
     "CASETA": "Ocio",
-    "VIVEROS": "Vivienda",
-    "VIVERO": "Vivienda",
-    "TIENDA": "Otros gastos",
+    "DISCOTECA": "Ocio",    # Or what was drunk there
+    "VIVEROS": "Muebles y hogar",
+    "VIVERO": "Muebles y hogar",
     "BAR": "Restaurantes y Bares",
-    "SERVICIOS": "Otros gastos",
+    "ESTANCO": "Otros gastos",
 }
 
 # Pre-sort keys by descending length once at module load — longest wins.
@@ -169,3 +186,41 @@ def match_keyword_rule(
         if _word_match(text, keyword):
             return SUGGESTION_KEYWORD_RULES[keyword], 0.62
     return None
+
+
+# ── Why somebody sent money ───────────────────────────────────────────────────
+
+# They add nothing to the reason: "mi parte de la cena del viernes".
+_FILLER: frozenset[str] = frozenset(
+    "A AL ANOCHE AYER BIZUM CON CUOTA DE DEL EL EN EUR EURO EUROS HOY LA LAS LO LOS MES"
+    " MI MIS MITAD PAGO PARTE POR PARA SU TU UN UNA Y"
+    " LUNES MARTES MIERCOLES JUEVES VIERNES SABADO DOMINGO"
+    " ENERO FEBRERO MARZO ABRIL MAYO JUNIO JULIO AGOSTO SEPTIEMBRE OCTUBRE NOVIEMBRE"
+    " DICIEMBRE MY FOR THE OF AND LAST NIGHT".split()
+)
+# Left out on purpose: "comida" and "compra" can be of a shop or of a restaurant,
+# "agua" and "gas" can be a drink or a bill, and a present does not say what it is.
+_REASONS: dict[str, str] = {
+    word: category
+    for category, words in {
+        "Restaurantes y Bares": "ALMUERZO BIRRAS CAFE CAFES CENA CENAS CENITA CERVEZA"
+        " CERVEZAS COPAS DESAYUNO RESTAURANTE TAPAS BREAKFAST DINNER LUNCH",
+        "Vivienda": "ALQUILER HIPOTECA RENT",
+        "Suministros": "INTERNET LUZ WIFI",
+        "Transporte": "BUS GASOLINA PARKING PEAJE PEAJES TAXI TREN",
+        "Ocio": "CINE CONCIERTO ENTRADAS GIMNASIO PADEL",
+        "Viajes": "HOTEL VUELO VUELOS",
+    }.items()
+    for word in words.split()
+}
+
+
+def match_reason(reason: str) -> str | None:
+    """The category of what somebody wrote when sending money, if all of it is clear.
+
+    It is free text, with names of people and shops. So a single word that is not in
+    these lists, or two that disagree, and it says nothing.
+    """
+    words = [word for word in re.findall(r"\w+", reason) if not word.isdigit()]
+    meant = {_REASONS.get(word) for word in words if word not in _FILLER}
+    return meant.pop() if len(meant) == 1 else None

@@ -72,7 +72,9 @@ export interface RecurringCharge {
   installment_start_date: string | null;
   contract_end_date: string | null;
   category_id: string | null;
+  /** The internal name. What the user reads is `category_display_name`. */
   category_name: string | null;
+  category_display_name?: string | null;
   category_icon: string | null;
   account_id: string | null;
   notes: string | null;

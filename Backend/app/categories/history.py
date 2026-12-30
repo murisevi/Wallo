@@ -5,7 +5,11 @@ Run from Backend/. Without options it only shows what would change:
     python -m app.categories.history [--preview | --apply | --undo NUMBER]
 
 It covers the booked movements of the connected accounts, except for the transfers and
-what the user decided. Everything it changes is saved first, so that it can be undone.
+what the user decided. No movement loses the category that it has: if Wallo would not
+give one now, it stays. Everything it changes is saved first, so that it can be undone.
+
+This decides for all users at once, and again when it applies. To apply exactly what
+somebody has looked at, for one user, see app.categories.lot.
 """
 
 from __future__ import annotations
@@ -38,7 +42,6 @@ from app.categories.merchant_profiles import (
     question_about,
 )
 from app.categories.models import Category, CategoryRun, CategoryRunChange, Merchant
-from app.categories.seed import NON_SPENDING_CATEGORIES
 from app.categories.service import (
     QUERY_SIZE,
     categorize_batch,
@@ -82,6 +85,8 @@ class _Movement:
     euros: Decimal | None
     # What can be asked about its shop, if its category depends on that.
     question: Question | None
+    # Wallo would not give a category now, so it keeps the one that it has.
+    is_kept: bool
 
     @property
     def new_category(self) -> bool:
@@ -97,7 +102,7 @@ class _Row:
     holder: tuple[str | None, ...]
 
 
-async def _load(
+async def load_rows(
     db: AsyncSession, user_id: uuid.UUID, *, lock: bool = False
 ) -> list[_Row]:
     """The movements of the history, with their account and their amount in euros."""
@@ -195,7 +200,7 @@ async def _ask(sessions: Sessions, model: Model, shops: Collection[str]) -> None
     await ask_pending(sessions, model, find)
 
 
-def _is_decided(movement: Transaction) -> bool:
+def is_decided(movement: Transaction) -> bool:
     """By the user: that movement, or its merchant."""
     return movement.is_manually_corrected or movement.categorization_method in (
         "manual",
@@ -207,11 +212,17 @@ async def _decide_again(
     db: AsyncSession, user_id: uuid.UUID, *, lock: bool = False
 ) -> list[_Movement]:
     """Change the movements of a user, without saving them."""
-    rows = await _load(db, user_id, lock=lock)
+    rows = await load_rows(db, user_id, lock=lock)
     before = [_state(row.movement) for row in rows]
     await categorize_batch(
-        db, [row.movement for row in rows if not _is_decided(row.movement)], user_id
+        db, [row.movement for row in rows if not is_decided(row.movement)], user_id
     )
+    kept = set()
+    for row, state in zip(rows, before, strict=True):
+        if row.movement.category_id is None and state["category_id"] is not None:
+            kept.add(row.movement.id)
+            for name in set(RESTORED) - {"merchant_key"}:
+                setattr(row.movement, name, state[name])
     shops = await read_merchants([row.movement for row in rows])
     return [
         _Movement(
@@ -222,9 +233,10 @@ async def _decide_again(
             euros=row.euros,
             question=(
                 None
-                if _is_decided(row.movement)
+                if is_decided(row.movement)
                 else question_about(row.movement, shop, row.holder)
             ),
+            is_kept=row.movement.id in kept,
         )
         for row, state, shop in zip(rows, before, shops, strict=True)
     ]
@@ -277,7 +289,7 @@ async def apply(
             )
             for movement in changed
         )
-        await _commit(db, redis, {movement.now.user_id for movement in changed})
+        await commit_for(db, redis, {movement.now.user_id for movement in changed})
     print(
         f"\nCambian de categoría {sum(each.new_category for each in changed)} "
         "movimientos. Para deshacerlo:"
@@ -332,7 +344,7 @@ async def undo(sessions: Sessions, number: int, redis: Any | None = None) -> Non
             for name, value in before.items():
                 setattr(movement, name, value)
         run.undone_at = datetime.now(timezone.utc)
-        await _commit(db, redis, user_ids)
+        await commit_for(db, redis, user_ids)
     print(f"Movimientos devueltos: {len(rows) - kept}")
     print(f"Se quedan como dijo el usuario después: {kept}")
 
@@ -348,7 +360,7 @@ def _was_decided_later(movement: Transaction, old: CategoryRunChange) -> bool:
     )
 
 
-async def _commit(
+async def commit_for(
     db: AsyncSession, redis: Any | None, user_ids: Collection[uuid.UUID]
 ) -> None:
     await db.commit()  # Also if the users are gone
@@ -359,11 +371,17 @@ async def _commit(
 # ── What it shows ─────────────────────────────────────────────────────────────
 
 
-async def _load_names(db: AsyncSession) -> dict[uuid.UUID | None, str]:
-    names: dict[uuid.UUID | None, str] = {None: _NO_CATEGORY}
-    for id_, name in await db.execute(select(Category.id, Category.name)):
-        names[id_] = name
-    return names
+class _Names(dict[uuid.UUID | None, str]):
+    """How each category is called, and which ones the reports leave out."""
+
+    def __init__(self, categories: Collection[Category]) -> None:
+        super().__init__({category.id: category.name for category in categories})
+        self[None] = _NO_CATEGORY
+        self.special = {category.id for category in categories if category.is_special}
+
+
+async def _load_names(db: AsyncSession) -> _Names:
+    return _Names((await db.scalars(select(Category))).all())
 
 
 class _Total:
@@ -389,9 +407,7 @@ def _show_table(
         print(f"  {label:<36}" + "".join(str(total) for total in totals))
 
 
-def _show_totals(
-    movements: Sequence[_Movement], names: dict[uuid.UUID | None, str]
-) -> None:
+def _show_totals(movements: Sequence[_Movement], names: _Names) -> None:
     def expenses_by(label: Callable[[_Movement], str]) -> dict[str, list[_Total]]:
         rows: dict[str, list[_Total]] = defaultdict(lambda: [_Total() for _ in "123"])
         for movement in movements:
@@ -427,13 +443,11 @@ def _show_totals(
             print(f"  {account:<36}{len(amounts):>7} {sum(amounts):>12.2f} {currency}")
 
 
-def _show_spending(
-    movements: Sequence[_Movement], names: dict[uuid.UUID | None, str]
-) -> None:
+def _show_spending(movements: Sequence[_Movement], names: _Names) -> None:
     """What the reports add up, which leave some categories out."""
 
     def counts(category_id: uuid.UUID | None) -> bool:
-        return names[category_id] not in NON_SPENDING_CATEGORIES
+        return category_id not in names.special
 
     months: dict[str, list[_Total]] = defaultdict(lambda: [_Total(), _Total()])
     moved: dict[str, _Total] = defaultdict(_Total)
@@ -455,16 +469,21 @@ def _show_spending(
             print(f"  {label:<62}{total}")
 
 
-def _show_replaced(
-    movements: Sequence[_Movement], names: dict[uuid.UUID | None, str]
-) -> None:
-    """The categories that become another one, or none, for each merchant."""
+def _show_replaced(movements: Sequence[_Movement], names: _Names) -> None:
+    """The categories that become another one, for each merchant."""
+    kept: dict[str, _Total] = defaultdict(_Total)
     replaced: dict[str, dict[str, _Total]] = defaultdict(lambda: defaultdict(_Total))
     for movement in movements:
         before = movement.before["category_id"]
         if before is not None and movement.new_category:
             change = f"{names[before]} → {names[movement.now.category_id]}"
             replaced[change][movement.merchant].add(movement)
+        if movement.is_kept:
+            kept[names[before]].add(movement)
+    if kept:
+        print("\nWallo ya no sabría su categoría, así que conservan la que tienen:")
+        for name, total in sorted(kept.items()):
+            print(f"  {name:<32}{total}")
     print("\nCambian de categoría:")
     for change, merchants in sorted(replaced.items()):
         print(f"  {change}")

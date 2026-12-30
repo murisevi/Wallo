@@ -11,7 +11,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import (
     ColumnElement,
@@ -26,13 +26,13 @@ from sqlalchemy import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
-from app.budgets.models import Category
-from app.categories.seed import NON_SPENDING_CATEGORIES
+from app.categories.models import Category
 from app.core.csv_utils import sanitize_csv_cell
 from app.exchange_rates.service import converted, load_rates
 from app.reports.schemas import (
     BalanceEvolutionPoint,
     BalanceEvolutionResponse,
+    CashflowExpense,
     CashflowItem,
     CashflowResponse,
     CategorySpending,
@@ -52,6 +52,9 @@ from app.transfers.models import Transfer
 from app.transfers.savings import load_savings
 from app.transfers.service import is_transfer
 
+# What the amounts are added up by: a category, or none, or who paid.
+Group = TypeVar("Group", str, Category | None)
+
 # Reports are in euros. Movements in other currencies use the rate of their day.
 _IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date)
 
@@ -59,75 +62,8 @@ _IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date
 # Constants
 # ---------------------------------------------------------------------------
 
-CATEGORY_COLORS: dict[str, str] = {
-    # ── Gastos (seeded colours) ──────────────────────────────────────────
-    "alimentación": "#22C55E",
-    "alimentacion": "#22C55E",
-    "restaurantes y bares": "#F97316",
-    "restaurantes": "#F97316",
-    "transporte": "#3B82F6",
-    "vivienda": "#8B5CF6",
-    "suministros": "#EAB308",
-    "salud": "#EF4444",
-    "ocio": "#EC4899",
-    "ropa": "#A855F7",
-    "educación": "#06B6D4",
-    "educacion": "#06B6D4",
-    "suscripciones": "#F59E0B",
-    "seguros": "#64748B",
-    "mascotas": "#D946EF",
-    "regalos": "#F43F5E",
-    "inversión": "#0F766E",
-    "inversion": "#0F766E",
-    "retirada de inversión": "#0F766E",
-    "otros gastos": "#6B7280",
-    # ── Common variants / aliases ────────────────────────────────────────
-    "supermercado": "#22C55E",
-    "tecnología": "#2980B9",
-    "tecnologia": "#2980B9",
-    "viajes": "#0EA5E9",
-    "gimnasio": "#D35400",
-    "ocio y cenas": "#E74C3C",
-    "ocio y entretenimiento": "#EC4899",
-    # ── Ingresos ────────────────────────────────────────────────────────
-    "nómina": "#10B981",
-    "nomina": "#10B981",
-    "salario": "#10B981",
-    "freelance": "#14B8A6",
-    "transferencias recibidas": "#0EA5E9",
-    "devoluciones": "#84CC16",
-    "otros ingresos": "#6B7280",
-    "ingresos": "#27AE60",
-    # ── Fallback ─────────────────────────────────────────────────────────
-    "sin categoría": "#9CA3AF",
-    "sin categoria": "#9CA3AF",
-    "otros": "#9CA3AF",
-}
-
-# Distinct colour palette used as hash-based fallback for unknown categories
-_FALLBACK_PALETTE = [
-    "#F97316", "#22C55E", "#3B82F6", "#8B5CF6", "#EAB308",
-    "#EF4444", "#EC4899", "#A855F7", "#06B6D4", "#F59E0B",
-    "#D946EF", "#14B8A6", "#84CC16", "#F43F5E", "#0EA5E9",
-    "#FF6B6B", "#4ECDC4", "#45B7D1", "#96CEB4", "#FFEAA7",
-]
-
-INCOME_COLORS: dict[str, str] = {
-    "nómina": "#1A5632",
-    "nomina": "#1A5632",
-    "salario": "#1A5632",
-    "ingresos": "#27AE60",
-    "freelance": "#2ECC71",
-    "inversiones": "#F39C12",
-    "dividendos": "#E67E22",
-    "alquiler": "#8E44AD",
-    "transferencia": "#2471A3",
-    "reembolso": "#5DADE2",
-    "otros ingresos": "#95A5A6",
-}
-INCOME_DEFAULT_COLOR = "#27AE60"
-
 UNCATEGORIZED_LABEL = "Sin categoría"
+UNCATEGORIZED_COLOR = "#9CA3AF"
 
 MONTH_ABBR_ES = [
     "ENE", "FEB", "MAR", "ABR", "MAY", "JUN",
@@ -177,18 +113,12 @@ def _get_date_range(period: PeriodEnum, ref: date | None) -> tuple[date, date]:
     return start, end
 
 
-def _category_color(name: str) -> str:
-    """Return a deterministic colour for a category name, never plain gray."""
-    color = CATEGORY_COLORS.get(name.lower())
-    if color:
-        return color
-    # Hash-based fallback — consistent color per unknown name
-    idx = sum(ord(c) for c in name) % len(_FALLBACK_PALETTE)
-    return _FALLBACK_PALETTE[idx]
+def _label(category: Category | None) -> str:
+    return category.display_name if category else UNCATEGORIZED_LABEL
 
 
-def _income_category_color(name: str) -> str:
-    return INCOME_COLORS.get(name.lower(), INCOME_DEFAULT_COLOR)
+def _color(category: Category | None) -> str:
+    return category.color if category else UNCATEGORIZED_COLOR
 
 
 def _day_label(day: date) -> str:
@@ -258,13 +188,17 @@ class _BucketTotal:
     """
 
     bucket: int
-    category: str | None
+    category: Category | None
     account_id: uuid.UUID
     income: Decimal | None  # In euros, like the expenses
     expenses: Decimal | None
     settled: Decimal | None  # Net amount up to today, in the currency of the account
     first_income: date | None
     first_expense: date | None
+
+    @property
+    def is_special(self) -> bool:
+        return self.category is not None and self.category.is_special
 
 
 async def _load_totals(
@@ -295,7 +229,7 @@ async def _load_totals(
     stmt = _in_period(
         select(
             bucket,
-            Category.name,
+            Category,
             Transaction.account_id,
             func.sum(case((is_income, _IN_EUROS))),
             func.sum(case((is_expense, -_IN_EUROS))),
@@ -306,37 +240,52 @@ async def _load_totals(
         user_id,
         start,
         max(end, until or end),
-    ).group_by("bucket", Category.name, Transaction.account_id)
+    ).group_by("bucket", Category.id, Transaction.account_id)
     return [_BucketTotal(*row) for row in (await db.execute(stmt)).all()]
 
 
-def _sum_by_label(
-    items: Iterable[tuple[str, Decimal | None, date | None]],
-) -> dict[str, Decimal]:
-    """Add up (label, amount, first date), keeping the order of first appearance."""
-    totals: dict[str, Decimal] = defaultdict(Decimal)
+def _sum_by(
+    items: Iterable[tuple[Group, Decimal | None, date | None]],
+) -> dict[Group, Decimal]:
+    """Add up (group, amount, first date), keeping the order of first appearance.
+
+    A category is a group by itself, and not by its name: the user can create another
+    one that is called the same.
+    """
+    totals: dict[Group, Decimal] = defaultdict(Decimal)
+
+    def when(item: tuple[Group, Decimal, date]) -> tuple[date, str, str]:
+        group, _, first = item
+        if isinstance(group, str):
+            return first, group, ""
+        return first, _label(group), str(group and group.id)
+
     present = [
-        (first, label, amount)
-        for label, amount, first in items
+        (group, amount, first)
+        for group, amount, first in items
         if amount is not None and first is not None
     ]
-    for _, label, amount in sorted(present):
-        totals[label] += amount
+    for group, amount, _ in sorted(present, key=when):
+        totals[group] += amount
     return totals
 
 
 def _category_shares(
-    totals: dict[str, Decimal], total: Decimal, colors: dict[str, str]
+    totals: dict[Category | None, Decimal], total: Decimal
 ) -> list[CategorySpending]:
     """Largest first, with the percentage of the total each one represents."""
     return [
         CategorySpending(
-            name=name,
+            category_id=category.id if category else None,
+            name=category.name if category else UNCATEGORIZED_LABEL,
+            display_name=_label(category),
             amount=amount,
             percentage=round(float(amount / total * 100) if total else 0.0, 1),
-            color=colors[name],
+            color=_color(category),
         )
-        for name, amount in sorted(totals.items(), key=lambda x: x[1], reverse=True)
+        for category, amount in sorted(
+            totals.items(), key=lambda x: x[1], reverse=True
+        )
     ]
 
 
@@ -348,32 +297,30 @@ def _category_shares(
 def _build_spending(
     rows: Sequence[_BucketTotal], bucket_count: int
 ) -> SpendingByCategoryResponse:
-    totals = _sum_by_label(
-        (row.category or UNCATEGORIZED_LABEL, row.expenses, row.first_expense)
+    totals = _sum_by(
+        (row.category, row.expenses, row.first_expense)
         for row in rows
-        if row.bucket < bucket_count and row.category not in NON_SPENDING_CATEGORIES
+        if row.bucket < bucket_count and not row.is_special
     )
     total = sum(totals.values(), Decimal(0))
-    colors = {name: _category_color(name) for name in totals}
     return SpendingByCategoryResponse(
-        total_spending=total, categories=_category_shares(totals, total, colors)
+        total_spending=total, categories=_category_shares(totals, total)
     )
 
 
 def _build_income(
     rows: Sequence[_BucketTotal], bucket_count: int, start: date, end: date
 ) -> IncomeByCategoryResponse:
-    totals = _sum_by_label(
-        (row.category or "Ingresos", row.income, row.first_income)
+    totals = _sum_by(
+        (row.category, row.income, row.first_income)
         for row in rows
-        if row.bucket < bucket_count and row.category not in NON_SPENDING_CATEGORIES
+        if row.bucket < bucket_count and not row.is_special
     )
     total = sum(totals.values(), Decimal(0))
-    colors = {name: _income_category_color(name) for name in totals}
     return IncomeByCategoryResponse(
         period=f"{start.isoformat()} — {end.isoformat()}",
         total_income=total,
-        categories=_category_shares(totals, total, colors),
+        categories=_category_shares(totals, total),
     )
 
 
@@ -383,7 +330,7 @@ def _build_income_vs_expenses(
     income: dict[int, Decimal] = defaultdict(Decimal)
     expenses: dict[int, Decimal] = defaultdict(Decimal)
     for row in rows:
-        if row.category in NON_SPENDING_CATEGORIES:
+        if row.is_special:
             continue
         if row.income is not None:
             income[row.bucket] += row.income
@@ -630,7 +577,7 @@ async def _load_cashflow(
     user_id: uuid.UUID,
     period: PeriodEnum,
     ref_date: date | None,
-) -> tuple[dict[str, Decimal], dict[str, Decimal]]:
+) -> tuple[dict[str, Decimal], dict[Category | None, Decimal]]:
     """Return (income by payer, expenses by category) for the period.
 
     Both are empty when either side is, as there is no flow to draw.
@@ -638,17 +585,17 @@ async def _load_cashflow(
     start, end = _get_date_range(period, ref_date)
 
     async def grouped(
-        label: ColumnElement[Any], amount: ColumnElement[Any], sign: ColumnElement[bool]
-    ) -> list[tuple[str | None, Decimal | None, date]]:
+        group: Any, by: Any, amount: ColumnElement[Any], sign: ColumnElement[bool]
+    ) -> list[tuple[Any, Decimal | None, date]]:
         stmt = _in_period(
-            select(
-                label.label("label"), func.sum(amount), func.min(Transaction.date)
-            ).select_from(Transaction),
+            select(group, func.sum(amount), func.min(Transaction.date)).select_from(
+                Transaction
+            ),
             user_id,
             start,
             end,
         )
-        rows = await db.execute(stmt.where(sign, ~is_transfer()).group_by("label"))
+        rows = await db.execute(stmt.where(sign, ~is_transfer()).group_by(by))
         return [(name, total, first) for name, total, first in rows]
 
     # Prefer the counterparty's name, fall back to the description.
@@ -657,19 +604,18 @@ async def _load_cashflow(
         func.nullif(Transaction.debtor_name, ""),
         func.nullif(Transaction.description, ""),
         "Ingreso",
+    ).label("label")
+    income_rows = await grouped(payer, "label", _IN_EUROS, Transaction.amount > 0)
+    expense_rows = await grouped(
+        Category, Category.id, -_IN_EUROS, Transaction.amount < 0
     )
-    income_rows = await grouped(payer, _IN_EUROS, Transaction.amount > 0)
-    expense_rows = await grouped(Category.name, -_IN_EUROS, Transaction.amount < 0)
-    income = _sum_by_label(
+    income = _sum_by(
         # Truncate long labels for readability
         (name[:37] + "…" if len(name) > 40 else name, total, first)
         for name, total, first in income_rows
         if name is not None
     )
-    expenses = _sum_by_label(
-        (name or UNCATEGORIZED_LABEL, total, first)
-        for name, total, first in expense_rows
-    )
+    expenses = _sum_by(expense_rows)
     return (income, expenses) if income and expenses else ({}, {})
 
 
@@ -682,11 +628,25 @@ async def get_cashflow(
     """Totals for the cashflow diagram: who paid in and where it was spent."""
     income, expenses = await _load_cashflow(db, user_id, period, ref_date)
 
-    def items(totals: dict[str, Decimal]) -> list[CashflowItem]:
-        ranked = sorted(totals.items(), key=lambda x: x[1], reverse=True)
-        return [CashflowItem(label=label, amount=amount) for label, amount in ranked]
-
-    return CashflowResponse(income=items(income), expenses=items(expenses))
+    return CashflowResponse(
+        income=[
+            CashflowItem(label=label, amount=amount)
+            for label, amount in sorted(
+                income.items(), key=lambda x: x[1], reverse=True
+            )
+        ],
+        expenses=[
+            CashflowExpense(
+                label=_label(category),
+                amount=amount,
+                category_id=category.id if category else None,
+                color=_color(category),
+            )
+            for category, amount in sorted(
+                expenses.items(), key=lambda x: x[1], reverse=True
+            )
+        ],
+    )
 
 
 async def get_cashflow_sankey(
@@ -706,7 +666,13 @@ async def get_cashflow_sankey(
 
     total_expenses = sum(expenses.values(), Decimal(0))
     nodes = [SankeyNode(id=f"income_{name}", label=name) for name in income]
-    nodes += [SankeyNode(id=f"cat_{name}", label=name) for name in expenses]
+    ids = {
+        category: f"cat_{category.id if category else 'uncategorized'}"
+        for category in expenses
+    }
+    nodes += [
+        SankeyNode(id=id_, label=_label(category)) for category, id_ in ids.items()
+    ]
 
     # Link each income source to each expense category, proportionally.
     links: list[SankeyLink] = []
@@ -717,7 +683,7 @@ async def get_cashflow_sankey(
                 links.append(
                     SankeyLink(
                         source=f"income_{source}",
-                        target=f"cat_{category}",
+                        target=ids[category],
                         value=value.quantize(Decimal("0.01")),
                     )
                 )
@@ -739,7 +705,7 @@ async def export_transactions_csv(
             Transaction.description,
             Transaction.creditor_name,
             Transaction.debtor_name,
-            Category.name,
+            Category,
             BankAccount.iban,
             Transaction.amount,
             Transaction.currency,
@@ -772,7 +738,7 @@ async def export_transactions_csv(
             [
                 day.isoformat(),
                 sanitize_csv_cell(description or creditor or debtor or "—"),
-                sanitize_csv_cell(category or UNCATEGORIZED_LABEL),
+                sanitize_csv_cell(_label(category)),
                 sanitize_csv_cell(iban or "—"),
                 str(amount),
                 sanitize_csv_cell(currency),

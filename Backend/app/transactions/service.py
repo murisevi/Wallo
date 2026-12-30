@@ -18,8 +18,12 @@ from sqlalchemy.orm import aliased
 
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category, CategoryCorrection
-from app.categories.schemas import CategoryResponse
-from app.categories.service import categorize_batch, read_merchant
+from app.categories.service import (
+    categorize_batch,
+    find_category,
+    read_merchant,
+    scope_of,
+)
 from app.core.logging_utils import opaque_ref
 from app.exchange_rates.service import converted
 from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
@@ -102,15 +106,11 @@ def _transaction_response(
         ) = recurring_link
     resp.account_iban = iban
     resp.amount_eur = amount_eur
-    resp.has_merchant = bool(read_merchant(txn).key)
-    if category is not None:
-        resp.category_name = category.name
-        resp.category_icon = category.icon
-        resp.category = CategoryResponse.model_validate(category)
-    if suggested_category is not None:
-        resp.suggested_category_name = suggested_category.name
-        resp.suggested_category_icon = suggested_category.icon
-        resp.suggested_category = CategoryResponse.model_validate(suggested_category)
+    party = read_merchant(txn)
+    resp.has_merchant = bool(party.key)
+    is_active = transfer is not None and transfer.status == "active"
+    resp.correction_scope = scope_of(party, in_transfer=is_active)
+    resp.set_categories(category, suggested_category)
     return resp
 
 
@@ -498,12 +498,9 @@ async def update_transaction_category(
         is_one_off=True,
     )
     if data.category_id is not None:
-        # Validate category exists and is accessible by this user
-        cat_stmt = select(Category).where(
-            Category.id == data.category_id,
-            or_(Category.user_id.is_(None), Category.user_id == user_id),
+        category = await find_category(
+            db, user_id, data.category_id, current_id=txn.category_id
         )
-        category = (await db.execute(cat_stmt)).scalar_one_or_none()
         if category is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,

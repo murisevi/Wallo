@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useBudgetCategories, useCreateBudget } from '@/hooks/useBudgets';
 import { AmountInput } from '@/components/features/amounts';
-import type { Category } from '@/types/budget';
+import { CategoryPicker } from '@/components/features/categories/CategoryPicker';
+import { budgetableCategories } from '@/lib/categories';
 
 interface NewBudgetModalProps {
   month: number;
@@ -14,16 +15,24 @@ interface NewBudgetModalProps {
 }
 
 export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBudgetModalProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const { data: categories = [] } = useBudgetCategories();
   const createMutation = useCreateBudget();
 
-  const [categoryId, setCategoryId] = useState('');
+  const [categoryId, setCategoryId] = useState<string | null>();
   const [limit, setLimit] = useState('');
   const [error, setError] = useState('');
 
-  const availableCategories = categories.filter(
-    (c: Category) => !usedCategoryIds.has(c.id),
+  const availableCategories = budgetableCategories(categories).filter(
+    (c) => !usedCategoryIds.has(c.id),
   );
+
+  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  const close = () => dialogRef.current?.close();
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -39,19 +48,31 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
         month,
         year,
       });
-      onClose();
+      close();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al crear el presupuesto.');
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center">
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="new-budget-title"
+      onClose={onClose}
+      onClick={(event) => {
+        if (event.target === dialogRef.current) close();
+      }}
+      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+    >
+      <div className="p-4 sm:p-6">
         <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-lg font-extrabold text-[#303333]">Nuevo Presupuesto</h2>
+          <h2 id="new-budget-title" className="text-lg font-extrabold text-[#303333]">
+            Nuevo Presupuesto
+          </h2>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={close}
+            aria-label="Cerrar"
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
             <X size={16} />
@@ -60,32 +81,31 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[#5d605f]">
+            <p className="mb-1.5 text-xs font-bold uppercase tracking-widest text-[#5d605f]">
               Categoría
-            </label>
+            </p>
             {availableCategories.length === 0 ? (
               <p className="rounded-xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#5d605f]">
                 Ya tienes presupuesto en todas las categorías para este mes.
               </p>
             ) : (
-              <select
+              <CategoryPicker
+                categories={availableCategories}
                 value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-xl border border-[#e8e9e8] bg-[#f3f4f3] px-4 py-2.5 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
-              >
-                <option value="">Selecciona una categoría…</option>
-                {availableCategories.map((c: Category) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+                onChange={setCategoryId}
+              />
             )}
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[#5d605f]">
+            <label
+              htmlFor="new-budget-limit"
+              className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[#5d605f]"
+            >
               Límite mensual (€)
             </label>
             <AmountInput
+              id="new-budget-limit"
               type="number"
               min="0.01"
               step="0.01"
@@ -102,7 +122,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
           <div className="flex gap-3 pt-1">
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors"
             >
               Cancelar
@@ -117,6 +137,6 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }
