@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount
+from app.categories.merchant_model import PROMPT_VERSION
 from app.categories.models import Category, Merchant
 from app.categories.seed import DEFAULT_CATEGORIES, seed_default_categories
 from app.categories.service import categorize_batch, correct_category
@@ -16,7 +17,7 @@ from tests.conftest import TestSessionLocal
 from tests.transfers.factories import DAY, add_account, add_user
 
 PEOPLE = "Pagos a personas"
-OTHER = "Otros gastos"
+CASH, FEES = "Efectivo retirado", "Comisiones bancarias"
 
 
 @pytest.fixture
@@ -69,11 +70,22 @@ async def name_of(db: AsyncSession, transaction: Transaction) -> str | None:
     [
         # The name of a person is never read as the name of a shop.
         ("To Ana Netflix", {"code": "TRANSFER"}, PEOPLE),
-        ("TRANSFERENCIA A FAVOR DE ANA NETFLIX CONCEPTO cena", {}, PEOPLE),
+        ("TRANSFERENCIA A FAVOR DE ANA NETFLIX CONCEPTO cena rica", {}, PEOPLE),
         ("BIZUM A FAVOR DE ANA IKEA CONCEPTO: Sin concepto", {}, PEOPLE),
         ("MobilePay Ana Inventada", {"code": "NTAV-NTAV"}, PEOPLE),
         ("MobilePay Ana Inventada", {"code": "NTAV-NTAV", "mcc": "4829"}, PEOPLE),
         ("Overførsel til Ana", {"code": "ICDT-DMCT"}, PEOPLE),
+        # What it was for, if the bank writes it apart and all of it is clear.
+        (
+            "TRANSFERENCIA A FAVOR DE ANA INVENTADA CONCEPTO mi parte de la cena",
+            {},
+            "Restaurantes y Bares",
+        ),
+        ("BIZUM A FAVOR DE ANA INVENTADA CONCEPTO: Alquiler mayo", {}, "Vivienda"),
+        ("BIZUM A FAVOR DE ANA INVENTADA CONCEPTO: cena y taxi", {}, PEOPLE),
+        ("BIZUM A FAVOR DE ANA INVENTADA CONCEPTO: comida", {}, PEOPLE),
+        ("BIZUM A FAVOR DE ANA CENA CONCEPTO: Sin concepto", {}, PEOPLE),
+        ("To Ana Cena", {"code": "TRANSFER"}, PEOPLE),
         # A company is not a person, and a transfer does not say what it sells.
         ("To Netflix Inventada GmbH", {"code": "TRANSFER"}, None),
         ("TRANSFERENCIA A FAVOR DE PISOS IKEA SL CONCEPTO junio", {}, None),
@@ -81,10 +93,19 @@ async def name_of(db: AsyncSession, transaction: Transaction) -> str | None:
         # The broker keeps its own category.
         ("TRANSFERENCIA A IBKR INVENTADA LIMITED", {}, "Inversión"),
         # Cash and fees do not depend on where they happened.
-        ("Cash withdrawal at Mercadona", {"code": "ATM"}, OTHER),
-        ("RETIRADA DE EFECTIVO EN CAJERO AUTOMATICO 0049737", {}, OTHER),
-        ("Netflix plan fee", {"code": "CHARGE"}, OTHER),
-        ("Gebyr", {"code": "MDOP-CHRG"}, OTHER),
+        ("Cash withdrawal at Mercadona", {"code": "ATM"}, CASH),
+        ("RETIRADA DE EFECTIVO EN CAJERO AUTOMATICO 0049737", {}, CASH),
+        ("Efectivo Inventado", {"code": "CARD_PAYMENT", "mcc": "6011"}, CASH),
+        ("Netflix plan fee", {"code": "CHARGE"}, FEES),
+        ("Gebyr", {"code": "MDOP-CHRG"}, FEES),
+        ("COMISION POR RETIRADA EN CAJERO", {}, FEES),
+        ("Ingreso Inventado", {"code": "CAJT-CDPT"}, None),
+        # Buying in another currency is not paying a fee, nor is a shop a cash machine.
+        ("COMPRA EN KEBAB INVENTADO, COMISION 0,35", {}, "Restaurantes y Bares"),
+        ("COMPRA EN CAFE EL CAJERO, MADRID ES", {}, "Restaurantes y Bares"),
+        # Nor does a settlement say what it is for.
+        ("LIQUIDACION CUENTA", {}, None),
+        ("Chargeback Inventado", {"code": "CHARGEBACK"}, None),
         # Shops, by the code of the bank or by the sentence.
         ("Mercadona", {"code": "CARD_PAYMENT"}, "Alimentación"),
         ("Tienda X", {"code": "NTAV-NTAV", "mcc": "5411"}, "Alimentación"),
@@ -96,15 +117,21 @@ async def name_of(db: AsyncSession, transaction: Transaction) -> str | None:
             {"code": "CARD_PAYMENT", "creditor": "Kiosk X", "debtor": "Ana Ikea"},
             None,
         ),
-        ("COMPRA BIZUM IKEA, MADRID ES", {}, "Vivienda"),
+        ("COMPRA BIZUM IKEA, MADRID ES", {}, "Muebles y hogar"),
         ("RECIBO ENDESA ENERGIA", {}, "Suministros"),
+        # A policy is not a visit to the doctor.
+        ("RECIBO SANITAS INVENTADA", {}, "Seguros"),
+        ("COMPRA SANITAS DENTAL INVENTADA, MADRID ES", {}, "Salud"),
+        ("Peluqueria Inventada", {"code": "CARD_PAYMENT"}, "Cuidado personal"),
+        ("Peluqueria Canina Inventada", {"code": "CARD_PAYMENT"}, "Mascotas"),
         # PayPal says nothing about what was bought; the shop after it, yes.
         ("RECIBO PAYPAL EUROPE S.A.R.L. ET CIE S.C.A", {}, None),
-        ("COMPRA PAYPAL *IKEA, MADRID ES", {}, "Vivienda"),
+        ("COMPRA PAYPAL *IKEA, MADRID ES", {}, "Muebles y hogar"),
         # Words that are too common to be a supermarket or a cinema.
         ("COMPRA CASH INVENTADO, MADRID ES", {}, None),
-        ("COMPRA NORMAL, MADRID ES", {}, OTHER),
-        ("Flying Tiger", {"code": "CARD_PAYMENT"}, OTHER),
+        # They sell a bit of everything, whatever their code says.
+        ("COMPRA NORMAL, MADRID ES", {}, None),
+        ("Flying Tiger", {"code": "CARD_PAYMENT", "mcc": "5712"}, None),
         # Travelling has its own category.
         ("Ryanair", {"code": "CARD_PAYMENT"}, "Viajes"),
         # Nothing says that this is a shop.
@@ -136,6 +163,17 @@ async def test_expenses(
         ("ANULACION COMPRA EN IKEA, MADRID ES", {}, "Devoluciones"),
         ("TRANSFERENCIA DE INVENTADA SL CONCEPTO NOMINA", {}, "Nómina"),
         ("Lønoverførsel", {"code": "RCDT-SALA"}, "Nómina"),
+        ("Salary march", {"code": "TRANSFER"}, "Nómina"),
+        # In the name of a company, it says nothing of this money.
+        (
+            "Overførsel",
+            {"code": "ICDT-DMCT", "debtor": "Payroll Inventada A/S"},
+            "Transferencias recibidas",
+        ),
+        ("DEVOLUCION SALARY INVENTADA", {}, "Devoluciones"),
+        # Money given back by the bank is not a fee.
+        ("BONIFICACION COMISION", {}, "Devoluciones"),
+        ("Cash deposit", {"code": "CAJT-CDPT"}, None),
         # A top-up or some interest may be many things.
         ("Apple Pay top-up by *2222", {"code": "TOPUP"}, None),
         ("Interest", {"code": "INTEREST"}, None),
@@ -168,7 +206,13 @@ async def test_what_the_user_taught_wins_over_the_kind_of_movement(
     db.add_all([corrected, stored])
     await db.flush()
 
-    await correct_category(db, account.user_id, corrected.id, categories[corrected_to])
+    await correct_category(
+        db,
+        account.user_id,
+        corrected.id,
+        categories[corrected_to],
+        apply_to_similar=True,
+    )
 
     # Both the one that was already there and the next one that arrives.
     await db.refresh(stored)
@@ -218,7 +262,9 @@ async def test_changing_your_mind_is_not_a_contradiction(
     await db.flush()
 
     for name in ("Educación", "Regalos"):
-        await correct_category(db, account.user_id, corrected.id, categories[name])
+        await correct_category(
+            db, account.user_id, corrected.id, categories[name], apply_to_similar=True
+        )
 
     await db.refresh(stored)
     assert stored.category_id == categories["Regalos"]
@@ -254,8 +300,64 @@ async def test_a_weak_word_only_suggests_and_does_not_hide_the_code(
     assert with_code.suggested_category_id is None
 
 
+async def suggestion_of(db: AsyncSession, transaction: Transaction) -> str | None:
+    assert await name_of(db, transaction) is None
+    return await db.scalar(
+        select(Category.name).where(Category.id == transaction.suggested_category_id)
+    )
+
+
+@pytest.mark.parametrize(
+    ("description", "fields", "expected"),
+    [
+        ("Glovo", {"code": "CARD_PAYMENT", "mcc": "5411"}, "Restaurantes y Bares"),
+        ("Discoteca Inventada", {"code": "CARD_PAYMENT"}, "Ocio"),
+        # What only the user knows is never decided for them.
+        ("MediaMarkt", {"code": "CARD_PAYMENT"}, "Otros gastos"),
+        ("Kiosk X", {"code": "CARD_PAYMENT", "mcc": "5992"}, "Regalos"),
+        # It may be a subscription, or something bought once.
+        ("Kiosk X", {"code": "CARD_PAYMENT", "mcc": "5815"}, "Suscripciones"),
+        ("Overdraft", {"code": "INTEREST"}, FEES),
+    ],
+)
+async def test_what_is_only_suggested(
+    db: AsyncSession,
+    account: BankAccount,
+    description: str,
+    fields: dict[str, str],
+    expected: str,
+) -> None:
+    transaction = movement(account, description, **fields)
+    assert await suggestion_of(db, transaction) == expected
+
+
+async def test_a_category_of_the_user_is_not_that_of_the_system(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    """Also if they are called the same."""
+    mine = Category(
+        name="Alimentación",
+        icon="x",
+        type="expense",
+        is_custom=True,
+        user_id=account.user_id,
+    )
+    db.add(mine)
+    await db.flush()
+    transaction = movement(account, "Mercadona", code="CARD_PAYMENT")
+
+    assert await name_of(db, transaction) == "Alimentación"
+    assert transaction.category_id != mine.id
+
+
 async def add_profile(
-    db: AsyncSession, key: str, category: str, confidence: float
+    db: AsyncSession,
+    key: str,
+    category: str,
+    confidence: float,
+    *,
+    version: int = PROMPT_VERSION,
+    brand: str | None = None,
 ) -> None:
     category_id = await db.scalar(select(Category.id).where(Category.name == category))
     db.add(
@@ -266,6 +368,8 @@ async def add_profile(
             status="done",
             category_id=category_id,
             confidence=confidence,
+            prompt_version=version,
+            brand=brand,
         )
     )
     await db.flush()
@@ -310,6 +414,67 @@ async def test_the_place_of_the_profile(
         if is_suggestion
         else transaction.categorization_method
     )
+
+
+@pytest.mark.parametrize(
+    ("sells", "code", "assigned", "suggested"),
+    [
+        # It was the category of the furniture too.
+        ("Vivienda", "CARD_PAYMENT", None, "Muebles y hogar"),
+        ("Vivienda", "RDDT-ESDD", None, "Vivienda"),
+        ("Otros gastos", "CARD_PAYMENT", None, "Otros gastos"),
+        ("Regalos", "CARD_PAYMENT", None, "Regalos"),
+        # The others mean the same as always.
+        ("Ropa", "CARD_PAYMENT", "Ropa", None),
+    ],
+)
+async def test_a_profile_of_the_former_categories(
+    db: AsyncSession,
+    account: BankAccount,
+    sells: str,
+    code: str,
+    assigned: str | None,
+    suggested: str | None,
+) -> None:
+    await add_profile(db, "KIOSK INVENTADO", sells, 0.95, version=1)
+    transaction = movement(account, "Kiosk Inventado", code=code)
+
+    if assigned:
+        assert await name_of(db, transaction) == assigned
+    else:
+        assert await suggestion_of(db, transaction) == suggested
+
+
+async def test_a_chain_does_not_mix_what_its_category_meant(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    """One is a residence and the other a shop of furniture, with the same brand."""
+    for name, sells, version in (
+        ("Domex Norte", "Vivienda", 1),
+        ("Domex Sur", "Vivienda", 1),
+        ("Domex Este", "Vivienda", 2),
+        ("Ropex Norte", "Ropa", 1),
+        ("Ropex Sur", "Ropa", 2),
+    ):
+        await add_profile(
+            db, name.upper(), sells, 0.95, version=version, brand=name.split()[0]
+        )
+    categories = await seed_default_categories(db)
+    for name in ("Domex Norte", "Ropex Norte"):
+        corrected = movement(account, name, code="CARD_PAYMENT")
+        db.add(corrected)
+        await db.flush()
+        await correct_category(
+            db, account.user_id, corrected.id, categories["Educación"]
+        )
+
+    async def card(name: str) -> str | None:
+        return await name_of(db, movement(account, name, code="CARD_PAYMENT"))
+
+    assert await card("Domex Sur") == "Educación"
+    assert await card("Domex Este") == "Vivienda"
+    # Clothes were always clothes.
+    assert await card("Ropex Sur") == "Educación"
 
 
 async def test_a_profile_is_only_for_what_was_bought(

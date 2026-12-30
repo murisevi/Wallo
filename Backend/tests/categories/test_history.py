@@ -181,7 +181,6 @@ AFTER = BEFORE | {
     "gap": "Ocio",
     "same shop": "Ocio",
     "wrong": "Pagos a personas",
-    "no longer known": None,
     "income": "Transferencias recibidas",
 }
 
@@ -230,10 +229,11 @@ async def test_the_preview_changes_no_movement(
     lines = [" ".join(line.split()) for line in output.splitlines()]
     assert "Banco Dos DKK 1 -10.00 € 1 -10.00 € 0 0.00 €" in lines
     assert "Ocio 0 0.00 € 2 -20.00 €" in lines
-    assert f"{TODAY:%Y-%m} 7 -70.00 € 3 -30.00 € 2 -20.00 €" in lines
+    assert f"{TODAY:%Y-%m} 7 -70.00 € 3 -30.00 € 1 -10.00 €" in lines
     assert "Suscripciones → Pagos a personas" in lines
     assert "TO ANA NETFLIX 1 -10.00 €" in lines
-    assert "Otros gastos → Sin categoría" in lines
+    # Wallo would not give it now, but it does not take it away.
+    assert "Otros gastos 1 -10.00 €" in lines
     assert "KIOSK ZURBAX" not in output
     # The answers are ready for when it is applied.
     await apply(TestSessionLocal, None)
@@ -259,10 +259,14 @@ async def test_what_the_user_says_later_survives(
     ids["another"] = await add_old(db, books.spain, "Barex")
     await db.commit()
     await apply(TestSessionLocal, FUN)
-    assert "Cambian de categoría 8 movimientos" in capsys.readouterr().out
+    assert "Cambian de categoría 7 movimientos" in capsys.readouterr().out
     async with TestSessionLocal() as other:
         await correct_category(
-            other, books.user_id, ids["gap"], await category(db, "Regalos")
+            other,
+            books.user_id,
+            ids["gap"],
+            await category(db, "Regalos"),
+            apply_to_similar=True,
         )
         blank = (ids["other"], ids["no longer known"])
         for id_, name in (*((id_, None) for id_ in blank), (ids["wrong"], "Salud")):
@@ -290,8 +294,8 @@ async def test_what_the_user_says_later_survives(
     }
     by_hand = {id_ for id_, values in (await state(db)).items() if values[-2]}
     assert {ids["gap"], *blank, ids["wrong"]} < by_hand
-    # Those, and the other two of the corrected shop.
-    assert "después: 6" in capsys.readouterr().out
+    # Four by hand and the other shop, but not the one that had never changed.
+    assert "después: 5" in capsys.readouterr().out
 
 
 async def test_the_background_task_leaves_the_history_alone(
@@ -373,7 +377,11 @@ async def test_an_old_choice_without_its_mark_stays(
 
     await apply(TestSessionLocal, FUN)
     await correct_category(
-        db, books.user_id, books.movements["gap"], await category(db, "Regalos")
+        db,
+        books.user_id,
+        books.movements["gap"],
+        await category(db, "Regalos"),
+        apply_to_similar=True,
     )
     await db.commit()
 

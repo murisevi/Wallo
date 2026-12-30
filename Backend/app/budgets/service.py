@@ -14,16 +14,17 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
-from app.budgets.models import Budget, Category
+from app.budgets.models import Budget
 from app.budgets.schemas import (
     BudgetCreate,
     BudgetResponse,
     BudgetSummaryResponse,
     BudgetUpdate,
-    CategoryResponse,
     CopySourceResponse,
 )
-from app.categories.seed import NON_SPENDING_CATEGORIES
+from app.categories.models import Category, is_budgetable, is_special
+from app.categories.schemas import CategoryResponse
+from app.categories.service import get_user_categories
 from app.exchange_rates.service import converted, currencies_without_rate
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
@@ -41,11 +42,7 @@ async def get_categories(
     user_id: uuid.UUID,
 ) -> list[CategoryResponse]:
     """Return system categories plus any custom categories created by the user."""
-    stmt = select(Category).where(
-        or_(Category.user_id.is_(None), Category.user_id == user_id)
-    ).order_by(Category.name)
-    rows = (await db.execute(stmt)).scalars().all()
-    return [CategoryResponse.model_validate(c) for c in rows]
+    return await get_user_categories(db, user_id)
 
 
 # ---------------------------------------------------------------------------
@@ -148,10 +145,7 @@ async def _total_spent_for_period(
             Transaction.date <= date_to,
             BankConnection.status != "disconnected",
             ~is_transfer(),
-            or_(
-                Category.name.is_(None),
-                Category.name.not_in(NON_SPENDING_CATEGORIES),
-            ),
+            ~is_special(),
         )
     )
     if category_ids is not None:
@@ -203,7 +197,7 @@ async def get_monthly_summary(
 ) -> BudgetSummaryResponse:
     """Return all budgets for a user in a given month with spending info."""
     stmt = (
-        select(Budget, Category.name, Category.icon)
+        select(Budget, Category)
         .join(Category, Budget.category_id == Category.id)
         .where(
             Budget.user_id == user_id,
@@ -215,9 +209,7 @@ async def get_monthly_summary(
     rows = (await db.execute(stmt)).all()
     today = date.today()
     comparable_ids = {
-        budget.category_id
-        for budget, name, _ in rows
-        if name not in NON_SPENDING_CATEGORIES
+        budget.category_id for budget, category in rows if not category.is_special
     }
     cutoff = None
     last_spent = Decimal("0")
@@ -235,7 +227,7 @@ async def get_monthly_summary(
         cutoff = today.replace(day=day) if last_spent else today
 
     spent_by_category = await _amount_spent_by_category(
-        db, user_id, [budget.category_id for budget, _, _ in rows], month, year, cutoff
+        db, user_id, [budget.category_id for budget, _ in rows], month, year, cutoff
     )
 
     budget_responses: list[BudgetResponse] = []
@@ -243,7 +235,7 @@ async def get_monthly_summary(
     total_spent = Decimal("0")
     comparable_spent = Decimal("0")
 
-    for budget, cat_name, cat_icon in rows:
+    for budget, category in rows:
         spending = spent_by_category.get(budget.category_id, _CategorySpending())
         spent = spending.month
         if budget.category_id in comparable_ids:
@@ -255,8 +247,10 @@ async def get_monthly_summary(
             BudgetResponse(
                 id=budget.id,
                 category_id=budget.category_id,
-                category_name=cat_name,
-                category_icon=cat_icon,
+                category_name=category.name,
+                category_display_name=category.display_name,
+                category_icon=category.icon,
+                category_color=category.color,
                 amount_limit=limit,
                 amount_spent=spent,
                 percentage=round(pct, 1),
@@ -304,6 +298,11 @@ async def create_budget(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Category not found"
         )
+    if not category.budgetable:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Esa categoría no puede tener un presupuesto nuevo",
+        )
 
     # Check for duplicate
     dup_stmt = select(Budget).where(
@@ -339,7 +338,9 @@ async def create_budget(
         id=budget.id,
         category_id=budget.category_id,
         category_name=category.name,
+        category_display_name=category.display_name,
         category_icon=category.icon,
+        category_color=category.color,
         amount_limit=limit,
         amount_spent=spent,
         percentage=round(pct, 1),
@@ -356,7 +357,7 @@ async def update_budget(
 ) -> BudgetResponse:
     """Update the limit of an existing budget."""
     stmt = (
-        select(Budget, Category.name, Category.icon)
+        select(Budget, Category)
         .join(Category, Budget.category_id == Category.id)
         .where(Budget.id == budget_id, Budget.user_id == user_id)
     )
@@ -366,7 +367,7 @@ async def update_budget(
             status_code=status.HTTP_404_NOT_FOUND, detail="Budget not found"
         )
 
-    budget, cat_name, cat_icon = row
+    budget, category = row
     budget.amount_limit = data.amount_limit  # type: ignore[assignment]
     await db.flush()
 
@@ -379,8 +380,10 @@ async def update_budget(
     return BudgetResponse(
         id=budget.id,
         category_id=budget.category_id,
-        category_name=cat_name,
-        category_icon=cat_icon,
+        category_name=category.name,
+        category_display_name=category.display_name,
+        category_icon=category.icon,
+        category_color=category.color,
         amount_limit=limit,
         amount_spent=spent,
         percentage=round(pct, 1),
@@ -414,7 +417,7 @@ async def find_copy_source(
 ) -> CopySourceResponse | None:
     """Return CopySourceResponse for the most recent previous month with budgets.
 
-    Searches back up to max_lookback months. Returns None if nothing is found.
+    Only those that can be created again count. Searches back up to max_lookback months. Returns None if nothing is found.
     """
     # Months counted from year 0, so that the window can cross a new year.
     target = target_year * 12 + target_month
@@ -426,8 +429,10 @@ async def find_copy_source(
             func.count(Budget.id),
             func.sum(Budget.amount_limit),
         )
+        .join(Category, Category.id == Budget.category_id)
         .where(
             Budget.user_id == user_id,
+            is_budgetable(),
             period < target,
             period >= target - max_lookback,
         )
@@ -439,11 +444,23 @@ async def find_copy_source(
     if row is None:
         return None
     month, year, count, total = row
+    omitted = await db.scalars(
+        select(Category)
+        .join(Budget, Budget.category_id == Category.id)
+        .where(
+            Budget.user_id == user_id,
+            Budget.month == month,
+            Budget.year == year,
+            ~is_budgetable(),
+        )
+        .order_by(Category.name)
+    )
     return CopySourceResponse(
         month=month,
         year=year,
         budget_count=count,
         total_limit=total,
+        omitted_categories=[category.display_name for category in omitted],
     )
 
 
@@ -455,8 +472,9 @@ async def copy_previous_month(
 ) -> BudgetSummaryResponse:
     """Clone budgets from the most recent previous month with budgets into month/year.
 
-    Searches back up to 6 months for a source. Silently skips categories that
-    already have a budget for the target month. Returns the full monthly summary.
+    Searches back up to 6 months for a source. Silently skips categories that already
+    have a budget for the target month, and those that cannot have a new one, which
+    ``find_copy_source`` tells. Returns the full monthly summary.
     """
     source = await find_copy_source(db, user_id, month, year)
     if source is None:
@@ -465,10 +483,15 @@ async def copy_previous_month(
     prev_month, prev_year = source.month, source.year
 
     # Fetch all budgets from the source month
-    stmt = select(Budget).where(
-        Budget.user_id == user_id,
-        Budget.month == prev_month,
-        Budget.year == prev_year,
+    stmt = (
+        select(Budget)
+        .join(Category, Category.id == Budget.category_id)
+        .where(
+            Budget.user_id == user_id,
+            Budget.month == prev_month,
+            Budget.year == prev_year,
+            is_budgetable(),
+        )
     )
     prev_budgets = (await db.execute(stmt)).scalars().all()
 

@@ -15,7 +15,6 @@ from sqlalchemy.orm import aliased
 from app.banking.models import BankAccount, BankConnection
 from app.banking.service import ACCOUNT_ORDER
 from app.categories.models import Category
-from app.categories.schemas import CategoryResponse
 from app.core.cache import cached_response, invalidate_key
 from app.core.logging_utils import mask_iban, opaque_ref
 from app.dashboard.schemas import (
@@ -44,7 +43,7 @@ _CACHE_TTL = 120  # seconds (2 min)
 # another version are computed again instead of served until they expire: before v1 they
 # had whole account numbers; v2 added Revolut savings balances; v3 adds recurring v2
 # upcoming summary fields and transaction recurring links.
-_CACHE_VERSION = 3
+_CACHE_VERSION = 4
 _CACHE_PREFIX = f'{{"cache_version":{_CACHE_VERSION},'
 SuggestedCategory = aliased(Category)
 
@@ -229,16 +228,7 @@ class DashboardService:
             resp.recurring_charge_id = rec_id
             resp.recurring_display_name = rec_name
             resp.recurring_status = rec_status
-            if category is not None:
-                resp.category_name = category.name
-                resp.category_icon = category.icon
-                resp.category = CategoryResponse.model_validate(category)
-            if suggested_category is not None:
-                resp.suggested_category_name = suggested_category.name
-                resp.suggested_category_icon = suggested_category.icon
-                resp.suggested_category = CategoryResponse.model_validate(
-                    suggested_category
-                )
+            resp.set_categories(category, suggested_category)
             recent.append(resp)
         return recent
 

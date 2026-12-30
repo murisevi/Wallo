@@ -1780,7 +1780,7 @@ class BankingService:
                 Transaction.description,
                 Transaction.creditor_name,
                 Transaction.debtor_name,
-                Category.name,
+                Category,
                 BankAccount.iban,
                 Transaction.amount,
                 Transaction.currency,
@@ -1824,7 +1824,9 @@ class BankingService:
                     day.isoformat(),
                     sanitize_csv_cell(conn.bank_name),
                     sanitize_csv_cell(description or creditor or debtor or "—"),
-                    sanitize_csv_cell(category or "Sin categoría"),
+                    sanitize_csv_cell(
+                        category.display_name if category else "Sin categoría"
+                    ),
                     sanitize_csv_cell(iban or "—"),
                     str(amount),
                     sanitize_csv_cell(currency),

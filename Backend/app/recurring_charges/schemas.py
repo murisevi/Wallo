@@ -86,6 +86,7 @@ class RecurringChargeResponse(BaseModel):
     contract_end_date: date | None = None
     category_id: uuid.UUID | None = None
     category_name: str | None = None
+    category_display_name: str | None = None
     category_icon: str | None = None
     account_id: uuid.UUID | None = None
     notes: str | None = None

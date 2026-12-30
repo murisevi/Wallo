@@ -31,6 +31,8 @@ TransactionType = Literal[
 # An app to send money. With the code of a shop, it paid in that shop instead.
 _WALLET = re.compile(r"^(?:MOBILE ?PAY|VIPPS|SWISH|BIZUM|TWINT|MB WAY|BLIK)\b")
 MONEY_SENDING_MCC: frozenset[str] = frozenset({"4829", "6012", "6051", "6538", "6540"})
+# The ones of a cash machine. The bank may say that the card was used, which is true.
+_CASH_MCC: frozenset[str] = frozenset({"6010", "6011"})
 
 # The codes of Revolut, and the family and subfamily of ISO 20022. First match wins.
 _TYPE_BY_CODE: list[tuple[re.Pattern[str], TransactionType]] = [
@@ -39,7 +41,7 @@ _TYPE_BY_CODE: list[tuple[re.Pattern[str], TransactionType]] = [
         (r"^CARD_REFUND|^CHARGE_REFUND", "refund"),
         (r"^CARD_|^CARD$", "card"),
         (r"^ATM|CWDL|CDPT", "cash"),
-        (r"^CHARGE|^FEE|CHRG|FEES|COMM", "fee"),
+        (r"^CHARGE(?!_?BACK)|^FEE|\bCHRG\b|\bFEES\b|\bCOMM\b", "fee"),
         (r"^TOPUP", "top_up"),
         (r"INTEREST|INTR", "interest"),
         (r"POSD|POSP|POSC|CCRD|MCRD|OPCD", "card"),
@@ -53,6 +55,14 @@ _TYPE_BY_CODE: list[tuple[re.Pattern[str], TransactionType]] = [
 _TYPE_BY_SENTENCE: list[tuple[re.Pattern[str], TransactionType]] = [
     (re.compile(pattern), tx_type)
     for pattern, tx_type in (
+        # Before the cash and the cards: "COMISION POR RETIRADA EN CAJERO".
+        (r"^COMISION\b|\bCARD FEE\b|\bPLAN FEE\b", "fee"),
+        # Before the cash: a shop can be called "ATM" or "EL CAJERO".
+        (
+            r"^(?:ANULACION |COMPENSACION |DEVOLUCION )?"
+            r"(?:PAGO MOVIL|COMPRA|PAGO CON TARJ)",
+            "card",
+        ),
         (
             r"\bRETIRADA DE EFECTIVO\b|\bCAJERO\b|\bGELDAUTOMAT|\bBARGELD|^RETRAIT\b"
             r"|\bPRELIEVO\b|\bGELDOPNAME\b|\bHAEVEAUTOMAT\b|\bKONTANTUDTAG"
@@ -61,9 +71,7 @@ _TYPE_BY_SENTENCE: list[tuple[re.Pattern[str], TransactionType]] = [
             "cash",
         ),
         (
-            r"^(?:ANULACION |COMPENSACION |DEVOLUCION )?"
-            r"(?:PAGO MOVIL|COMPRA|PAGO CON TARJ)"
-            r"|^KARTENZAHLUNG|KARTENZAHLUNG$|^LASTSCHRIFT KARTE|^BEZAHLUNG KARTE"
+            r"^KARTENZAHLUNG|KARTENZAHLUNG$|^LASTSCHRIFT KARTE|^BEZAHLUNG KARTE"
             r"|^VISA DEBITKARTE|^PAIEMENT (?:PAR )?C(?:ARTE|B)\b|^CARTE \d"
             r"|^BANCONTACT|^PAGAMENTO POS\b|^PAG\. DEL|^POS\b|^POS\d|^VDP-"
             r"|^BETAALPAS|^BEA\b|^DANKORT|^VISA/DANKORT|^VISA (?:DEBIT|KOB|VARE)"
@@ -85,11 +93,6 @@ _TYPE_BY_SENTENCE: list[tuple[re.Pattern[str], TransactionType]] = [
             r"|^FASTER PAYMENT|^VIREMENT\b|^VIR\b|^UE?BERWEISUNG|^BONIFICO"
             r"|^OVERBOEKING|^OVERFOR(?:SEL|ING)|^PRZELEW|\bTILISIIRTO\b",
             "transfer",
-        ),
-        (
-            r"^LIQUIDACION\b|^BONIFICACION\b|^COMISION\b"
-            r"|\bCARD FEE\b|\bPLAN FEE\b",
-            "fee",
         ),
     )
 ]
@@ -206,7 +209,7 @@ _PREFIX = re.compile(
 # From here to the end there is nothing about the name.
 _TAIL = re.compile(
     r",?\s*\bTARJ(?:ETA)?\b[\s.:*]*[\d*]*.*$"
-    r"|,?\s*\bCONCEPTO\b.*$"
+    r"|,?\s*\bCONCEPTO\b.*$"  # See find_reason
     r"|,?\s*N[O°]?\s*\.?\s*RECIBO\b.*$"
     r"|,?\s*REF\.?\s*MANDATO\b.*$"
     r"|,?\s*COMISION\s+\d.*$"
@@ -309,7 +312,10 @@ def detect_transaction_type(
     if code:
         for pattern, tx_type in _TYPE_BY_CODE:
             if pattern.search(code):
-                return tx_type
+                is_cash = tx_type == "card" and mcc in _CASH_MCC
+                return "cash" if is_cash else tx_type
+    if mcc in _CASH_MCC:
+        return "cash"
     if is_shop:
         return "card"
     for pattern, tx_type in _TYPE_BY_SENTENCE:
@@ -332,6 +338,15 @@ def find_name(text: str, *, with_city: bool = False) -> str:
     if has_prefix and not with_city:
         name = name.partition(",")[0]  # The city goes after the comma
     return name
+
+
+_REASON = re.compile(r"\bCONCEPTO\b[\s.:]*(.*)$")
+
+
+def find_reason(text: str) -> str:
+    """Why somebody sent the money, if the bank writes it apart. Never the names."""
+    found = _REASON.search(fold(text))
+    return found[1].strip() if found else ""
 
 
 def _clean(name: str) -> str:

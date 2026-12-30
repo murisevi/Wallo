@@ -217,3 +217,52 @@ async def test_a_failure_does_not_stop_it(
 
     assert "category_quality_failed code=ValueError" in caplog.text
     assert "private" not in caplog.text
+
+
+async def test_what_the_categories_say(
+    db: AsyncSession, account: BankAccount, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Having many is not enough: some say little, and some are of the user."""
+    for has, method in (
+        ("Ocio", "global_dict"),
+        ("Ocio", "merchant_map"),
+        ("Efectivo retirado", "rule_based"),
+        ("Pagos a personas", "rule_based"),
+        ("Otros gastos", "manual"),
+        (None, ""),
+    ):
+        await spend(db, account, 1, has=has, method=method)
+    suggested = await spend(db, account, 1)
+    suggested.suggested_category_id = await category(db, "Ocio")
+    # One of the user says what they wanted, whatever it is called.
+    own = Category(
+        name="Otros gastos",
+        icon="x",
+        type="expense",
+        is_custom=True,
+        user_id=account.user_id,
+    )
+    db.add(own)
+    await db.flush()
+    mine = await spend(db, account, 1)
+    mine.category_id = own.id
+    mine.is_manually_corrected = True
+    await spend(db, account, 91, has="Ocio")
+    await db.commit()
+
+    coverage = await quality.measure_coverage(db)
+
+    assert coverage == {
+        ("para qué fue", "automática"): 1,
+        ("para qué fue", "aprendida"): 1,
+        ("para qué fue", "a mano"): 1,
+        ("tipo de movimiento", "automática"): 2,
+        ("otros gastos", "a mano"): 1,
+        ("sin categoría", "automática"): 1,
+        ("sugerencia", "automática"): 1,
+    }
+    quality._show_coverage(coverage)
+    shown = capsys.readouterr().out
+    assert "de los 8 gastos" in shown
+    assert "25.0%" in shown
+    quality._show_coverage({})

@@ -141,7 +141,7 @@ async def test_custom_category_named_like_a_system_one(db: AsyncSession) -> None
     account = await make_owner(db)
     db.add(
         Category(
-            name="Otros gastos",
+            name="Efectivo retirado",
             icon="x",
             type="expense",
             user_id=account.user_id,
@@ -151,7 +151,7 @@ async def test_custom_category_named_like_a_system_one(db: AsyncSession) -> None
     await db.flush()
     tx = spend(account, "RETIRADA DE EFECTIVO EN CAJERO")
     await service.categorize_batch(db, [tx], account.user_id)
-    assert tx.category_id == categories["Otros gastos"]
+    assert tx.category_id == categories["Efectivo retirado"]
 
 
 async def test_grouping_by_merchant_matches_reading_every_movement(
@@ -185,7 +185,13 @@ async def test_accepting_many_does_what_was_suggested_for_each_one(
 
     def suggested(name: str, *choices: uuid.UUID | None) -> list[Transaction]:
         return [
-            spend(account, name, f"-{number}.00", suggested_category_id=choice)
+            spend(
+                account,
+                name,
+                f"-{number}.00",
+                suggested_category_id=choice,
+                bank_transaction_code="CARD_PAYMENT",
+            )
             for number, choice in enumerate(choices, 1)
         ]
 
@@ -208,8 +214,8 @@ async def test_accepting_many_does_what_was_suggested_for_each_one(
     await db.commit()
 
     assert summary == {"accepted": 7, "skipped": 1, "also_updated": 2}
-    # Each one apart, the rules, and then the movements that follow.
-    assert len([sql for sql in log.statements if sql.startswith("SELECT")]) == 8
+    # The categories, the transfers, the rules, and then the movements that follow.
+    assert len([sql for sql in log.statements if sql.startswith("SELECT")]) == 9
     for tx in (*same, *different, *unknown):
         await db.refresh(tx)
     assert {tx.id: tx.category_id for tx in (*same, *different, *unknown)} == {

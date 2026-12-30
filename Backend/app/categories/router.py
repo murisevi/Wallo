@@ -63,8 +63,8 @@ async def correct_transaction_category(
 ) -> CategoryCorrectionResponse:
     """Correct the category for a transaction.
 
-    Records a CategoryCorrection and updates the merchant mapping so the same
-    merchant is auto-categorised on subsequent syncs.
+    The others of its merchant follow, also in the next syncs, if one movement is
+    enough to tell or if the user asks for it.
     """
     try:
         transaction, also_updated = await service.correct_category(
@@ -72,6 +72,7 @@ async def correct_transaction_category(
             user_id=current_user.id,
             transaction_id=transaction_id,
             new_category_id=data.category_id,
+            apply_to_similar=data.apply_to_similar,
         )
     except ValueError as exc:
         raise HTTPException(

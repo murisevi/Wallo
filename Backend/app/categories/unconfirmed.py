@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category, LearnedCategory, Merchant
 from app.categories.schemas import CategoryResponse, UnconfirmedMerchant
-from app.categories.service import read_merchant
+from app.categories.service import read_merchant, scope_of
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
 
@@ -24,7 +24,11 @@ _WAIT_FOR_PROFILE = timedelta(days=1)
 async def list_unconfirmed(
     db: AsyncSession, user_id: uuid.UUID
 ) -> list[UnconfirmedMerchant]:
-    """Shops without a category in the connected accounts, the most repeated first."""
+    """Shops without a category in the connected accounts, the most repeated first.
+
+    In those that sell a bit of everything, each purchase is decided on its own: see
+    ``correction_scope``.
+    """
     waits_since = datetime.now(timezone.utc) - _WAIT_FOR_PROFILE
     gaps = (
         select(
@@ -76,11 +80,13 @@ async def list_unconfirmed(
     return [
         UnconfirmedMerchant(
             transaction_id=transaction.id,
-            name=string.capwords(read_merchant(transaction).name),
+            name=string.capwords(merchant.name),
             movements=total,
+            correction_scope=scope_of(merchant),
             suggested_category=(
                 CategoryResponse.model_validate(suggested) if suggested else None
             ),
         )
         for transaction, total, suggested in rows
+        for merchant in [read_merchant(transaction)]
     ]

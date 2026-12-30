@@ -12,7 +12,7 @@ import re
 
 # ── Known merchants organised by category ─────────────────────────────────────
 # Keys: uppercase, as returned by merchant_name.clean_name().
-# Values: exact category name matching seed.py DEFAULT_CATEGORIES.
+# Values: the internal name of a category of catalog.py.
 # Longest key always wins — do NOT move keys without understanding the order.
 
 KNOWN_MERCHANTS: dict[str, str] = {
@@ -84,7 +84,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "DOMINOS": "Restaurantes y Bares",
     "POPEYES": "Restaurantes y Bares",
     "SUBWAY": "Restaurantes y Bares",
-    "GLOVO": "Restaurantes y Bares",
     "VIPS": "Restaurantes y Bares",
     "GOIKO": "Restaurantes y Bares",
     "PANS CO": "Restaurantes y Bares",
@@ -166,15 +165,23 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "MELIA": "Viajes",
 
     # ── Vivienda ──────────────────────────────────────────────────────────────
-    "LEROY MERLIN": "Vivienda",
-    "BRICOMART": "Vivienda",
-    "BRICODEPOT": "Vivienda",
     "IDEALISTA": "Vivienda",
     "HABITACLIA": "Vivienda",
     "FOTOCASA": "Vivienda",
-    "BAUHAUS": "Vivienda",
-    "IKEA": "Vivienda",
-    "AKI": "Vivienda",
+
+    # ── Muebles y hogar ───────────────────────────────────────────────────────
+    "LEROY MERLIN": "Muebles y hogar",
+    "MAISONS DU MONDE": "Muebles y hogar",
+    "BRICOMART": "Muebles y hogar",
+    "BRICODEPOT": "Muebles y hogar",
+    "BAUHAUS": "Muebles y hogar",
+    "JYSK": "Muebles y hogar",
+    "IKEA": "Muebles y hogar",
+    "AKI": "Muebles y hogar",
+
+    # ── Cuidado personal ──────────────────────────────────────────────────────
+    "SEPHORA": "Cuidado personal",
+    "PRIMOR": "Cuidado personal",
 
     # ── Suministros ───────────────────────────────────────────────────────────
     "OCTOPUS ENERGY": "Suministros",
@@ -207,6 +214,9 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "DIGI": "Suministros",          # short — word boundary essential
 
     # ── Salud ─────────────────────────────────────────────────────────────────
+    "SANITAS DENTAL": "Salud",      # Its dentists, not its policies
+    "ADESLAS DENTAL": "Salud",
+    "HOSPITAL SANITAS": "Salud",
     "CLINICA DENTAL": "Salud",
     "OPTICAS VISION": "Salud",
     "GENERAL OPTICA": "Salud",
@@ -214,7 +224,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "LABORATORIO ANALISIS": "Salud",
     "LABORATORIO CLINICO": "Salud",
     "CENTRO MEDICO": "Salud",
-    "MAPFRE SALUD": "Salud",
     "QUIRONSALUD": "Salud",
     "FISIOTERAPIA": "Salud",
     "FISIOTERAPEUTA": "Salud",
@@ -226,8 +235,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "OCULISTA": "Salud",
     "HOSPITAL": "Salud",
     "CLINICA": "Salud",
-    "SANITAS": "Salud",
-    "ADESLAS": "Salud",
     "OPTICA": "Salud",
 
     # ── Ocio ──────────────────────────────────────────────────────────────────
@@ -281,8 +288,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "PRIMARK": "Ropa",
     "LEFTIES": "Ropa",
     "DECIMAS": "Ropa",
-    "VINTED": "Ropa",
-    "WALLAPOP": "Ropa",
     "CAMPER": "Ropa",
     "MANGO": "Ropa",
     "OYSHO": "Ropa",
@@ -361,6 +366,8 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "HELVETIA": "Seguros",
     "ALLIANZ": "Seguros",
     "MAPFRE": "Seguros",
+    "SANITAS": "Seguros",
+    "ADESLAS": "Seguros",
     "OCASO": "Seguros",
     "CASER": "Seguros",
     "ZURICH": "Seguros",
@@ -386,17 +393,10 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "IBKR": "Inversión",
 
     # ── Otros gastos ──────────────────────────────────────────────────────────
+    # Wallo only suggests this category: see is_by_hand in catalog.py.
     "AGENCIA TRIBUTARIA": "Otros gastos",
-    "APPLE BILL": "Otros gastos",
-    "APPLE STORE": "Otros gastos",
-    "EL CORTE INGLES": "Otros gastos",
-    "CORTE INGLES": "Otros gastos",
-    "FLYING TIGER": "Otros gastos",
-    "NORMAL": "Otros gastos",
     "PCCOMPONENTES": "Otros gastos",
     "MEDIAMARKT": "Otros gastos",
-    "ALIEXPRESS": "Otros gastos",
-    "AMAZON": "Otros gastos",
     "HACIENDA": "Otros gastos",
     "NOTARIA": "Otros gastos",
     "NOTARIO": "Otros gastos",
@@ -413,8 +413,32 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "DGT": "Otros gastos",
 }
 
+# Shops that sell a bit of everything, or platforms that do not say what was bought.
+# Neither their name nor what the model thinks of them tells the category, so each
+# purchase waits for the user. The value is what to suggest, if anything.
+MIXED_SHOPS: dict[str, str | None] = {
+    "GLOVO": "Restaurantes y Bares",
+    "EL CORTE INGLES": None,
+    "CORTE INGLES": None,
+    "FLYING TIGER": None,
+    "GOOGLE PLAY": None,
+    "APPLE STORE": None,
+    "ALIEXPRESS": None,
+    "APPLE BILL": None,
+    "APPLE COM": None,
+    "WALLAPOP": None,
+    "AMAZON": None,
+    "NORMAL": None,
+    "VINTED": None,
+    "AMZN": None,
+    "TEMU": None,
+    "EBAY": None,
+}
+
 # Pre-sort keys by descending length once at module load — longest wins.
-_SORTED_KEYS: list[str] = sorted(KNOWN_MERCHANTS, key=len, reverse=True)
+_SORTED_KEYS: list[str] = sorted(
+    [*KNOWN_MERCHANTS, *MIXED_SHOPS], key=len, reverse=True
+)
 
 # Compiled regex cache to avoid recompiling on every call.
 _PATTERN_CACHE: dict[str, re.Pattern[str]] = {}
@@ -433,6 +457,12 @@ def _word_match(text: str, key: str) -> bool:
     return bool(_PATTERN_CACHE[key].search(text))
 
 
+def _find_key(cleaned_description: str) -> str | None:
+    """The longest one: "AMAZON PRIME" is not "AMAZON"."""
+    text = re.sub(r"[-.]", " ", cleaned_description)
+    return next((key for key in _SORTED_KEYS if _word_match(text, key)), None)
+
+
 def match_known_merchant(
     cleaned_description: str,
 ) -> tuple[str, float] | None:
@@ -447,8 +477,14 @@ def match_known_merchant(
     Returns:
         ``(category_name, 0.90)`` on a match, ``None`` otherwise.
     """
-    text = re.sub(r"[-.]", " ", cleaned_description)
-    for key in _SORTED_KEYS:
-        if _word_match(text, key):
-            return KNOWN_MERCHANTS[key], 0.90
-    return None
+    key = _find_key(cleaned_description)
+    return (KNOWN_MERCHANTS[key], 0.90) if key in KNOWN_MERCHANTS else None
+
+
+def is_mixed_shop(cleaned_description: str) -> bool:
+    """Whether knowing the shop does not tell what was bought."""
+    return _find_key(cleaned_description) in MIXED_SHOPS
+
+
+def suggest_for_mixed_shop(cleaned_description: str) -> str | None:
+    return MIXED_SHOPS.get(_find_key(cleaned_description) or "")

@@ -19,7 +19,7 @@ from app.auth.models import User
 from app.auth.service import create_user_session
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
-from app.categories.seed import NON_SPENDING_CATEGORIES
+from app.categories.catalog import CATALOG, NON_SPENDING_CATEGORIES
 from app.reports import service
 from app.reports.schemas import CategorySpending, PeriodEnum
 from app.transactions.models import Transaction
@@ -67,7 +67,11 @@ async def books(db: AsyncSession) -> Books:
     """Two years of movements, plus others that no report may count."""
     rng = random.Random(7)  # noqa: S311 - repeatable test data
     names = ["Ocio", "Nómina", "Ropa", *sorted(NON_SPENDING_CATEGORIES)]
-    categories = [Category(name=name, icon="x", type="expense") for name in names]
+    income = {"Nómina", "Retirada de inversión"}
+    categories = [
+        Category(name=name, icon="x", type="income" if name in income else "expense")
+        for name in names
+    ]
     users = [
         User(email=f"{i}-{uuid.uuid4()}@example.com", name="T", hashed_password="x")  # noqa: S106
         for i in range(2)
@@ -139,6 +143,12 @@ def amounts(categories: list[CategorySpending]) -> dict[str, Decimal]:
     return {item.name: item.amount for item in categories}
 
 
+def displayed(name: str | None) -> str:
+    """What the user reads for a category of the system."""
+    entries = {entry.name: entry.display_name for entry in CATALOG}
+    return entries[name] if name else "Sin categoría"
+
+
 @pytest.mark.parametrize(("period", "ref"), CASES)
 async def test_overview_matches_the_row_by_row_calculation(
     db: AsyncSession, books: Books, period: PeriodEnum, ref: date
@@ -161,7 +171,7 @@ async def test_overview_matches_the_row_by_row_calculation(
     assert ranking == sorted(ranking, reverse=True)
 
     expected = by_label(
-        [(r.category or "Ingresos", r.amount) for r in counted if r.amount > 0]
+        [(r.category or "Sin categoría", r.amount) for r in counted if r.amount > 0]
     )
     assert amounts(result.income.categories) == expected
     assert result.income.total_income == sum(expected.values(), Decimal(0))
@@ -214,7 +224,7 @@ async def test_cashflow_adds_up_like_the_sankey_links(
     assert {item.label: item.amount for item in cashflow.income} == income
     # Unlike the category report, the diagram includes money moved to the broker.
     assert {item.label: item.amount for item in cashflow.expenses} == by_label(
-        [(r.category or "Sin categoría", -r.amount) for r in rows if r.amount < 0]
+        [(displayed(r.category), -r.amount) for r in rows if r.amount < 0]
     )
 
     links = by_label([(link.source, link.value) for link in sankey.links])
@@ -245,8 +255,7 @@ async def test_csv_contains_every_movement(db: AsyncSession, books: Books) -> No
     assert header[0] == "Fecha"
     assert [line[0] for line in lines] == sorted(line[0] for line in lines)
     assert sorted((line[0], line[1], line[2], line[4]) for line in lines) == sorted(
-        (r.day.isoformat(), r.payer, r.category or "Sin categoría", str(r.amount))
-        for r in rows
+        (r.day.isoformat(), r.payer, displayed(r.category), str(r.amount)) for r in rows
     )
 
 

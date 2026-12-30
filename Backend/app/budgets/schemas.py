@@ -10,16 +10,6 @@ from pydantic import BaseModel, Field
 from app.core.validation import PositiveMoney
 
 
-class CategoryResponse(BaseModel):
-    id: uuid.UUID
-    name: str
-    icon: str
-    type: str
-    is_custom: bool
-
-    model_config = {"from_attributes": True}
-
-
 class BudgetCreate(BaseModel):
     category_id: uuid.UUID
     amount_limit: PositiveMoney
@@ -35,7 +25,9 @@ class BudgetResponse(BaseModel):
     id: uuid.UUID
     category_id: uuid.UUID
     category_name: str
+    category_display_name: str
     category_icon: str
+    category_color: str
     amount_limit: Decimal
     amount_spent: Decimal
     percentage: float
@@ -62,5 +54,8 @@ class BudgetSummaryResponse(BaseModel):
 class CopySourceResponse(BaseModel):
     month: int
     year: int
+    # Only of the budgets that would be copied.
     budget_count: int
     total_limit: Decimal
+    # Those of the same month that cannot have a new one.
+    omitted_categories: list[str]

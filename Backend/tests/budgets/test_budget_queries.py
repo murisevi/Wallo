@@ -205,7 +205,7 @@ async def test_comparison_uses_same_budgeted_expenses_and_days(
     ("target", "expected"),
     [((3, 2025), (12, 2024)), ((6, 2025), (12, 2024)), ((7, 2025), None)],
 )
-async def test_copy_source_looks_back_six_months_in_one_query(
+async def test_copy_source_looks_back_six_months(
     db: AsyncSession, target: tuple[int, int], expected: tuple[int, int] | None
 ) -> None:
     user_id = await make_user(db)
@@ -224,10 +224,11 @@ async def test_copy_source_looks_back_six_months_in_one_query(
     with record_queries(engine_test) as log:
         source = await find_copy_source(db, user_id, *target)
 
-    assert len(log.statements) == 1
     if expected is None:
+        assert len(log.statements) == 1
         assert source is None
         return
+    assert len(log.statements) == 2  # Also what cannot be copied
     assert source is not None
     assert (source.month, source.year) == expected
     assert (source.budget_count, source.total_limit) == (2, Decimal("150.30"))

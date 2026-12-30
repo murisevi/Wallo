@@ -67,7 +67,7 @@ async def test_only_the_name_and_the_kind_of_payment_are_sent() -> None:
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(request)
-        return httpx2.Response(200, json=message([answer(1), answer(2, "L")]))
+        return httpx2.Response(200, json=message([answer(1), answer(2, "N")]))
 
     model = model_that(reply)
     await model.ask(QUESTIONS)
@@ -104,12 +104,21 @@ async def test_it_chooses_among_the_categories_of_wallo_only() -> None:
         for line in sent[0]["system"].splitlines()
         if line[1:3] == ") "
     ]
-    # A shop is never a person, and it can be unknown.
-    assert offered == [
+    expenses = {
         category["name"]
         for category in DEFAULT_CATEGORIES
-        if category["type"] == "expense" and category["name"] != "Pagos a personas"
-    ] + ["No lo sé"]
+        if category["type"] == "expense"
+    }
+    # What the name of a shop never tells. It can also be none of the others.
+    assert expenses - set(offered) == {
+        "Comisiones bancarias",
+        "Efectivo retirado",
+        "Otros gastos",
+        "Pagos a personas",
+        "Regalos",
+    }
+    assert set(offered) - expenses == {"Ninguna"}
+    assert len(offered) == len(set(offered))
     schema = sent[0]["output_config"]["format"]["schema"]
     letters = schema["properties"]["comercios"]["items"]["properties"]["c"]["enum"]
     assert "".join(letters) == "ABCDEFGHIJKLMNOPQ"
@@ -117,7 +126,7 @@ async def test_it_chooses_among_the_categories_of_wallo_only() -> None:
 
 async def test_answers_are_matched_by_number() -> None:
     assert await ask(
-        message([answer(2, "L", 100, "Seguros"), answer(1, "B", 64, " Kiosk Ñu ")])
+        message([answer(2, "N", 100, "Seguros"), answer(1, "B", 64, " Kiosk Ñu ")])
     ) == [
         Answer("Restaurantes y Bares", 0.64, "KIOSK NU"),
         Answer("Seguros", 1.0, "SEGUROS"),
@@ -125,7 +134,7 @@ async def test_answers_are_matched_by_number() -> None:
 
 
 async def test_not_knowing_is_also_an_answer() -> None:
-    assert await ask(message([answer(1, "Q", 30), answer(2, "L", 95, "")])) == [
+    assert await ask(message([answer(1, "Q", 30), answer(2, "N", 95, "")])) == [
         Answer(None, 0.0, "KIOSK"),
         Answer("Seguros", 0.95, None),
     ]
@@ -154,7 +163,7 @@ async def test_not_knowing_is_also_an_answer() -> None:
     ],
 )
 async def test_a_wrong_answer_counts_only_as_missing(wrong: object) -> None:
-    assert await ask(message([wrong, answer(2, "L", 95)])) == [
+    assert await ask(message([wrong, answer(2, "N", 95)])) == [
         None,
         Answer("Seguros", 0.95, "KIOSK"),
     ]
@@ -168,7 +177,7 @@ async def test_what_cannot_be_a_brand(brand: object) -> None:
 
 @pytest.mark.parametrize("other", [answer(1, "C"), answer(1), answer(1, p=104)])
 async def test_two_answers_for_the_same_shop_are_none(other: object) -> None:
-    assert await ask(message([other, answer(1, "B"), answer(2, "L")])) == [
+    assert await ask(message([other, answer(1, "B"), answer(2, "N")])) == [
         None,
         Answer("Seguros", 0.9, "KIOSK"),
     ]

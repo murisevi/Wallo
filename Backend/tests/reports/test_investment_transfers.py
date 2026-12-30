@@ -237,8 +237,9 @@ async def test_sankey_keeps_investment_as_destination() -> None:
 
         labels = {node.label for node in result.nodes}
         assert "Inversión" in labels
-        assert "Alimentación" in labels
-        assert any(link.target == "cat_Inversión" for link in result.links)
+        assert "Supermercado y alimentación" in labels
+        target = f"cat_{cats['Inversión']}"
+        assert any(link.target == target for link in result.links)
 
 
 async def test_budget_pace_ignores_investment() -> None:
@@ -294,7 +295,9 @@ async def test_user_correction_still_wins() -> None:
         assert await _category_name(db, first.category_id) == "Inversión"
 
         # User manually overrides the merchant to "Otros gastos".
-        await correct_category(db, user.id, first.id, cats["Otros gastos"])
+        await correct_category(
+            db, user.id, first.id, cats["Otros gastos"], apply_to_similar=True
+        )
 
         second = _make_txn(
             user.id,

@@ -12,12 +12,12 @@ import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, case, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.models import User  # noqa: F401  Other tables refer to it
 from app.banking.models import BankAccount, BankConnection
-from app.categories.models import CategoryCorrection, Merchant
+from app.categories.models import Category, CategoryCorrection, Merchant
 from app.database import AsyncSessionLocal
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
@@ -33,6 +33,10 @@ RECENT = timedelta(days=30)
 BEFORE = timedelta(days=90)
 MAX_DROP = 10  # Points
 MAX_WAIT = timedelta(hours=48)
+
+
+# What the movement was, but not what for.
+_BY_KIND = ("Pagos a personas", "Efectivo retirado")
 
 
 @dataclass(frozen=True)
@@ -137,6 +141,45 @@ async def measure(db: AsyncSession) -> Quality:
     return Quality(assigned, changed, *expenses, *profiles)
 
 
+async def measure_coverage(db: AsyncSession) -> dict[tuple[str, str], int]:
+    """How the recent expenses got their category, and how much it says.
+
+    Many categories are not better if they are "Otros gastos" or say only the kind of
+    movement, so those are counted apart.
+    """
+    is_system = and_(Category.user_id.is_(None), Category.is_custom.is_(False))
+    is_suggested = Transaction.suggested_category_id.is_not(None)
+    says = case(
+        (and_(Transaction.category_id.is_(None), is_suggested), "sugerencia"),
+        (Transaction.category_id.is_(None), "sin categoría"),
+        (and_(is_system, Category.name.in_(_BY_KIND)), "tipo de movimiento"),
+        (and_(is_system, Category.name == "Otros gastos"), "otros gastos"),
+        else_="para qué fue",
+    ).label("says")
+    source = case(
+        (Transaction.is_manually_corrected, "a mano"),
+        (Transaction.categorization_method == "manual", "a mano"),
+        (Transaction.categorization_method == "merchant_map", "aprendida"),
+        else_="automática",
+    ).label("source")
+    rows = await db.execute(
+        select(says, source, func.count())
+        .select_from(Transaction)
+        .join(BankAccount, BankAccount.id == Transaction.account_id)
+        .join(BankConnection, BankConnection.id == BankAccount.connection_id)
+        .outerjoin(Category, Category.id == Transaction.category_id)
+        .where(
+            Transaction.date > date.today() - CHANGED_IN,
+            Transaction.amount < 0,
+            Transaction.status == "BOOK",
+            BankConnection.status != "disconnected",
+            ~is_transfer(),
+        )
+        .group_by("says", "source")
+    )
+    return {(what, how): count for what, how, count in rows}
+
+
 async def run_quality_checks(sessions: async_sessionmaker[AsyncSession]) -> None:
     """Runs as long as the server does. The first time, as soon as it starts."""
     while True:
@@ -177,9 +220,19 @@ def _show(quality: Quality) -> None:
         print(_WARNINGS[code])
 
 
+def _show_coverage(coverage: dict[tuple[str, str], int]) -> None:
+    total = sum(coverage.values())
+    print(f"\nQué dicen las categorías de los {total} gastos de los últimos 90 días:")
+    for (what, how), count in sorted(coverage.items(), key=lambda each: -each[1]):
+        is_gap = what in ("sugerencia", "sin categoría") and how == "automática"
+        label = what if is_gap else f"{what}, {how}"
+        print(f"  {label:<36}{count:>6}{count / total:>7.1%}")
+
+
 async def _main() -> None:
     async with AsyncSessionLocal() as db:
         _show(await measure(db))
+        _show_coverage(await measure_coverage(db))
 
 
 if __name__ == "__main__":

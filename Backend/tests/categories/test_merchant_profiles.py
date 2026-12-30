@@ -12,7 +12,7 @@ from typing import Any
 
 import httpx2
 import pytest
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.models import User
@@ -310,6 +310,55 @@ async def test_a_doubtful_answer_only_suggests(
 
     [later] = await sync(db, account, raw("Kiosk Inventado"))
     assert await look(db, later) == suggested
+
+
+async def test_a_profile_that_is_not_enough_does_not_go_on_forever(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    """It still matches the query, so only what changes is worth saving."""
+    ids = await sync(db, account, raw("Kiosk Inventado"), raw("Amazon"))
+    redis = FakeRedis()
+
+    await run_round(TestSessionLocal, FakeModel(Answer("Regalos", 0.95, None)), redis)
+
+    suggested = (None, None, "Regalos", "merchant_suggested")
+    assert [await look(db, id_) for id_ in ids] == [suggested, GAP]
+    assert len(redis.deleted) == 1
+    for _ in range(2):
+        await run_round(TestSessionLocal, FakeModel(), redis)
+    assert len(redis.deleted) == 1
+
+
+async def test_what_was_there_before_the_catalogue_waits_for_somebody(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    before, after = await sync(
+        db, account, raw("Kiosk Inventado"), raw("Barex Inventado")
+    )
+    installed = await db.scalar(
+        select(func.max(Category.created_at)).where(Category.user_id.is_(None))
+    )
+    await db.execute(
+        update(Transaction)
+        .where(Transaction.id == before)
+        .values(created_at=installed - timedelta(days=1))
+    )
+    # One of the user does not count: they create them when they want.
+    db.add(
+        Category(
+            name="Mía",
+            icon="x",
+            is_custom=True,
+            user_id=account.user_id,
+            created_at=datetime.now(timezone.utc) + timedelta(days=1),
+        )
+    )
+    await db.commit()
+
+    await run_round(TestSessionLocal, FakeModel())
+
+    assert await look(db, before) == GAP
+    assert await look(db, after) == SOLVED
 
 
 async def test_what_is_already_decided_is_not_looked_at_again(

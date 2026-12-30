@@ -233,7 +233,7 @@ def test_the_tables_understand_clean_names(table: dict, match) -> None:
         ("Überweisung Ana", None, None, "transfer"),
         ("RETIRADA DE EFECTIVO EN CAJERO AUTOMATICO 0049737", None, None, "cash"),
         ("Hæveautomat Torvet", None, None, "cash"),
-        ("LIQUIDACION CUENTA", None, None, "fee"),
+        ("LIQUIDACION CUENTA", None, None, "other"),
         ("Tienda", None, None, "other"),
     ],
 )

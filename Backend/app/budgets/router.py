@@ -12,7 +12,6 @@ from app.budgets.schemas import (
     BudgetResponse,
     BudgetSummaryResponse,
     BudgetUpdate,
-    CategoryResponse,
     CopySourceResponse,
 )
 from app.budgets.service import (
@@ -24,6 +23,7 @@ from app.budgets.service import (
     get_monthly_summary,
     update_budget,
 )
+from app.categories.schemas import CategoryResponse
 from app.dependencies import CurrentUser, DbSession
 
 router = APIRouter(prefix="/budgets", tags=["budgets"])

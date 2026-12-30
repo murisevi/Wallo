@@ -87,10 +87,8 @@ class TestMatchKeywordRule:
         assert result is not None
         assert result[0] == "Alimentación"
 
-    def test_estanco_otros_gastos(self) -> None:
-        result = match_keyword_rule("ESTANCO ODONNE")
-        assert result is not None
-        assert result[0] == "Otros gastos"
+    def test_estanco_is_only_a_suggestion(self) -> None:
+        assert match_keyword_rule("ESTANCO ODONNE") == ("Otros gastos", 0.62)
 
     def test_bar_is_suggestion_strength(self) -> None:
         result = match_keyword_rule("OLIVARES BAR")

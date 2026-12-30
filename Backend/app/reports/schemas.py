@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from decimal import Decimal
 from enum import Enum
 
@@ -16,7 +17,10 @@ class PeriodEnum(str, Enum):
 
 
 class CategorySpending(BaseModel):
+    # None for the movements without a category. Two can have the same name.
+    category_id: uuid.UUID | None
     name: str
+    display_name: str
     amount: Decimal
     percentage: float
     color: str
@@ -99,8 +103,14 @@ class CashflowItem(BaseModel):
     amount: Decimal
 
 
+class CashflowExpense(CashflowItem):
+    # None for the movements without a category. Two can have the same name.
+    category_id: uuid.UUID | None
+    color: str
+
+
 class CashflowResponse(BaseModel):
     """Income by payer and expenses by category, each with the largest first."""
 
     income: list[CashflowItem]
-    expenses: list[CashflowItem]
+    expenses: list[CashflowExpense]

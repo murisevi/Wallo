@@ -89,9 +89,18 @@ async def pay(db: AsyncSession, account: BankAccount, *names: str) -> list[Trans
     return payments
 
 
-async def correct(db: AsyncSession, payment: Transaction, name: str) -> int:
+async def correct(
+    db: AsyncSession,
+    payment: Transaction,
+    name: str,
+    apply_to_similar: bool | None = True,
+) -> int:
     _, also_updated = await correct_category(
-        db, payment.user_id, payment.id, await category(db, name)
+        db,
+        payment.user_id,
+        payment.id,
+        await category(db, name),
+        apply_to_similar=apply_to_similar,
     )
     return also_updated
 
@@ -471,7 +480,13 @@ async def test_what_changed_since_the_user_saw_it_is_not_confirmed(
     db: AsyncSession, account: BankAccount, owner: AsyncClient
 ) -> None:
     payments = await pay(
-        db, account, "Bar Zunexa", "Tienda Zunexa", "Bar Lunex", "Bar Zurbax", "Bar Uno"
+        db,
+        account,
+        "Bar Zunexa",
+        "Eventos Zunexa",
+        "Bar Lunex",
+        "Bar Zurbax",
+        "Bar Uno",
     )
     await db.commit()
     shops = {
@@ -480,10 +495,10 @@ async def test_what_changed_since_the_user_saw_it_is_not_confirmed(
     }
     assert {each["suggested_category"]["name"] for each in shops.values()} == {
         "Restaurantes y Bares",
-        "Otros gastos",
+        "Ocio",
     }
     # Their profiles arrive and suggest something else…
-    for name in ("BAR ZUNEXA", "TIENDA ZUNEXA"):
+    for name in ("BAR ZUNEXA", "EVENTOS ZUNEXA"):
         await add_shop(db, name, sells="Ropa", confidence=0.7)
     await categorize_batch(db, payments[:2], account.user_id)
     # … and in another tab the user leaves one blank, and gives another its category.
@@ -517,9 +532,9 @@ async def test_confirming_several_shops_of_the_same_chain(
     db: AsyncSession, account: BankAccount, owner: AsyncClient
 ) -> None:
     """Each one gets what the user saw, not what follows from the previous one."""
-    for name in ("BAR ZUNEXA", "TIENDA ZUNEXA", "ZUNEXA"):
-        await add_shop(db, name, brand="ZUNEXA", sells="Ocio", confidence=0.55)
-    payments = await pay(db, account, "Bar Zunexa", "Tienda Zunexa", "Zunexa")
+    for name in ("BAR ZUNEXA", "EVENTOS ZUNEXA", "ZUNEXA"):
+        await add_shop(db, name, brand="ZUNEXA", sells="Salud", confidence=0.55)
+    payments = await pay(db, account, "Bar Zunexa", "Eventos Zunexa", "Zunexa")
     payments[2].suggested_category_id = None
     await db.commit()
     shops = (await owner.get("/api/v1/categories/unconfirmed")).json()
@@ -528,7 +543,7 @@ async def test_confirming_several_shops_of_the_same_chain(
     }
     assert seen == {
         "Bar Zunexa": "Restaurantes y Bares",
-        "Tienda Zunexa": "Otros gastos",
+        "Eventos Zunexa": "Ocio",
         "Zunexa": None,
     }
 
@@ -540,7 +555,7 @@ async def test_confirming_several_shops_of_the_same_chain(
     }
     assert await names_of(db, payments) == [
         "Restaurantes y Bares",
-        "Otros gastos",
+        "Ocio",
         # The user said two things about the chain, so it does not tell.
         None,
     ]

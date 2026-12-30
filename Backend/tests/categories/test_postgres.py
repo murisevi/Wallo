@@ -6,21 +6,24 @@ import sys
 import uuid
 from collections import Counter
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.models import User
 from app.banking.models import BankAccount
-from app.categories import history, service
+from app.categories import history, lot, service
 from app.categories.merchant_model import Answer, Question
 from app.categories.merchant_profiles import ask_pending, find_shops, run_round
 from app.categories.models import Category, CategoryRun, Merchant
-from app.categories.seed import seed_default_categories
+from app.categories.seed import DEFAULT_CATEGORIES, seed_default_categories
 from app.categories.service import correct_category
 from app.transactions.models import Transaction
 from app.transactions.service import store_transactions
+from tests.categories.test_cascade import movement
 from tests.categories.test_merchant_profiles import raw
 from tests.servers import isolated_postgres
 from tests.transfers.factories import add_account, add_user
@@ -263,3 +266,61 @@ async def test_the_command_runs_on_its_own() -> None:
     _, errors = await process.communicate()
 
     assert "No hay ningún cambio con el número 0" in errors.decode()
+
+
+# ── The catalogue ─────────────────────────────────────────────────────────────
+
+
+async def test_two_servers_that_start_at_once(sessions: Sessions) -> None:
+    async def start() -> dict[str, uuid.UUID]:
+        async with sessions() as db:
+            return await seed_default_categories(db)
+
+    async with asyncio.timeout(20):
+        first, *others = await asyncio.gather(*(start() for _ in range(4)))
+
+    assert others == [first] * 3
+    async with sessions() as db:
+        total = await db.scalar(select(func.count(Category.id)))
+    assert total == len(first) == len(DEFAULT_CATEGORIES)
+
+
+async def test_the_lot_does_not_wait_nor_do_half(
+    sessions: Sessions, accounts: list[BankAccount], tmp_path: Path
+) -> None:
+    account, path = accounts[0], tmp_path / "lot.json"
+    async with sessions() as db:
+        home = await db.scalar(select(Category.id).where(Category.name == "Vivienda"))
+        old = [movement(account, "Ikea", code="CARD_PAYMENT") for _ in range(3)]
+        for each in old:
+            each.category_id = home
+            each.categorization_method = "global_dict"
+        db.add_all(old)
+        await db.commit()
+        email = await db.scalar(select(User.email).where(User.id == account.user_id))
+    assert email
+    await lot.preview(sessions, email, path)
+
+    async with sessions() as db, asyncio.timeout(20):
+        # A sync that is writing one of them.
+        await db.get(Transaction, old[1].id, with_for_update=True)
+        with pytest.raises(lot.LotError, match="Otro proceso"):
+            await lot.apply(sessions, path)
+        await db.rollback()
+    assert await methods(sessions) == {"global_dict": 3}
+
+    async with asyncio.timeout(20):
+        # Twice at the same time is the same as once.
+        applied = await asyncio.gather(*(lot.apply(sessions, path) for _ in range(2)))
+    [number] = [each for each in applied if each is not None]
+    async with sessions() as db:
+        names = await db.scalars(
+            select(Category.name).join(
+                Transaction, Transaction.category_id == Category.id
+            )
+        )
+        assert set(names) == {"Muebles y hogar"}
+
+    await history.undo(sessions, number)
+    async with sessions() as db:
+        assert set(await db.scalars(select(Transaction.category_id))) == {home}

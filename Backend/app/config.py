@@ -205,6 +205,9 @@ class Settings(BaseSettings):
     # Anthropic API key to ask what a shop sells. Optional: without it, nothing is
     # sent and the shops that Wallo does not know stay without a category.
     merchant_model_api_key: str = ""
+    # Show "Vivienda" as "Alquiler e hipoteca". Only once no furniture is left in it:
+    # app.categories.lot says how much there is.
+    category_housing_split: bool = False
 
     # ── Investments (Interactive Brokers) ─────────────────────────────────────
     # Fernet key that encrypts the users' Flex tokens. Connecting needs it.
