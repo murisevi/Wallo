@@ -224,9 +224,19 @@ not sure. It takes the first answer of this list:
 6. The category code of the card payment.
 
 A doubtful answer is only a suggestion. The transactions page starts with those shops,
-"Por confirmar", and one answer settles all their movements. When you correct a
-movement you can also choose "Solo este movimiento", which teaches nothing. It is the
-only choice if the text of the bank does not tell which shop it is.
+"Por confirmar", and one answer settles all their movements.
+
+When you correct a movement, Wallo says to whom it applies before you save. For a shop,
+to all its movements, also the next ones. For a person, or a shop that sells everything
+such as Amazon, only to that movement unless you say otherwise, and "Por confirmar" asks
+for them one by one. "Solo este movimiento" teaches nothing. It is the only choice if
+the text of the bank does not tell which shop it is.
+
+The categories are in `Backend/app/categories/catalog.py`: what you read, the examples
+that the search finds, and which ones come first. `name` is how the code and the
+database know each category, so it never changes: to call it something else, change
+`label`. "Ocio y Cenas" and "Hogar y Servicios" are from an earlier version. They stay
+where they are used, and cannot be chosen again.
 
 Claude is asked once for each new shop, in the background and after the sync, and only
 if Wallo has to decide one of its movements. It gets the cleaned name of the shop, and
@@ -255,19 +265,32 @@ cents.
 
 New rules do not change what is already stored until you ask for it. This covers the
 booked movements of the connected accounts, except for the transfers and what you have
-decided. The reports leave a few categories out, such as investments: the preview says
-which movements enter them or leave them. What you undo stays undone until you apply
+decided. No movement loses its category. What you undo stays undone until you apply
 again.
+
+To look first and then change exactly that, for one user:
 
 ```bash
 cd Backend
-python -m app.categories.history             # Shows what would change
-python -m app.categories.history --apply     # Changes it, and says its number
-python -m app.categories.history --undo 1    # Gives back what there was
-python -m app.categories.quality             # Whether the categories get worse
+python -m app.categories.lot preview --user you@example.com --out ~/lot.json
+python -m app.categories.lot apply ~/lot.json   # Changes it, and says its number
+python -m app.categories.history --undo 1       # Gives back what there was
+python -m app.categories.quality                # Whether the categories get worse
 ```
 
-The server also writes the last one in its log once a week, only with counts.
+The preview asks nobody and writes nothing in the database. Its file has private data:
+it is only for you, and cannot be inside the repository. Take out of it what you do not
+want to change. If a movement is different by the time you apply it, nothing changes at
+all and you need another preview.
+
+`python -m app.categories.history`, alone or with `--apply`, does it for all the users
+at once. It can ask Claude, and decides again when it applies.
+
+The server also writes `quality` in its log once a week, only with counts.
+
+"Vivienda" had both the rent and the furniture. Furniture now has its own category, and
+the preview says how many purchases are still in the old place. When there are none, set
+`CATEGORY_HOUSING_SPLIT=true` and Wallo calls it "Alquiler e hipoteca".
 
 ## Three Ways to Run It in Docker
 
@@ -699,6 +722,7 @@ so run `make lint-backend` and `make format-check` locally on modified files.
 | `ENABLE_BANKING_REDIRECT_URL` | Authorized URL where Enable Banking returns the `code`. |
 | `BANKING_AUTO_SYNC` | Download new bank data early every day (default `true`). |
 | `MERCHANT_MODEL_API_KEY` | Optional Anthropic API key, to find out what the unknown shops sell. Use one of its own, with a low spending limit. |
+| `CATEGORY_HOUSING_SPLIT` | Shows "Vivienda" as "Alquiler e hipoteca" (default `false`). Turn it on when no furniture is left in it. |
 | `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend outside Docker. Docker sets it to `/api/v1`. |
 | `WALLO_PORT` | Port of production mode on `127.0.0.1` (default `3000`). |
 | `CORS_ORIGINS` | Origins allowed by FastAPI, separated by commas. |
