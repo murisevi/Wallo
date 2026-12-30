@@ -142,7 +142,8 @@ async def make_plan(
         else:
             rows.append((row, party.name))
 
-    proposals, kept = [], []
+    proposals: list[Proposal] = []
+    kept: list[Proposal] = []
     _, decisions = await decide_all(db, [row.movement for row, _ in rows], user_id)
     for (row, merchant), decision in zip(rows, decisions, strict=True):
         before = _state(row.movement)

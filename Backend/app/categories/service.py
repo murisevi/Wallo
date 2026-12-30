@@ -166,8 +166,9 @@ async def _load_catalogue(
         )
     ).all()
     of_chain: dict[_Chain, list[LearnedCategory]] = defaultdict(list)
-    for rule, *shop in rules:
-        if not rule.is_income and (chain := _chain_of(*shop)):
+    for rule, brand, category_id, category, version in rules:
+        chain = _chain_of(brand, category_id, category, version)
+        if chain and not rule.is_income:
             of_chain[chain].append(rule)
     profiles: dict[str, _Profile] = {}
     for keys in batched(sorted(shops), QUERY_SIZE):
@@ -197,9 +198,9 @@ async def _load_catalogue(
             if not rule.is_ambiguous
         },
         chains={
-            chain: category_id
+            chain: agreed
             for chain, taught in of_chain.items()
-            if (category_id := _agreed_category(taught))
+            if (agreed := _agreed_category(taught))
         },
         profiles=profiles,
     )
@@ -753,7 +754,7 @@ async def _load_chain_mates(
     """The merchants of the same chain as each one, itself included."""
     brands = select(Merchant.brand).where(Merchant.key.in_(merchants))
     chains: dict[_Chain, set[str]] = defaultdict(set)
-    for key, *shop in await db.execute(
+    for key, brand, category_id, category, version in await db.execute(
         select(
             Merchant.key,
             Merchant.brand,
@@ -764,7 +765,7 @@ async def _load_chain_mates(
         .outerjoin(Category, Category.id == Merchant.category_id)
         .where(Merchant.brand.in_(brands))
     ):
-        if chain := _chain_of(*shop):
+        if chain := _chain_of(brand, category_id, category, version):
             chains[chain].add(key)
     return {key: mates for mates in chains.values() for key in mates & merchants}
 
