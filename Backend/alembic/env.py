@@ -52,6 +52,7 @@ from app.recurring_charges.models import (  # noqa: F401
     RecurringExclusion,
     RecurringOccurrence,
 )
+from app.refunds.models import Refund  # noqa: F401
 from app.transactions.models import Transaction  # noqa: F401
 from app.transfers.models import SavingsBalance, Transfer  # noqa: F401
 
