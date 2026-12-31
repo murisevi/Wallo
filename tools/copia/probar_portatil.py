@@ -329,7 +329,16 @@ class Backup(unittest.TestCase):
             )
             first, *result = create()
             self.assertEqual(result, [False, 0])
-            # Un pago pendiente que se liquida con otro importe y otra fecha.
+            # El uso normal: reconectar el banco, corregir una categoría y un pago
+            # pendiente que se liquida con otro importe y otra fecha.
+            p.sql(
+                pg,
+                "wallo",
+                """UPDATE bank_accounts SET external_uid='nuevo-'||external_uid,
+                connection_id=(SELECT id FROM bank_connections WHERE status='active');
+                UPDATE transactions SET is_manually_corrected=true,updated_at=now(),
+                category_id=(SELECT id FROM categories LIMIT 1);""",
+            )
             p.sql(
                 pg,
                 "wallo",
@@ -709,31 +718,17 @@ class Backup(unittest.TestCase):
         for key in p.CRITICAL:
             with self.assertRaises(p.Invalid):
                 p.check_decrease({key: 5}, {key: 4}, False)
-        with TemporaryDirectory() as tmp:
+        # Con su propia base: la de las demás pruebas no puede perder filas.
+        with source() as pg, TemporaryDirectory() as tmp:
             folder = Path(tmp)
             first = folder / self.good.name
             first.write_bytes(self.original)
-            p.sql(
-                self.pg,
-                "wallo",
-                "DELETE FROM transactions WHERE amount>0;",
-            )
-            try:
-                with self.assertRaisesRegex(p.Invalid, "bajada"):
-                    p.create(self.pg, folder)
-                self.assertEqual(list(folder.iterdir()), [first])
-                self.assertTrue(p.create(self.pg, folder, True).is_file())
-                self.assertEqual(first.read_bytes(), self.original)
-            finally:
-                p.sql(
-                    self.pg,
-                    "wallo",
-                    SEED[
-                        SEED.index(
-                            "INSERT INTO transactions (account_id,user_id,amount,currency,date,description,debtor_name"
-                        ) : SEED.index("CREATE TABLE nueva")
-                    ],
-                )
+            p.sql(pg, "wallo", "DELETE FROM transactions WHERE amount>0;")
+            with self.assertRaisesRegex(p.Invalid, "bajada"):
+                p.create(pg, folder)
+            self.assertEqual(list(folder.iterdir()), [first])
+            self.assertTrue(p.create(pg, folder, True).is_file())
+            self.assertEqual(first.read_bytes(), self.original)
 
 
 if __name__ == "__main__":
