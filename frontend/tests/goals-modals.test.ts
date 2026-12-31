@@ -170,7 +170,11 @@ async function mountGoalsPage(
       React.createElement(QueryClientProvider, { client }, React.createElement(GoalsPage)),
     );
   });
-  await flush();
+  for (let i = 0; i < 20; i += 1) {
+    await flush();
+    if (doc.body.textContent?.includes('Objetivos de ahorro')) break;
+    await new Promise((r) => setTimeout(r, 10));
+  }
 
   return {
     window: win,
@@ -525,6 +529,131 @@ it('shows Spanish role="alert" error inside create, edit, and delete modals on f
     assert.ok(deleteAlert, 'Delete dialog must render role="alert" on error');
     assert.match(deleteAlert.textContent ?? '', /No se pudo eliminar el objetivo/);
     assert.ok(deleteAlert.className.includes('text-red-600'));
+  } finally {
+    await h.unmount();
+  }
+});
+
+it('strips the Pydantic "Value error," prefix from 422 validation errors on goals (L1)', async () => {
+  const h = await mountGoalsPage((req) => {
+    if (req.method === 'GET' && req.path.startsWith('/goals/')) {
+      req.resolve(200, makeSummary([]));
+    } else if (req.method === 'POST' && req.path === '/goals/') {
+      req.resolve(422, {
+        detail: [
+          {
+            type: 'value_error',
+            loc: ['body', 'target_amount'],
+            msg: 'Value error, El importe está fuera del rango admitido.',
+          },
+        ],
+      });
+    }
+  });
+
+  try {
+    await act(async () => {
+      findButton(h.document, 'Nuevo objetivo').click();
+    });
+    await h.flush();
+    await act(async () => {
+      findButton(h.document.querySelector('dialog[open]')!, 'Vacaciones').click();
+    });
+    await h.flush();
+
+    const dialog = h.document.querySelector('dialog[open]')!;
+    const targetInput = dialog.querySelector('input[type="number"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(h.window, targetInput, '99999999999');
+    });
+    await act(async () => {
+      submitForm(h.window, dialog);
+    });
+    await h.flush();
+
+    const alert = h.document.querySelector('dialog[open] [role="alert"]');
+    assert.ok(alert, 'Create modal must render role="alert" on 422 error');
+    assert.equal(alert.textContent, 'El importe está fuera del rango admitido.');
+  } finally {
+    await h.unmount();
+  }
+});
+
+it('two near-simultaneous submits on EditGoalModal and DeleteGoalDialog send only one request (L2)', async () => {
+  const goalA = makeGoal({ id: 'goal-a', name: 'Viaje A', target_amount: '1000.00' });
+  const patches: RecordedRequest[] = [];
+  const deletes: RecordedRequest[] = [];
+
+  const h = await mountGoalsPage((req) => {
+    if (req.method === 'GET' && req.path.startsWith('/goals/')) {
+      req.resolve(200, makeSummary([goalA]));
+    } else if (req.method === 'PATCH' && req.path === '/goals/goal-a') {
+      patches.push(req);
+    } else if (req.method === 'DELETE' && req.path === '/goals/goal-a') {
+      deletes.push(req);
+    }
+  });
+
+  try {
+    // 1. Edit double submit
+    await act(async () => {
+      (h.document.querySelector('button[aria-label="Editar objetivo Viaje A"]') as HTMLButtonElement).click();
+    });
+    await h.flush();
+    let dialog = h.document.querySelector('dialog[open]')!;
+    await act(async () => {
+      submitForm(h.window, dialog);
+      submitForm(h.window, dialog);
+    });
+    await h.flush();
+    assert.equal(patches.length, 1, 'Double submit on EditGoalModal must only send one PATCH');
+
+    // Retry after failed PATCH must work
+    await act(async () => {
+      patches[0].resolve(500, undefined, 'Internal Server Error');
+    });
+    await h.flush();
+    await act(async () => {
+      submitForm(h.window, dialog);
+    });
+    await h.flush();
+    assert.equal(patches.length, 2, 'Retry after failed PATCH must be allowed');
+
+    await act(async () => {
+      patches[1].resolve(200, goalA);
+    });
+    await h.flush();
+    assert.equal(Boolean(h.document.querySelector('dialog[open]')), false);
+
+    // 2. Delete double click
+    await act(async () => {
+      (h.document.querySelector('button[aria-label="Eliminar objetivo Viaje A"]') as HTMLButtonElement).click();
+    });
+    await h.flush();
+    dialog = h.document.querySelector('dialog[open]')!;
+    const confirmDelete = findButton(dialog, 'Eliminar');
+    await act(async () => {
+      confirmDelete.click();
+      confirmDelete.click();
+    });
+    await h.flush();
+    assert.equal(deletes.length, 1, 'Double click on DeleteGoalDialog must only send one DELETE');
+
+    // Retry after failed DELETE must work
+    await act(async () => {
+      deletes[0].resolve(500, undefined, 'Internal Server Error');
+    });
+    await h.flush();
+    await act(async () => {
+      findButton(h.document.querySelector('dialog[open]')!, 'Eliminar').click();
+    });
+    await h.flush();
+    assert.equal(deletes.length, 2, 'Retry after failed DELETE must be allowed');
+
+    await act(async () => {
+      deletes[1].resolve(204);
+    });
+    await h.flush();
   } finally {
     await h.unmount();
   }

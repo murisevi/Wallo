@@ -31,7 +31,7 @@ const ENGLISH_ERROR_MESSAGES = new Set([
 
 function goalErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof Error) {
-    const message = error.message.trim();
+    const message = error.message.replace(/^Value error,\s*/i, '').trim();
     if (message && !ENGLISH_ERROR_MESSAGES.has(message)) return message;
   }
   return fallback;
