@@ -1,5 +1,6 @@
 """Moving what is stored to the present categories: look at it, apply it, go back."""
 
+import asyncio
 import json
 import stat
 import uuid
@@ -85,7 +86,7 @@ async def look(
     db: AsyncSession, books: Books, path: Path, **options: Any
 ) -> dict[uuid.UUID, dict[str, Any]]:
     await lot.preview(TestSessionLocal, await email_of(db, books), path, **options)
-    content = json.loads(path.read_text())
+    content = json.loads(await asyncio.to_thread(path.read_text))
     return {uuid.UUID(each["id"]): each for each in content["movements"]}
 
 

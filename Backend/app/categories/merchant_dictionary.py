@@ -54,7 +54,7 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "PRIMAPRIX": "Alimentación",
     "COSTCO": "Alimentación",
     "MARKET": "Alimentación",
-    "DIA": "Alimentación",          # short — word boundary essential
+    "DIA": "Alimentación",  # short — word boundary essential
     "CARNICERIA": "Alimentación",
     "PANADERIA": "Alimentación",
     "PESCADERIA": "Alimentación",
@@ -64,7 +64,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "HERBOLARIO": "Alimentación",
     "ULTRAMARINOS": "Alimentación",
     "COLMADO": "Alimentación",
-
     # ── Restaurantes y Bares ──────────────────────────────────────────────────
     "FOSTER HOLLYWOOD": "Restaurantes y Bares",
     "PANS AND CO": "Restaurantes y Bares",
@@ -72,7 +71,7 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "TACO BELL": "Restaurantes y Bares",
     "FIVE GUYS": "Restaurantes y Bares",
     "PAPA JOHNS": "Restaurantes y Bares",
-    "UBER EATS": "Restaurantes y Bares",    # MUST come before UBER
+    "UBER EATS": "Restaurantes y Bares",  # MUST come before UBER
     "JUST EAT": "Restaurantes y Bares",
     "MC DONALDS": "Restaurantes y Bares",
     "CAFES MORENO": "Restaurantes y Bares",
@@ -104,19 +103,18 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "SUSHICLUB": "Restaurantes y Bares",
     "SUSHI": "Restaurantes y Bares",
     "COFFEE": "Restaurantes y Bares",
-    "COFFE": "Restaurantes y Bares",    # common Spanish typo in receipts
+    "COFFE": "Restaurantes y Bares",  # common Spanish typo in receipts
     "CAFE": "Restaurantes y Bares",
     "BODEGAS": "Restaurantes y Bares",
     "BODEGA": "Restaurantes y Bares",
     "TASCA": "Restaurantes y Bares",
-
     # ── Transporte ────────────────────────────────────────────────────────────
     "METRO SEVILLA": "Transporte",
     "METRO MADRID": "Transporte",
     "METRO BILBAO": "Transporte",
     "SABA APARCAMIENTO": "Transporte",
     "INDIGO PARK": "Transporte",
-    "REPSOL GAS": "Transporte",     # before REPSOL (longer key wins)
+    "REPSOL GAS": "Transporte",  # before REPSOL (longer key wins)
     "BLABLACAR": "Transporte",
     "PETRONOR": "Transporte",
     "GASOLINERA": "Transporte",
@@ -138,14 +136,13 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "ALSA": "Transporte",
     "IRYO": "Transporte",
     "SABA": "Transporte",
-    "UBER": "Transporte",           # AFTER UBER EATS — longest key wins
+    "UBER": "Transporte",  # AFTER UBER EATS — longest key wins
     "BOLT": "Transporte",
     "EMT": "Transporte",
     "TMB": "Transporte",
-    "BP": "Transporte",             # short — word boundary essential
+    "BP": "Transporte",  # short — word boundary essential
     "PEAJE": "Transporte",
     "PARKING": "Transporte",
-
     # ── Viajes ────────────────────────────────────────────────────────────────
     "ATRAPALO": "Viajes",
     "NH HOTELES": "Viajes",
@@ -163,12 +160,10 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "IBERIA": "Viajes",
     "AIRBNB": "Viajes",
     "MELIA": "Viajes",
-
     # ── Vivienda ──────────────────────────────────────────────────────────────
     "IDEALISTA": "Vivienda",
     "HABITACLIA": "Vivienda",
     "FOTOCASA": "Vivienda",
-
     # ── Muebles y hogar ───────────────────────────────────────────────────────
     "LEROY MERLIN": "Muebles y hogar",
     "MAISONS DU MONDE": "Muebles y hogar",
@@ -178,11 +173,9 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "JYSK": "Muebles y hogar",
     "IKEA": "Muebles y hogar",
     "AKI": "Muebles y hogar",
-
     # ── Cuidado personal ──────────────────────────────────────────────────────
     "SEPHORA": "Cuidado personal",
     "PRIMOR": "Cuidado personal",
-
     # ── Suministros ───────────────────────────────────────────────────────────
     "OCTOPUS ENERGY": "Suministros",
     "ACCIONA ENERGIA": "Suministros",
@@ -211,10 +204,9 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "AGUAS": "Suministros",
     "LOWI": "Suministros",
     "EDP": "Suministros",
-    "DIGI": "Suministros",          # short — word boundary essential
-
+    "DIGI": "Suministros",  # short — word boundary essential
     # ── Salud ─────────────────────────────────────────────────────────────────
-    "SANITAS DENTAL": "Salud",      # Its dentists, not its policies
+    "SANITAS DENTAL": "Salud",  # Its dentists, not its policies
     "ADESLAS DENTAL": "Salud",
     "HOSPITAL SANITAS": "Salud",
     "CLINICA DENTAL": "Salud",
@@ -236,7 +228,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "HOSPITAL": "Salud",
     "CLINICA": "Salud",
     "OPTICA": "Salud",
-
     # ── Ocio ──────────────────────────────────────────────────────────────────
     "ANYTIME FITNESS": "Ocio",
     "PARQUE WARNER": "Ocio",
@@ -269,7 +260,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "MUSEO": "Ocio",
     "CINES": "Ocio",
     "XBOX": "Ocio",
-
     # ── Ropa ──────────────────────────────────────────────────────────────────
     "PULL AND BEAR": "Ropa",
     "MASSIMO DUTTI": "Ropa",
@@ -298,9 +288,8 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "PUMA": "Ropa",
     "NIKE": "Ropa",
     "H M": "Ropa",
-    "HM": "Ropa",                   # short — word boundary essential
+    "HM": "Ropa",  # short — word boundary essential
     "C&A": "Ropa",
-
     # ── Educación ─────────────────────────────────────────────────────────────
     "LINKEDIN LEARNING": "Educación",
     "OPENWEBINARS": "Educación",
@@ -312,7 +301,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "ACADEMIA": "Educación",
     "EDUREKA": "Educación",
     "UDEMY": "Educación",
-
     # ── Suscripciones ─────────────────────────────────────────────────────────
     "AMAZON PRIME": "Suscripciones",
     "PRIME VIDEO": "Suscripciones",
@@ -355,7 +343,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "DAZN": "Suscripciones",
     "HBO": "Suscripciones",
     "AWS": "Suscripciones",
-
     # ── Seguros ───────────────────────────────────────────────────────────────
     "MUTUA MADRILENA": "Seguros",
     "LINEA DIRECTA": "Seguros",
@@ -374,7 +361,6 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "ASISA": "Seguros",
     "VHI": "Seguros",
     "AXA": "Seguros",
-
     # ── Mascotas ──────────────────────────────────────────────────────────────
     "CLINICA VETERINARIA": "Mascotas",
     "HOSPITAL VETERINARIO": "Mascotas",
@@ -387,11 +373,9 @@ KNOWN_MERCHANTS: dict[str, str] = {
     "ZOOPLUS": "Mascotas",
     "KIWOKO": "Mascotas",
     "GUDOG": "Mascotas",
-
     # ── Inversión ────────────────────────────────────────────────────────────
     "INTERACTIVE BROKERS": "Inversión",
     "IBKR": "Inversión",
-
     # ── Otros gastos ──────────────────────────────────────────────────────────
     # Wallo only suggests this category: see is_by_hand in catalog.py.
     "AGENCIA TRIBUTARIA": "Otros gastos",

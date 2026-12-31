@@ -123,7 +123,6 @@ async def transaction(
 
 
 class TestCategorizeTransaction:
-
     async def test_merchant_mapping_hit(
         self,
         db: AsyncSession,
@@ -252,7 +251,6 @@ class TestCategorizeTransaction:
 
 
 class TestCorrectCategory:
-
     async def test_transaction_fields_updated(
         self,
         db: AsyncSession,
@@ -291,13 +289,17 @@ class TestCorrectCategory:
         )
 
         rows = (
-            await db.execute(
-                select(CategoryCorrection).where(
-                    CategoryCorrection.transaction_id == transaction.id,
-                    CategoryCorrection.corrected_category_id == category.id,
+            (
+                await db.execute(
+                    select(CategoryCorrection).where(
+                        CategoryCorrection.transaction_id == transaction.id,
+                        CategoryCorrection.corrected_category_id == category.id,
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         assert len(rows) == 1
         assert rows[0].user_id == user.id
@@ -351,10 +353,14 @@ class TestCorrectCategory:
 
         await correct_category(db, user.id, txn.id, category.id)
         mappings = (
-            await db.execute(
-                select(LearnedCategory).where(LearnedCategory.user_id == user.id)
+            (
+                await db.execute(
+                    select(LearnedCategory).where(LearnedCategory.user_id == user.id)
+                )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
         assert mappings == []
 

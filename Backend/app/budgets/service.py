@@ -405,7 +405,8 @@ async def find_copy_source(
 ) -> CopySourceResponse | None:
     """Return CopySourceResponse for the most recent previous month with budgets.
 
-    Only those that can be created again count. Searches back up to max_lookback months. Returns None if nothing is found.
+    Only those that can be created again count. Searches back up to
+    max_lookback months. Returns None if nothing is found.
     """
     # Months counted from year 0, so that the window can cross a new year.
     target = target_year * 12 + target_month

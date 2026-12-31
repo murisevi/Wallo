@@ -224,12 +224,16 @@ async def test_delete_goal_cascade():
             await db.execute(select(SavingsGoal).where(SavingsGoal.id == created.id))
         ).scalar_one_or_none()
         remaining_contributions = (
-            await db.execute(
-                select(GoalContribution).where(
-                    GoalContribution.goal_id == created.id
+            (
+                await db.execute(
+                    select(GoalContribution).where(
+                        GoalContribution.goal_id == created.id
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
 
     assert remaining_goals is None
     assert len(remaining_contributions) == 0
