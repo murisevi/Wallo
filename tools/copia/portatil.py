@@ -558,7 +558,7 @@ def read_movements(path):
         db.execute("PRAGMA trusted_schema=OFF")
         db.row_factory = sqlite3.Row
         return {
-            row["id"]: {k: row[k] for k in row.keys() if k not in EDITABLE}
+            row["id"]: {k: v for k, v in dict(row).items() if k not in EDITABLE}
             for row in db.execute("SELECT * FROM transactions")
         }
 

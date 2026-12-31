@@ -93,8 +93,9 @@ Si el servidor ya la ha retirado devuelve 3 y se repite sin acuse.
 `dame NOMBRE` solo entrega un ZIP publicado e íntegro. El estado se escribe
 en `/var/lib/wallo-copia/estado/recibida.json` con `fecha` UTC del ZIP y
 `sha256`. Comprobarlo cada semana hasta que exista el aviso en Wallo.
-Tras una descarga válida se conservan las 30 últimas copias válidas y la
-primera disponible de cada mes. Una interrupción deja como máximo un archivo
+Tras una descarga válida se conservan las 30 últimas copias válidas, la primera
+disponible de cada mes, la última sin aviso y las referencias del aviso abierto.
+Una interrupción deja como máximo un archivo
 `.parcial` que no cuenta como copia.
 
 ## Prueba aislada del servidor y del empaquetado
@@ -158,5 +159,6 @@ Si no queda ninguna válida, la copia sale con el aviso de que no se ha podido
 comparar con nada.
 Si falla el servicio, se reintenta a los diez y veinte minutos. Después systemd
 se niega a relanzarlo durante una hora, pero `crear` se puede ejecutar a mano. En Windows
-consultar `%USERPROFILE%\.wallo-ssh\resultado.txt` para el último resultado.
+consultar `%USERPROFILE%\.wallo-ssh\resultado.txt` para el último resultado. Dice
+`OK`, `AVISO` o `ERROR`, con la fecha UTC de la copia si la hay.
 Mantener la revisión semanal del acuse hasta A4.

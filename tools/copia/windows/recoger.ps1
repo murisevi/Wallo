@@ -17,6 +17,7 @@ function Test-WalloZip([string]$Path) {
             if ($hash -ne $manifest.sha256.$name) { throw 'Contenido incorrecto' }
         }
     } finally { $archive.Dispose() }
+    return $manifest
 }
 
 function Get-WalloFiles {
@@ -40,36 +41,53 @@ function Get-WalloLatest([string]$Digest) {
 
 function Remove-WalloSurplus {
     # Calcular la lista completa antes de borrar. Solo cuentan ZIP validos.
+    # Se quedan aparte la ultima sin aviso y las que hacen falta para resolver uno.
+    $keep = $null
+    $good = $null
     $valid = @(foreach ($file in @(Get-WalloFiles)) {
-        try { Test-WalloZip $file.FullName } catch { continue }
+        try { $manifest = Test-WalloZip $file.FullName } catch { continue }
+        if ($null -eq $keep) { $keep = @($manifest.referencias) }
+        if (-not ($good -or $manifest.historial_cambiado)) { $good = $file.Name }
         $file
     })
     $first = @{}
     foreach ($file in $valid) { $first[$file.Name.Substring(6,6)] = $file.Name }
     foreach ($file in ($valid | Select-Object -Skip 30)) {
-        if ($first[$file.Name.Substring(6,6)] -ne $file.Name) {
+        if (($first[$file.Name.Substring(6,6)] -ne $file.Name) -and
+            ($file.Name -ne $good) -and ($keep -notcontains $file.Name)) {
             Remove-Item -LiteralPath $file.FullName
         }
     }
 }
 
+function Get-WalloResult($Manifest) {
+    # PowerShell 7 ya convierte la fecha al leer el JSON y 5.1 la deja en texto.
+    $date = ([datetime]$Manifest.fecha).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')
+    if ($Manifest.historial_cambiado) {
+        return "AVISO - copia del $date UTC recibida, pero faltan o han cambiado " +
+            'movimientos ya cerrados. No borres las copias anteriores.'
+    }
+    return "OK - copia del $date UTC comprobada"
+}
+
+# Devuelve el manifiesto de la ultima copia, recien descargada o ya local.
 function Receive-WalloCopy {
     $digest = '-'
     foreach ($file in @(Get-WalloFiles)) {
         try {
-            Test-WalloZip $file.FullName
+            $manifest = Test-WalloZip $file.FullName
             $digest = Get-WalloHash $file.FullName
             break
         } catch { continue }
     }
     $latest = Get-WalloLatest $digest
     $name, $expected = $latest.Split(' ')
-    if ($expected -eq $digest) { return }
+    if ($expected -eq $digest) { return $manifest }
     $final = Join-Path $folder $name
     if ((Test-Path -LiteralPath $final -PathType Leaf) -and ((Get-WalloHash $final) -eq $expected)) {
-        Test-WalloZip $final
+        $manifest = Test-WalloZip $final
         [void](Get-WalloLatest $expected)
-        return
+        return $manifest
     }
     $partial = Join-Path $folder 'wallo.zip.parcial'
     if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
@@ -82,7 +100,7 @@ function Receive-WalloCopy {
     if (($LASTEXITCODE -ne 0) -or ((Get-WalloHash $partial) -ne $expected)) {
         throw 'Descarga incompleta o huella incorrecta.'
     }
-    Test-WalloZip $partial
+    $manifest = Test-WalloZip $partial
     if (Test-Path -LiteralPath $final) {
         # Incluso si la copia anterior esta danada, conservarla aparte.
         [IO.File]::Move($final, ($final + '.' + [guid]::NewGuid().ToString() + '.anterior'))
@@ -91,6 +109,7 @@ function Receive-WalloCopy {
     Remove-WalloSurplus
     # Si falla, la consulta de la proxima hora vuelve a enviar la misma huella.
     [void](Get-WalloLatest $expected)
+    return $manifest
 }
 
 $resultPath = Join-Path $PSScriptRoot 'resultado.txt'
@@ -112,9 +131,9 @@ try {
             '-o','StrictHostKeyChecking=yes','-o','IdentitiesOnly=yes','-o','BatchMode=yes',
             '-o','ConnectTimeout=10','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=3')
         $lock = [IO.File]::Open((Join-Path $PSScriptRoot 'recogida.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-        try { Receive-WalloCopy } finally { $lock.Dispose() }
+        try { $result = Get-WalloResult (Receive-WalloCopy) } finally { $lock.Dispose() }
     } finally { Pop-Location }
-    Set-Content -LiteralPath $resultPath -Encoding UTF8 -Value "$(Get-Date -Format o) OK - copia comprobada"
+    Set-Content -LiteralPath $resultPath -Encoding UTF8 -Value "$(Get-Date -Format o) $result"
 } catch {
     Set-Content -LiteralPath $resultPath -Encoding UTF8 -Value "$(Get-Date -Format o) ERROR - $($_.Exception.Message)"
     throw
