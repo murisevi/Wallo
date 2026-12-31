@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Plus, ChevronDown, ChevronUp } from 'lucide-react';
+import { HeaderAction } from '@/components/features/mobile/MobileHeader';
 import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal, useAddContribution } from '@/hooks/useGoals';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { GoalSummaryCard } from '@/components/features/goals/GoalSummaryCard';
@@ -86,12 +87,13 @@ export default function GoalsPage() {
   }
 
   return (
-    <div className="space-y-6 pb-32">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold text-[#303333]">Objetivos de ahorro</h1>
+    <div className="space-y-6 pb-32 movil:pb-0">
+      <HeaderAction label="Nuevo objetivo" icon={Plus} onClick={() => setShowNewModal(true)} />
+      <div className="flex items-center justify-between movil:contents">
+        <h1 className="text-2xl font-bold text-[#303333] movil:sr-only">Objetivos de ahorro</h1>
         <button
           onClick={() => setShowNewModal(true)}
-          className="flex items-center gap-2 rounded-full bg-[#0060ad] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] transition-colors"
+          className="flex items-center gap-2 rounded-full bg-[#0060ad] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] transition-colors movil:hidden"
         >
           <Plus size={16} />
           Nuevo objetivo

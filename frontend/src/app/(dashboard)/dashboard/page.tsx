@@ -43,7 +43,7 @@ import type { RecurringCharge } from '@/types';
 
 function SkeletonHero() {
   return (
-    <div className="animate-pulse rounded-3xl bg-[#e8f5ee] px-8 py-12 text-center">
+    <div className="home-hero animate-pulse rounded-3xl bg-[#e8f5ee] px-8 py-12 text-center">
       <div className="mx-auto h-3 w-40 rounded-full bg-[#cce8d7]" />
       <div className="mx-auto mt-5 h-16 w-72 rounded-2xl bg-[#cce8d7]" />
       <div className="mx-auto mt-4 h-3 w-48 rounded-full bg-[#cce8d7]" />
@@ -87,12 +87,12 @@ export default function DashboardPage() {
   if (isLoading || !user) {
     return (
       <div className="space-y-8">
-        <div>
+        <div className="movil:hidden">
           <div className="h-8 w-48 animate-pulse rounded-full bg-[#f3f4f3]" />
           <div className="mt-2 h-4 w-64 animate-pulse rounded-full bg-[#edeeed]" />
         </div>
         <SkeletonHero />
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="rounded-2xl bg-white p-6 shadow-card-md">
             <div className="mb-4 h-5 w-40 animate-pulse rounded-full bg-[#f3f4f3]" />
             {[0, 1, 2, 3, 4].map((i) => <SkeletonRow key={i} />)}
@@ -126,34 +126,44 @@ export default function DashboardPage() {
 
   // ── Content ──────────────────────────────────────────────────────────────
   return (
-    <div className="space-y-8">
-      {/* Greeting */}
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 wrap-anywhere">
+    <div className="space-y-8 movil:flex movil:flex-col">
+      {/* Greeting: on a phone, in the header */}
+      <div className="flex flex-wrap items-start justify-between gap-2 movil:contents">
+        <div className="min-w-0 wrap-anywhere movil:sr-only">
           <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
             Hola, {firstName}
           </h1>
           <p className="mt-1 text-sm text-[#5d605f]">Que tengas un día tranquilo y bajo control.</p>
         </div>
-        {hasAccounts && <SyncBanksButton />}
+        {hasAccounts && (
+          <div className="mt-1 ml-auto max-w-full movil:hidden">
+            <SyncBanksButton />
+          </div>
+        )}
       </div>
 
       <BankNotices />
       <UnconvertedNotice currencies={data?.unconverted_currencies ?? []} />
 
-      {/* Hero balance card — soft mint green */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-4 py-12 text-center sm:px-8 shadow-card-md">
+      {/* Hero balance card — soft mint green. On a phone it goes on from the header, so it
+          is the first thing, above the notices. */}
+      <div className="home-hero movil:order-first relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-4 py-12 text-center sm:px-8 shadow-card-md">
         {/* Decorative rings */}
-        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/30" />
+        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/30 movil:top-0" />
         <div className="pointer-events-none absolute -bottom-20 -left-20 h-72 w-72 rounded-full bg-white/20" />
 
         <p className="relative text-xs font-bold uppercase tracking-[0.22em] text-[#5d605f]">
           Dinero libre disponible
         </p>
-        <p className="relative mt-4 text-[clamp(2.25rem,11vw,3.75rem)] font-extrabold tabular-nums tracking-tight text-[#1a3a2a] lg:text-7xl">
+        <p className="relative mt-4 text-[clamp(2.25rem,11vw,3.75rem)] font-extrabold tabular-nums tracking-tight text-[#1a3a2a] lg:text-7xl movil:mt-1">
           <Amount value={data?.available_balance} currency={userCurrency} size="large" />
         </p>
-        <div className="relative mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/60 px-4 py-1.5 backdrop-blur-sm">
+        {hasAccounts && (
+          <div className="relative hidden movil:block">
+            <SyncBanksButton isInHero />
+          </div>
+        )}
+        <div className="relative mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/60 movil:mt-2 px-4 py-1.5 backdrop-blur-sm">
           <TrendingDown size={13} className="text-[#216c36]" />
           <p className="text-xs font-medium text-[#5d605f]">
             {accountCount === 0

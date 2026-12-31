@@ -229,7 +229,15 @@ async function signIn(page, email) {
   await page.waitForURL('**/dashboard');
 }
 
-const menuLink = (page, path) => page.locator(`header a[href="${path}"]:visible`).first();
+const menuLink = (page, path) =>
+  page.locator(`:is(header, nav, dialog) a[href="${path}"]:visible`).first();
+
+/** On a phone, some sections are in "Más", which has to be open before measuring. */
+async function reachLink(page, path) {
+  const link = menuLink(page, path);
+  if ((await link.count()) === 0) await page.getByRole('button', { name: 'Más', exact: true }).click();
+  return link;
+}
 
 async function runRound(browser) {
   const session = await openPage(browser);
@@ -240,10 +248,11 @@ async function runRound(browser) {
   for (const visit of ['first', 'again']) {
     for (const section of SECTIONS) {
       const path = `/${section}`;
+      const link = await reachLink(page, path);
       await measure(
         session,
         `${section} (${visit})`,
-        () => menuLink(page, path).click(),
+        () => link.click(),
         path,
       );
     }
@@ -334,7 +343,7 @@ async function checkDisconnection(browser) {
   const other = await page.context().newPage();
   await other.goto(`${base}/dashboard`);
   await firstBalance(other).waitFor();
-  await menuLink(page, '/settings').click();
+  await (await reachLink(page, '/settings')).click();
   await quiet(session);
 
   const button = page.getByRole('button', { name: 'Desvincular', exact: true });

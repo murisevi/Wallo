@@ -13,6 +13,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { HeaderAction } from '@/components/features/mobile/MobileHeader';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
 import {
@@ -92,6 +93,11 @@ function RecurringContent() {
   const onError = (err: Error) =>
     setToast({ message: err.message || 'No se pudo guardar el cambio.', isError: true });
 
+  function openCreate() {
+    setCreateInitial(undefined);
+    setShowCreate(true);
+  }
+
   function handleUndo() {
     if (!toast?.undoChargeId) return;
     const id = toast.undoChargeId;
@@ -166,10 +172,11 @@ function RecurringContent() {
   );
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-6 pb-16 movil:pb-0">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
+      <HeaderAction label="Añadir recurrente" icon={Plus} onClick={openCreate} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between movil:contents">
+        <div className="movil:sr-only">
           <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
             Pagos y cobros recurrentes
           </h1>
@@ -180,11 +187,8 @@ function RecurringContent() {
 
         <button
           type="button"
-          onClick={() => {
-            setCreateInitial(undefined);
-            setShowCreate(true);
-          }}
-          className="inline-flex items-center justify-center gap-2 self-start rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-90"
+          onClick={openCreate}
+          className="inline-flex items-center justify-center gap-2 self-start rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-90 movil:hidden"
         >
           <Plus size={16} />
           Añadir recurrente

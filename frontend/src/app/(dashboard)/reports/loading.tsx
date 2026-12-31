@@ -4,7 +4,7 @@ export default function ReportsLoading() {
       {/* Header + controls skeleton */}
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
+          <div className="movil:hidden">
             <div className="h-8 w-36 animate-pulse rounded-full bg-[#f3f4f3]" />
             <div className="mt-2 h-4 w-72 animate-pulse rounded-full bg-[#edeeed]" />
           </div>

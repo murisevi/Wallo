@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Pencil } from 'lucide-react';
+import { HeaderAction } from '@/components/features/mobile/MobileHeader';
 import {
   useBudgetSummary,
   useCopyPreviousBudgets,
@@ -84,8 +85,16 @@ export default function BudgetsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
+      {data && (data.budgets.length > 0 || showCopyBanner) && (
+        <HeaderAction
+          label="Nuevo presupuesto"
+          icon={Plus}
+          onClick={() => setShowNewModal(true)}
+          disabled={isPlaceholderData}
+        />
+      )}
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="movil:sr-only">
           <p className="text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
             Resumen Mensual
           </p>
@@ -95,7 +104,7 @@ export default function BudgetsPage() {
         </div>
 
         {/* Month selector */}
-        <div className="flex shrink-0 items-center gap-2 rounded-full border border-[#e8e9e8] bg-white px-3 py-2 shadow-sm">
+        <div className="flex shrink-0 items-center gap-2 rounded-full border border-[#e8e9e8] bg-white px-3 py-2 shadow-sm movil:w-full movil:justify-between">
           <button
             type="button"
             aria-label="Mes anterior"
@@ -183,7 +192,7 @@ export default function BudgetsPage() {
                       onClick={() => setShowNewModal(true)}
                       disabled={isPlaceholderData}
                       aria-label="Nuevo presupuesto"
-                      className="flex items-center gap-1.5 rounded-full bg-[#0060ad] px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] sm:px-4"
+                      className="flex movil:hidden items-center gap-1.5 rounded-full bg-[#0060ad] px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] sm:px-4"
                     >
                       <Plus size={16} />
                       <span>Nuevo<span className="hidden sm:inline"> presupuesto</span></span>

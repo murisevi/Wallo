@@ -23,7 +23,7 @@ function CallbackContent() {
       <div className="flex flex-col items-center gap-4 py-16 text-center">
         <CheckCircle size={44} className="text-green-600" />
         <p className="text-base font-bold text-[#1a1a1a]">¡Banco conectado correctamente!</p>
-        <p className="text-sm text-gray-500">Redirigiendo a Configuración…</p>
+        <p className="text-sm text-gray-500">Redirigiendo a Ajustes…</p>
       </div>
     );
   }
@@ -51,7 +51,7 @@ function CallbackContent() {
           href="/settings"
           className="rounded-full bg-[#8B1A1A] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#7a1616] transition-colors"
         >
-          Volver a Configuración
+          Volver a Ajustes
         </Link>
         <Link
           href="/dashboard"

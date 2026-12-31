@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { LogOut, RefreshCw } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
@@ -8,22 +8,21 @@ import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
 import { HideAmountsButton } from '@/components/features/amounts';
 import { AutomaticBankSync } from '@/components/features/banking/AutomaticBankSync';
 import { AutomaticInvestmentSync } from '@/components/features/investments/AutomaticInvestmentSync';
+import {
+  ActionSlotProvider,
+  MobileHeader,
+} from '@/components/features/mobile/MobileHeader';
+import { MoreSheet } from '@/components/features/mobile/MoreSheet';
+import { TabBar } from '@/components/features/mobile/TabBar';
 import { isBankCallback } from '@/lib/banking-state';
-
-const navLinks = [
-  { href: '/dashboard', label: 'Dashboard' },
-  { href: '/transactions', label: 'Transacciones' },
-  { href: '/budgets', label: 'Presupuestos' },
-  { href: '/goals', label: 'Objetivos' },
-  { href: '/investments', label: 'Inversiones' },
-  { href: '/reports', label: 'Informes' },
-  { href: '/settings', label: 'Configuración' },
-];
+import { activeTab, isInSection, pageTitle, TOP_MENU } from '@/lib/navigation';
 
 export default function DashboardLayout({ children }: { children: ReactNode }) {
   const { user, status, logout, retry } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const [isMoreOpen, setIsMoreOpen] = useState(false);
+  const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
 
   useEffect(() => {
     if (status === 'anonymous') router.replace('/login');
@@ -72,26 +71,37 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         .toUpperCase()
     : '';
 
+  const isHome = pathname === '/dashboard';
+  const openMore = () => setIsMoreOpen(true);
+
   return (
     <div className="flex min-h-full flex-col">
       {/* Not when coming back from the bank: a return that is not valid asks it nothing,
           and one that is downloads the data by itself. */}
       {!isBankCallback(pathname) && (
         <>
-          <AutomaticBankSync isAnnounced={pathname !== '/dashboard'} />
+          <AutomaticBankSync isAnnounced={!isHome} />
           <AutomaticInvestmentSync />
         </>
       )}
 
+      <MobileHeader
+        title={isHome ? (user ? `Hola, ${user.name.split(' ')[0]}` : '') : pageTitle(pathname)}
+        isHome={isHome}
+        onBack={activeTab(pathname) === 'more' ? openMore : undefined}
+        onSlot={setActionSlot}
+      />
+
       {/* Top navigation */}
-      <header className="sticky top-0 z-20 bg-white/90 pt-(--safe-top) backdrop-blur-md shadow-header">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 movil:pr-(--gutter-right) movil:pl-(--gutter-left)">
+      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md shadow-header movil:hidden">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
           {/* Logo + nav links */}
           <div className="flex items-center gap-5 xl:gap-8">
             <span className="text-xl font-extrabold tracking-tight text-[#0060ad]">Wallo</span>
             <nav className="hidden lg:flex items-center gap-1">
-              {navLinks.map(({ href, label }) => {
-                const isActive = pathname === href || pathname.startsWith(href + '/');
+              {TOP_MENU.map((section) => {
+                const { href, label } = section;
+                const isActive = isInSection(section, pathname);
                 return (
                   <NavLinkWithPrefetch
                     key={href}
@@ -129,10 +139,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {/* Mobile and tablet nav */}
-        <div className="flex lg:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4 sm:px-6 movil:pr-(--gutter-right) movil:pl-(--gutter-left)">
-          {navLinks.map(({ href, label }) => {
-            const isActive = pathname === href || pathname.startsWith(href + '/');
+        {/* Without room for the links next to the logo */}
+        <div className="flex lg:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4 sm:px-6">
+          {TOP_MENU.map((section) => {
+            const { href, label } = section;
+            const isActive = isInSection(section, pathname);
             return (
               <NavLinkWithPrefetch
                 key={href}
@@ -149,11 +160,14 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       </header>
 
       {/* Page content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 movil:pr-(--gutter-right) movil:pl-(--gutter-left)">
-        {children}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 movil:pt-2 movil:pr-(--gutter-right) movil:pb-[calc(var(--tab-bar)+var(--safe-bottom)+1.5rem)] movil:pl-(--gutter-left)">
+        <ActionSlotProvider slot={actionSlot}>{children}</ActionSlotProvider>
       </main>
 
-      <footer className="pt-6 pb-[calc(1.5rem+var(--safe-bottom))] text-center text-xs text-[#5d605f]">© 2026 Wallo.</footer>
+      <footer className="py-6 text-center text-xs text-[#5d605f] movil:hidden">© 2026 Wallo.</footer>
+
+      <TabBar pathname={pathname} isMoreOpen={isMoreOpen} onMore={openMore} />
+      {isMoreOpen && <MoreSheet pathname={pathname} onClose={() => setIsMoreOpen(false)} />}
     </div>
   );
 }

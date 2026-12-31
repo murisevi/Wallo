@@ -862,20 +862,22 @@ export default function TransactionsPage() {
 
       <div className="space-y-6">
         {/* Page header */}
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div
+          className={`flex flex-wrap items-start justify-between gap-4 ${accountId ? '' : 'movil:contents'}`}
+        >
           <div className="min-w-0 flex-1">
             {account ? (
               <AccountHeader account={account} mainCurrency={user?.currency ?? 'EUR'} />
             ) : accountId && accountsLoading ? (
               <div className="h-[4.25rem] w-64 animate-pulse rounded-2xl bg-[#f3f4f3]" />
             ) : (
-              <div>
+              <div className="movil:sr-only">
                 <h1
                   ref={pageHeading}
                   tabIndex={-1}
                   className="rounded text-3xl font-extrabold tracking-tight text-[#303333] outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
                 >
-                  Historial de Transacciones
+                  Movimientos
                 </h1>
                 <p className="mt-1 text-sm text-[#5d605f]">
                   Gestiona y revisa todos tus movimientos financieros en un solo lugar.
@@ -885,7 +887,7 @@ export default function TransactionsPage() {
           </div>
           <Link
             href="/recurring"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#0060ad] shadow-card transition-colors hover:bg-[#e8f0f8]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#0060ad] shadow-card transition-colors hover:bg-[#e8f0f8] movil:hidden"
           >
             <Repeat size={14} />
             Recurrentes

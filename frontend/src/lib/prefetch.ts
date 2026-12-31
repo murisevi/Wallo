@@ -29,6 +29,9 @@ const SECTIONS: Record<string, (queryClient: QueryClient, params: URLSearchParam
     const { period, date } = currentReportParams();
     void client.prefetchQuery(queries.reportsOverview(period, date));
   },
+  '/recurring': (client) => {
+    void client.prefetchQuery(queries.recurringList({ include_ended: true }));
+  },
   '/settings': (client) => {
     void client.prefetchQuery(queries.profile());
     void client.prefetchQuery(queries.allConnections());

@@ -1,6 +1,7 @@
 'use client';
 
-import { AlertTriangle, Clock, RefreshCw, Settings2 } from 'lucide-react';
+import { AlertTriangle, Clock, RefreshCw, Settings, Settings2 } from 'lucide-react';
+import { HeaderAction } from '@/components/features/mobile/MobileHeader';
 import type { InvestmentConnectionResponse } from '@/types/investments';
 import { formatDayMonth } from './format';
 
@@ -24,10 +25,11 @@ export function ConnectionStatus({
   return (
     <div className="space-y-4">
       {/* Title + actions row */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <HeaderAction label="Gestionar conexión" icon={Settings} onClick={onManage} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between movil:flex-row movil:items-center movil:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl">
+            <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl movil:sr-only">
               Inversiones
             </h1>
             {connection.is_demo && (
@@ -57,7 +59,7 @@ export function ConnectionStatus({
           <button
             type="button"
             onClick={onManage}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#f3f4f3] px-4 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#f3f4f3] px-4 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors movil:hidden"
             title="Gestionar conexión"
           >
             <Settings2 size={15} />

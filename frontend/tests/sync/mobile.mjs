@@ -46,14 +46,13 @@ try {
   });
 
   await page.goto('http://localhost:8000/dashboard');
-  const update = page.getByRole('button', { name: 'Actualizar', exact: true });
+  const update = page.getByRole('button', { name: /Actualizar$/ });
   await update.click();
   const alert = page.getByRole('alert').filter({ hasText: 'actualizar tus bancos' });
   await alert.waitFor();
   await page.evaluate(() => document.fonts.ready);
-  const greeting = page.getByRole('heading', { name: 'Hola, Maximiliano' });
-  const row = greeting.locator('../..');
-  assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await page.locator('header').getByText('Hola, Maximiliano').waitFor();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const box = await alert.boundingBox();
   assert.ok(box && box.x >= 0 && box.x + box.width <= 320);
   fail = false;
@@ -73,8 +72,8 @@ try {
   ]) {
     connections = banks;
     await page.reload();
-    await page.getByText(line, { exact: true }).waitFor();
-    const dates = page.getByText(/^(Actualizado|Última actualización|Sin actualización)/);
+    await page.getByText(line, { exact: true }).filter({ visible: true }).waitFor();
+    const dates = page.getByText(/^(Actualizado|Última actualización|Sin actualización)/).filter({ visible: true });
     assert.equal(await dates.count(), 1);
     const notices = page.getByRole('status').filter({ hasText: 'No hemos podido actualizar' });
     assert.equal(await notices.count(), banks.filter((one) => one.sync_error).length);

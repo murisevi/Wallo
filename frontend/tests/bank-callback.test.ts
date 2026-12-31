@@ -127,7 +127,7 @@ describe('a valid return', () => {
       const result = finishBankCallback(client);
       respond();
       const answer = await result;
-      assert.match(answer.status === 'error' ? answer.message : '', /Comprueba en Configuración/);
+      assert.match(answer.status === 'error' ? answer.message : '', /Comprueba en Ajustes/);
       await settle();
       assert.equal(requests.length, 1);
     });

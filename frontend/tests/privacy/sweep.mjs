@@ -67,7 +67,10 @@ async function waitQuiet(page, timeoutMs = 15_000) {
 }
 
 async function navTo(page, path) {
-  const link = page.locator(`header a[href="${path}"]:visible`).first();
+  const inMenu = page.locator(`:is(header, nav, dialog) a[href="${path}"]:visible`);
+  // On a phone, some sections are in "Más".
+  if ((await inMenu.count()) === 0) await page.getByRole('button', { name: 'Más', exact: true }).click();
+  const link = inMenu.first();
   await link.scrollIntoViewIfNeeded();
   await link.click();
   await page.waitForURL(`**${path}**`, { timeout: 15_000 });

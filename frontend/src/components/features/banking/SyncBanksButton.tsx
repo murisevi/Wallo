@@ -11,8 +11,11 @@ import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { SessionChangedError } from '@/lib/api';
 import { lastBankUpdate } from '@/lib/bank-status';
 
-/** How recent the bank data is, and a way to ask for the latest now. */
-export function SyncBanksButton() {
+/**
+ * How recent the bank data is, and a way to ask for the latest now. `isInHero`: in one
+ * line, for the green header that Inicio has on a phone.
+ */
+export function SyncBanksButton({ isInHero = false }: { isInHero?: boolean }) {
   const { data: connections = [] } = useConnections();
   const syncBanks = useSyncBanks();
   const isSyncing = useIsSyncingBanks();
@@ -22,8 +25,37 @@ export function SyncBanksButton() {
 
   useMinuteTick();
 
+  const failure = 'No se pudieron actualizar tus bancos. Inténtalo de nuevo.';
+
+  if (isInHero) {
+    return (
+      <>
+        <button
+          onClick={() => syncBanks.mutate()}
+          disabled={syncBanks.isPending || isAsking}
+          className="mx-auto flex min-h-11 max-w-full items-center justify-center gap-2 text-[12.5px] text-[#3c5a49]"
+        >
+          <RefreshCw size={14} className={`shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
+          {isSyncing ? (
+            <b className="font-bold">Actualizando…</b>
+          ) : (
+            <>
+              {lastUpdate && <span className="min-w-0 font-medium">{lastUpdate}</span>}
+              <b className="shrink-0 font-bold underline underline-offset-2">Actualizar</b>
+            </>
+          )}
+        </button>
+        {hasFailed && (
+          <p role="alert" className="mx-auto max-w-60 text-xs font-medium text-red-700">
+            {failure}
+          </p>
+        )}
+      </>
+    );
+  }
+
   return (
-    <div className="mt-1 ml-auto flex max-w-full flex-col items-end">
+    <div className="flex flex-col items-end">
       <button
         onClick={() => syncBanks.mutate()}
         disabled={syncBanks.isPending || isAsking}
@@ -38,7 +70,7 @@ export function SyncBanksButton() {
       )}
       {hasFailed && (
         <p role="alert" className="max-w-40 px-3 text-right text-[11px] text-red-600">
-          No se pudieron actualizar tus bancos. Inténtalo de nuevo.
+          {failure}
         </p>
       )}
     </div>

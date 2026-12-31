@@ -7,6 +7,8 @@
     @slot;
   }
 }
+/* With "movil:", a phone on its side */
+@custom-variant short (@media (orientation: landscape) and (height < 30rem));
 
 :root {
   --background: #faf9f8;
@@ -27,6 +29,13 @@
   /* The margins of a page at the sides */
   --gutter-left: max(1rem, var(--safe-left));
   --gutter-right: max(1rem, var(--safe-right));
+  /* The menu at the bottom of a phone, without --safe-bottom */
+  --tab-bar: 3.5rem;
+}
+@media (orientation: landscape) and (height < 30rem) {
+  :root {
+    --tab-bar: 2.75rem;
+  }
 }
 
 @theme inline {
@@ -57,6 +66,21 @@ body {
   .shadow-amber      { box-shadow: 0 8px 32px #f59e0b40; }
   .hover\:shadow-card-hover:hover  { box-shadow: 0 4px 16px #3033331a; }
   .hover\:shadow-card-lg:hover     { box-shadow: 0 8px 24px #3033331a; }
+}
+
+/* ── The app on a phone ── */
+@media (width < 48rem), ((pointer: coarse) and (width < 64rem)) {
+  /* The green of Inicio goes on from its header (MobileHeader), to the sides of the screen.
+     It starts with the same colour, so that the two look like one. */
+  .home-hero {
+    margin-top: -0.5rem;
+    margin-right: calc(-1 * var(--gutter-right));
+    margin-left: calc(-1 * var(--gutter-left));
+    padding: 0.5rem var(--gutter-right) 1.75rem var(--gutter-left);
+    border-radius: 0 0 1.75rem 1.75rem;
+    background-image: linear-gradient(#e8f5ee, #ddf0e5 55%, #cce8d7);
+    box-shadow: none;
+  }
 }
 
 /* ── Decorative mosaics for hidden monetary amounts ── */

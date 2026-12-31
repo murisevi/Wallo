@@ -339,8 +339,8 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-[#303333]">Configuración</h1>
+      <div className="movil:sr-only">
+        <h1 className="text-2xl font-extrabold tracking-tight text-[#303333]">Ajustes</h1>
         <p className="mt-1 text-sm text-[#5d605f]">
           Gestiona tu perfil, tus bancos conectados y tus sesiones activas.
         </p>

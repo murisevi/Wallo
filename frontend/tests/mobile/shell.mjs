@@ -1,6 +1,6 @@
 /**
- * The frame of the app on a phone: nothing under the notch or the home indicator. After
- * npm run build, with Playwright and its browsers installed:
+ * The frame of the app on a phone: nothing under the notch or the home indicator, and the
+ * menu at the bottom. After npm run build, with Playwright and its browsers installed:
  *   node tests/mobile/shell.mjs [webkit|chromium ...]
  * The answers are synthetic: no backend or bank is required.
  */
@@ -79,12 +79,77 @@ async function nothingIsCovered(browser, url) {
   }));
 }
 
+/** Every section is one or two touches away, and the header says where the user is. */
+async function menuAndHeader(browser, url) {
+  const { page } = await openPhone(browser, url, SCREENS.portrait);
+  await page.goto(`${url}/dashboard`);
+  const menu = page.getByRole('navigation', { name: 'Secciones' });
+  const more = menu.getByRole('button', { name: 'Más' });
+  const title = (text) => page.locator('header').getByText(text, { exact: true }).filter({ visible: true });
+  const barColor = () => page.locator('meta[name="theme-color"]').getAttribute('content');
+  await title('Hola, Ana').waitFor();
+  assert.equal(await barColor(), '#e8f5ee');
+  assert.deepEqual(await menu.locator('a, button').allInnerTexts(), ['Inicio', 'Movimientos', 'Informes', 'Inversiones', 'Más']);
+
+  for (const name of ['Movimientos', 'Informes', 'Inversiones']) {
+    await menu.getByRole('link', { name }).tap();
+    await title(name).waitFor();
+    assert.equal(await menu.locator('[aria-current]').innerText(), name);
+  }
+  assert.equal(await barColor(), '#faf9f8');
+  assert.equal(await page.locator('meta[name="theme-color"]').count(), 1);
+
+  const sheet = page.getByRole('dialog', { name: 'Más' });
+  for (const name of ['Presupuestos', 'Objetivos', 'Recurrentes', 'Ajustes']) {
+    await more.tap();
+    await sheet.getByRole('link', { name }).tap();
+    await title(name).waitFor();
+    assert.equal(await sheet.count(), 0);
+    assert.equal(await menu.locator('[aria-current]').innerText(), 'Más');
+  }
+  await page.getByRole('button', { name: 'Cerrar Sesión' }).waitFor();
+  await page.getByRole('button', { name: 'Volver a Más' }).tap();
+  await sheet.waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await sheet.count(), 0);
+
+  // The action of the page is in the header, and only there.
+  await more.tap();
+  await sheet.getByRole('link', { name: 'Presupuestos' }).tap();
+  await page.locator('header').getByRole('button', { name: 'Nuevo presupuesto' }).tap();
+  await page.getByRole('dialog', { name: 'Nuevo Presupuesto' }).waitFor();
+
+  // In every size, a finger fits on what the frame has.
+  for (const size of Object.values(SCREENS)) {
+    await page.setViewportSize({ width: size.size[0], height: size.size[1] });
+    await page.goto(`${url}/budgets`);
+    await page.locator('header').getByRole('button', { name: 'Nuevo presupuesto' }).waitFor();
+    const small = await page.locator(':is(header, nav) :is(a, button)').filter({ visible: true }).evaluateAll((all) =>
+      all.map((one) => one.getBoundingClientRect()).filter(({ width, height }) => width < 44 || height < 44).length);
+    assert.equal(small, 0);
+  }
+  await page.context().close();
+}
+
+/** On a computer, the menu of always at the top and nothing of this. */
+async function computer(browser, url) {
+  const { page } = await newPage(browser, url, { viewport: { width: 1024, height: 700 } });
+  await page.goto(`${url}/dashboard`);
+  await page.getByRole('heading', { name: 'Hola, Ana' }).waitFor();
+  assert.deepEqual(await page.locator('header a').filter({ visible: true }).allInnerTexts(), [
+    'Inicio', 'Movimientos', 'Presupuestos', 'Objetivos', 'Inversiones', 'Informes', 'Ajustes',
+  ]);
+  assert.equal(await page.getByRole('button', { name: 'Más' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Ocultar importes' }).count(), 1);
+  await page.context().close();
+}
+
 const app = await startApp();
 try {
   const results = await Promise.allSettled(names.map(async (name) => {
     const browser = await playwright[name].launch();
     try {
-      await Promise.all([nothingIsCovered].map((test) => test(browser, app.url)));
+      await Promise.all([nothingIsCovered, menuAndHeader, computer].map((test) => test(browser, app.url)));
     } finally {
       await browser.close();
     }

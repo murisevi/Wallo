@@ -1,0 +1,82 @@
+'use client';
+
+import type { ReactNode } from 'react';
+import { ChevronRight, X } from 'lucide-react';
+import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
+import { Amount } from '@/components/features/amounts';
+import { useDashboard } from '@/hooks/useDashboard';
+import { useModalDialog } from '@/hooks/useModalDialog';
+import { formatDate, parseLocalDate } from '@/lib/format';
+import { isInSection, MORE } from '@/lib/navigation';
+
+/** What is behind "Más" in the menu of a phone. */
+export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: () => void }) {
+  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
+  const { data } = useDashboard();
+  const next = data?.upcoming_charges[0];
+
+  const details: Record<string, ReactNode> = {
+    '/budgets': 'Tu límite en cada categoría',
+    '/goals': data ? (
+      <>
+        <Amount value={data.reserved_for_goals} currency={data.currency} /> reservados
+      </>
+    ) : (
+      'Lo que reservas para tus planes'
+    ),
+    '/recurring': next
+      ? `Próximo: ${next.display_name}, ${formatDate(parseLocalDate(next.next_predicted_date), {
+          day: 'numeric',
+          month: 'short',
+        })}`
+      : 'Pagos y cobros que se repiten',
+    '/settings': 'Perfil, bancos y sesiones',
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      {...backdropProps}
+      className="sheet m-auto w-full max-w-md rounded-2xl bg-[#faf9f8] p-0 shadow-xl backdrop:bg-black/40"
+    >
+      <div>
+        <div className="sheet-head flex items-center justify-between">
+          <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">
+            Más
+          </h2>
+          <button type="button" onClick={close} aria-label="Cerrar" className="text-[#5d605f]">
+            <X size={22} aria-hidden="true" />
+          </button>
+        </div>
+        <ul className="divide-y divide-[#f0f1f0] rounded-2xl bg-white shadow-card">
+          {MORE.map((section) => {
+            const { href, label, icon: Icon } = section;
+            return (
+              <li key={href}>
+                <NavLinkWithPrefetch
+                  href={href}
+                  isCurrent={isInSection(section, pathname)}
+                  onClick={close}
+                  className="flex min-h-[3.875rem] items-center gap-3 px-3.5 py-2 active:bg-[#f3f4f3]"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#e8f0f8] text-[#0060ad]">
+                    <Icon size={19} aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[15px] font-bold text-[#303333]">{label}</span>
+                    <span className="block truncate text-[12.5px] text-[#5d605f]">
+                      {details[href]}
+                    </span>
+                  </span>
+                  <ChevronRight size={18} className="shrink-0 text-[#5d605f]" aria-hidden="true" />
+                </NavLinkWithPrefetch>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </dialog>
+  );
+}

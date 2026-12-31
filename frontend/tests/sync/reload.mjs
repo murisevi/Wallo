@@ -62,8 +62,8 @@ async function whatEachVisitAsks(browser, url) {
   await expectSyncs(app, AUTOMATIC, 'opening');
   await page.reload();
   await expectSyncs(app, RELOAD, 'reloading');
-  await page.getByRole('link', { name: 'Presupuestos' }).last().click();
-  await page.waitForURL('**/budgets');
+  await page.getByRole('link', { name: 'Movimientos', exact: true }).click();
+  await page.waitForURL('**/transactions');
   await expectSyncs(app, [], 'another section');
   await page.goBack();
   await page.waitForURL('**/dashboard');
@@ -143,7 +143,7 @@ async function whatIsOnScreenMeanwhile(browser, url) {
   assert.equal(await page.getByText('No se pudieron actualizar').count(), 0);
   assert.ok(!app.asked.includes('/dashboard/'));
   app.isSyncing = false;
-  await button.filter({ hasText: /^Actualizar$/ }).waitFor();
+  await button.filter({ hasText: /Actualizar$/ }).waitFor();
   await until(() => app.asked.includes('/dashboard/'), 'the new data is read');
   await page.waitForTimeout(500);
   assert.equal(app.asked.filter((path) => path === '/dashboard/').length, 1);
@@ -181,6 +181,13 @@ async function pullingDown(browser, url) {
   await expectSyncs(app, AUTOMATIC, 'opening the installed app');
   await drag(page);
   await expectSyncs(app, RELOAD, 'pulling');
+  await drag(page, { on: 'header:not(.movil\\:hidden) p' });
+  await expectSyncs(app, RELOAD, 'pulling from the header');
+  await drag(page, { on: 'nav[aria-label="Secciones"] a' });
+  await page.getByRole('button', { name: 'Más', exact: true }).click();
+  await drag(page, { on: 'dialog a' });
+  await drag(page, { on: 'dialog' }); // What is around it is the dialog too
+  await page.getByRole('button', { name: 'Cerrar' }).click();
   await drag(page, { dy: 60 });
   await drag(page, { dy: -120 });
   await drag(page, { dx: 90 });

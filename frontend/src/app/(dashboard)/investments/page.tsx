@@ -127,7 +127,7 @@ function ErrorWithoutDataView({
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl">
+        <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl movil:sr-only">
           Inversiones
         </h1>
         <p className="mt-1 text-sm text-[#5d605f]">
@@ -425,7 +425,7 @@ export default function InvestmentsPage() {
 
   // 4. Connected with data (active or error-with-data) → tabs
   return (
-    <div key={connection.id} className="space-y-6 pb-16">
+    <div key={connection.id} className="space-y-6 pb-16 movil:pb-0">
       <ConnectionStatus
         connection={connection}
         onSync={handleManualSync}

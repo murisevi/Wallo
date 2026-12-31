@@ -48,8 +48,8 @@ export default function LoginPage() {
             className="mb-5 rounded-2xl bg-amber-50 px-4 py-3 text-sm text-amber-900"
           >
             Has salido en este navegador, pero no hemos podido confirmar con el servidor el cierre
-            de la sesión. Cuando vuelvas a entrar, revisa las sesiones activas en Configuración y
-            revoca la que no necesites.
+            de la sesión. Cuando vuelvas a entrar, revisa las sesiones activas en Ajustes y revoca
+            la que no necesites.
           </div>
         )}
 
