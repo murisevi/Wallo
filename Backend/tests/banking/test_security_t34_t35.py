@@ -711,6 +711,7 @@ async def test_t35_disconnect_mid_sync_discards_late_writes_and_stale_cache() ->
             "amount": Decimal("77.00"),
             "booking_date": "2026-04-01",
             "credit_debit_indicator": "DBIT",
+            "status": "BOOK",
             "remittance_information": "LATE TXN",
         }
     ]

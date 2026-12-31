@@ -48,6 +48,7 @@ class Bank:
                 "amount": abs(Decimal(amount)),
                 "booking_date": DAY.isoformat(),
                 "credit_debit_indicator": "CRDT" if is_income else "DBIT",
+                "status": "BOOK",
                 "debtor_name" if is_income else "creditor_name": account.name,
             }
         )

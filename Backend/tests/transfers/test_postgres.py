@@ -182,6 +182,7 @@ async def test_two_syncs_that_overlap_link_everything_once(
                     "amount": Decimal("500.00"),
                     "booking_date": DAY.isoformat(),
                     "credit_debit_indicator": indicator,
+                    "status": "BOOK",
                     name: account.name,
                 }
             ]

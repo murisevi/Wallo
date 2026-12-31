@@ -11,6 +11,7 @@ import re
 import secrets
 import unicodedata
 import uuid
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Collection, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -20,10 +21,20 @@ from typing import Any, cast
 from urllib.parse import SplitResult, urlsplit, urlunsplit
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, and_, delete, func, insert, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    event,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, SessionTransaction, aliased
 
 from app.banking.client import DEFAULT_CONSENT, EnableBankingClient
 from app.banking.exceptions import (
@@ -88,6 +99,14 @@ MAX_PARALLEL_DOWNLOADS = 4
 FULL_SYNC_EVERY = timedelta(days=7)
 SYNC_OVERLAP = timedelta(days=30)
 
+# After two incomplete full answers, keep fetching recent movements while waiting
+# a day to try the whole history again. This is only a per-worker throttle. Losing
+# an entry (eviction or restart) costs a full download and never skips history.
+_HISTORY_RETRY = timedelta(days=1)
+_MAX_GAPS = 2048
+_AccountKey = tuple[uuid.UUID, uuid.UUID, uuid.UUID]
+_gaps: OrderedDict[_AccountKey, tuple[datetime, bool]] = OrderedDict()
+
 # T3.4: Single-use bank OAuth state lifetime and allowed callback paths.
 OAUTH_STATE_TTL = timedelta(minutes=15)
 _ALLOWED_CALLBACK_PATHS = frozenset({"/banking/callback", "/settings/callback"})
@@ -115,6 +134,7 @@ class _Download:
 
     started_at: datetime
     is_full: bool
+    deferred: bool = False
     balances: list[dict[str, Any]] | None = None
     transactions: list[dict[str, Any]] | None = None
     errors: list[Exception] = field(default_factory=list)
@@ -309,6 +329,81 @@ def _worst_error(errors: Sequence[Exception]) -> SyncError | None:
     if any(isinstance(error, EnableBankingRateLimitError) for error in errors):
         return "rate_limited"
     return "failed"
+
+
+def _account_key(account: BankAccount) -> _AccountKey:
+    return account.user_id, account.connection_id, account.id
+
+
+def _settle_history(
+    account: BankAccount, data: _Download, *, is_complete: bool, changed_at: datetime
+) -> bool:
+    """Note how far the history is known. Returns whether this answer found a gap in it.
+
+    Syncs can end in another order than they started. ``changed_at`` is when the account
+    was last written before this one, whose lock is held. Most writes note
+    it with the clock of the database: if it is ahead of the one of ``started_at``, this
+    answer is not trusted, which only costs another full download. A gap is noted here,
+    with the same clock as ``started_at``.
+    """
+    known = account.history_synced_at
+    if is_complete:
+        # If somebody else has written since this download started, that one may have
+        # found a gap that this answer is too old to show. Not knowing it only costs
+        # another full download.
+        if data.is_full and changed_at <= data.started_at:
+            account.history_synced_at = data.started_at
+        return False
+    if known is not None and as_aware(known) > data.started_at:
+        return False  # A later answer had everything.
+    if data.is_full:
+        # Also if it was not necessary to ask for everything: what is missing can be
+        # older than the overlap.
+        account.history_synced_at = None
+    # Even if nothing else changes, for those that started before to see it.
+    account.updated_at = datetime.now(timezone.utc)
+    return True
+
+
+# In the info of a session: its transaction, and the gaps that it found.
+_FOUND_GAPS = "bank_history_gaps"
+
+
+def _remember_gaps(db: AsyncSession, gaps: dict[_AccountKey, datetime]) -> None:
+    """Only throttle a batch whose valid movements actually committed."""
+    session = db.sync_session
+    transaction = session.get_transaction()
+    if not gaps or transaction is None:
+        return
+    found = session.info.get(_FOUND_GAPS)
+    if found and found[0] is transaction:
+        gaps = {**found[1], **gaps}
+    session.info[_FOUND_GAPS] = transaction, gaps
+
+
+# Of all the sessions, and only once: listeners added in each sync would pile up in a
+# session that is used again.
+@event.listens_for(Session, "after_commit")
+def _keep_gaps(session: Session) -> None:
+    """Also called when a savepoint is released, which does not commit anything yet."""
+    transaction, gaps = session.info.get(_FOUND_GAPS, (None, {}))
+    if session.in_nested_transaction() or session.get_transaction() is not transaction:
+        return
+    for key, started in gaps.items():
+        previous = _gaps.get(key)
+        if previous and started <= previous[0]:
+            continue
+        _gaps[key] = (started, previous is not None)
+        _gaps.move_to_end(key)
+        if len(_gaps) > _MAX_GAPS:
+            _gaps.popitem(last=False)
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _forget_found_gaps(session: Session, ended: SessionTransaction) -> None:
+    """Whether it was committed or not. The next transaction is another sync."""
+    if session.info.get(_FOUND_GAPS, (None,))[0] is ended:
+        del session.info[_FOUND_GAPS]
 
 
 def _incremental_start(account: BankAccount, now: datetime) -> date | None:
@@ -1335,7 +1430,11 @@ class BankingService:
         result = await self._db.execute(
             select(BankAccount)
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-            .where(BankAccount.user_id == user_id, BankConnection.status == "active")
+            .where(
+                BankAccount.user_id == user_id,
+                BankConnection.user_id == user_id,
+                BankConnection.status == "active",
+            )
         )
         accounts = result.scalars().all()
         asked_for = {a.id: (a.connection_id, a.external_uid) for a in accounts}
@@ -1386,7 +1485,11 @@ class BankingService:
         query = (
             select(BankAccount)
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-            .where(BankAccount.user_id == user_id, BankConnection.status == "active")
+            .where(
+                BankAccount.user_id == user_id,
+                BankConnection.user_id == user_id,
+                BankConnection.status == "active",
+            )
         )
         if connection_ids is not None:
             query = query.where(BankConnection.id.in_(connection_ids))
@@ -1435,9 +1538,11 @@ class BankingService:
         downloads = await asyncio.gather(*(download(account) for account in accounts))
 
         unchanged = await self._lock_unchanged(user_id, asked_for)
+        gaps: dict[_AccountKey, datetime] = {}
         for account, data in zip(accounts, downloads, strict=True):
             if account.id not in unchanged:
                 continue
+            changed_at = as_aware(account.updated_at)  # Before writing anything
             if data.balances is not None:
                 self._store_balance(account, data.balances)
             if data.transactions is None:
@@ -1445,14 +1550,37 @@ class BankingService:
             try:
                 async with self._db.begin_nested():
                     result = await store_transactions(
-                        self._db, account, data.transactions
+                        self._db,
+                        account,
+                        data.transactions,
+                        downloaded_at=data.started_at,
                     )
-                    if data.is_full:
-                        # Even a forced full download can uncover a gap older than
-                        # the overlap. Retry it in full on the next sync.
-                        account.history_synced_at = (
-                            data.started_at if result.complete else None
-                        )
+                    has_gap = _settle_history(
+                        account,
+                        data,
+                        is_complete=result.complete,
+                        changed_at=changed_at,
+                    )
+                if has_gap and data.is_full:
+                    gaps[_account_key(account)] = data.started_at
+                if has_gap or (data.deferred and account.history_synced_at is None):
+                    # Keep valid rows. Surface the gap through the existing attempt
+                    # status even when a recent-only answer happened to be complete.
+                    data.errors.append(ValueError("Incomplete transaction history"))
+                    logger.warning(
+                        "banking_incomplete_history account=%s full=%s deferred=%s "
+                        "incomplete=%d",
+                        opaque_ref(account.id),
+                        data.is_full,
+                        data.deferred,
+                        result.incomplete,
+                    )
+                if result.conflicts:
+                    logger.warning(
+                        "banking_transaction_conflicts account=%s count=%d",
+                        opaque_ref(account.id),
+                        result.conflicts,
+                    )
             except Exception as exc:
                 data.errors.append(exc)
                 logger.warning(
@@ -1501,6 +1629,7 @@ class BankingService:
                 .values(status="expired")
             )
         await self._db.flush()
+        _remember_gaps(self._db, gaps)
         return errors
 
     async def _download(
@@ -1517,7 +1646,19 @@ class BankingService:
         """
         started_at = datetime.now(timezone.utc)
         since = None if full else _incremental_start(account, started_at)
-        data = _Download(started_at=started_at, is_full=since is None)
+        key = _account_key(account)
+        deferred = False
+        if account.history_synced_at is not None:
+            _gaps.pop(key, None)
+        elif not full and (gap := _gaps.get(key)):
+            last, repeated = gap
+            if repeated and started_at - last < _HISTORY_RETRY:
+                # A fixed window during the delay. The durable cursor stays unset.
+                since = (last - SYNC_OVERLAP).date()
+                deferred = True
+        data = _Download(
+            started_at=started_at, is_full=since is None, deferred=deferred
+        )
         try:
             data.balances = await self._eb.get_account_balances(
                 account.external_uid, psu_ip=psu_ip, psu_user_agent=psu_user_agent
@@ -1547,6 +1688,7 @@ class BankingService:
                     raise
                 data.transactions = await fetch(None)
                 data.is_full = True
+                data.deferred = False
         except Exception as exc:
             data.errors.append(exc)
             logger.warning(

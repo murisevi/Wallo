@@ -44,7 +44,8 @@ class Transaction(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,  # Indexed by the composite indexes in __table_args__
     )
-    # Unique transaction ID from the bank — some banks omit this
+    # What the bank calls this movement in this account, from pending to booked. Some
+    # banks omit it, and nothing in the database prevents repeating it.
     entry_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
     # Monetary fields — amount is signed (positive = CRDT, negative = DBIT)
@@ -72,7 +73,7 @@ class Transaction(Base):
     )
     status: Mapped[str] = mapped_column(
         String(10), nullable=False, default="BOOK", server_default="BOOK"
-    )  # BOOK | PDNG
+    )  # BOOK | PDNG | RJCT | CNCL | HOLD | SCHD, or what the bank said
 
     # Legacy string placeholder — column kept as-is in DB ("category")
     category_text: Mapped[str | None] = mapped_column(
@@ -140,9 +141,8 @@ class Transaction(Base):
         foreign_keys=[suggested_category_id],
     )
 
-    # Non-unique index — partial unique constraint on
-    # (account_id, entry_reference) WHERE entry_reference IS NOT NULL
-    # is added as raw DDL in the migration (PostgreSQL).
+    # The index of entry_reference is not unique: migration 479f64e97a2f dropped the one
+    # that was, and earlier versions may have stored duplicates.
     __table_args__ = (
         Index("ix_transactions_account_entry_ref", "account_id", "entry_reference"),
         Index("idx_transactions_user_date", "user_id", "date"),

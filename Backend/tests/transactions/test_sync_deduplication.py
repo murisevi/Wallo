@@ -59,6 +59,7 @@ def raw_txn(
         "amount": Decimal(amount),
         "booking_date": day,
         "credit_debit_indicator": indicator,
+        "status": "BOOK",
         "remittance_information": description,
     }
 
@@ -148,12 +149,30 @@ async def test_repeated_reference_in_one_response_is_stored_once(
     db: AsyncSession,
 ) -> None:
     account = make_account()
-    # The reference identifies the transaction even if other fields differ.
-    rows = [raw_txn("ref-1"), raw_txn("ref-1"), raw_txn("ref-1", amount="1.00")]
+    # The reference identifies the transaction even if its text differs.
+    rows = [raw_txn("ref-1"), raw_txn("ref-1"), raw_txn("ref-1", description="Cafe 2")]
 
     assert await sync(db, account, rows) == 1
     assert await stored_refs(db, account) == ["ref-1"]
     assert await sync(db, account, rows) == 0
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["in-order", "reversed"])
+async def test_a_contradictory_reference_is_not_stored_nor_takes_the_place_of_others(
+    db: AsyncSession, reverse: bool
+) -> None:
+    """Which of the two amounts is right cannot depend on the order of the answer."""
+    account = make_account()
+    await sync(db, account, [raw_txn(None)])
+    rows = [raw_txn("ref-1"), raw_txn("ref-1", amount="1.00"), raw_txn("ref-2")]
+
+    result = await store_transactions(db, account, rows[::-1] if reverse else rows)
+    await db.commit()
+
+    # ref-2 takes the row without a reference, which ref-1 could also have taken.
+    assert (result.inserted, result.updated, result.conflicts) == (0, 1, 1)
+    assert result.complete
+    assert await stored_refs(db, account) == ["ref-2"]
 
 
 async def test_identical_payments_without_reference_are_all_kept(
@@ -298,14 +317,19 @@ async def test_large_sync_uses_few_bounded_queries(db: AsyncSession) -> None:
     finally:
         event.remove(engine_test.sync_engine, "before_cursor_execute", record)
 
-    assert len(statements) == 3 + (3 + 3) + 3
-    assert all("account_id = ?" in sql and " IN (" in sql for sql in statements)
+    # References, fingerprints, what points to those rows and two about the account:
+    # before and after locking them. The second time, only the first two.
+    assert len(statements) == 2 * (3 + 3 + 3 + 2) + 3 + (3 + 3)
+    assert sum(" IN (" not in sql for sql in statements) == 2 * 2
+    movements = [sql for sql in statements if "FROM transactions" in sql]
+    assert len(movements) == len(statements) - 2 * 3
+    assert all("account_id = ?" in sql for sql in movements)
     assert len(set(await stored_refs(db, account))) == 1200
 
 
 async def test_empty_response_runs_no_lookups(db: AsyncSession) -> None:
     account = make_account()
-    no_amount = {**raw_txn("ref-1"), "amount": None}
+    no_amount = {**raw_txn(None), "amount": None}
 
     with patch.object(db, "execute", new=AsyncMock()) as execute:
         assert await sync(db, account, []) == 0
@@ -396,10 +420,10 @@ async def test_fingerprint_lookup_uses_tuple_in_not_cartesian(
 
     candidates = await _find_fingerprint_candidates(
         db,
-        account.id,
+        account,
         {
-            (date(2026, 3, 1), Decimal("-10.00"), "DBIT", "Cafe"),
-            (date(2026, 3, 2), Decimal("-20.00"), "DBIT", "Cafe"),
+            (date(2026, 3, 1), Decimal("-10.00"), "DBIT", "Cafe", "EUR"),
+            (date(2026, 3, 2), Decimal("-20.00"), "DBIT", "Cafe", "EUR"),
         },
     )
     assert {c.entry_reference for c in candidates} == {"r1", "r2"}

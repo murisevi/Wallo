@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -91,8 +91,12 @@ def _parse_amount(raw: dict[str, str]) -> dict[str, Decimal | str]:
 def _parse_bank_code(raw: Any) -> str | None:
     """Convert {code, sub_code, description} → "code-sub_code". Many banks send none."""
     if isinstance(raw, dict):
-        raw = "-".join(filter(None, (raw.get("code"), raw.get("sub_code"))))
-    return raw[:50] if raw else None  # The length of its column
+        raw = "-".join(
+            part
+            for part in (raw.get("code"), raw.get("sub_code"))
+            if isinstance(part, str) and part
+        )
+    return raw[:50] if isinstance(raw, str) and raw else None
 
 
 def _error_code(resp: httpx.Response) -> str | None:
@@ -519,10 +523,24 @@ class EnableBankingClient:
             max_attempts=_attempts_for(psu_headers),
         )
 
+        if not isinstance(data, dict) or not isinstance(data.get("transactions"), list):
+            raise EnableBankingTransportError("INVALID_TRANSACTIONS_PAGE")
+
+        def nested(row: dict[str, Any], key: str) -> dict[str, Any]:
+            value = row.get(key)
+            return value if isinstance(value, dict) else {}
+
         transactions = []
-        for txn in data.get("transactions", []):
-            amount_obj = txn.get("transaction_amount") or {}
+        for txn in data["transactions"]:
+            if not isinstance(txn, dict):
+                # Count the incomplete item without losing the rest of the page.
+                txn = {}
+            amount_obj = nested(txn, "transaction_amount")
             amount = amount_obj.get("amount")
+            try:
+                parsed_amount = Decimal(str(amount)) if amount is not None else None
+            except InvalidOperation:
+                parsed_amount = None
             parsed: dict[str, Any] = {
                 "transaction_id": txn.get("transaction_id"),
                 "entry_reference": txn.get("entry_reference"),
@@ -531,12 +549,12 @@ class EnableBankingClient:
                 "value_date": txn.get("value_date"),
                 "credit_debit_indicator": txn.get("credit_debit_indicator"),
                 "status": txn.get("status"),
-                "amount": Decimal(amount) if amount is not None else None,
+                "amount": parsed_amount,
                 "currency": amount_obj.get("currency"),
-                "debtor_name": (txn.get("debtor") or {}).get("name"),
-                "creditor_name": (txn.get("creditor") or {}).get("name"),
-                "debtor_iban": (txn.get("debtor_account") or {}).get("iban"),
-                "creditor_iban": (txn.get("creditor_account") or {}).get("iban"),
+                "debtor_name": nested(txn, "debtor").get("name"),
+                "creditor_name": nested(txn, "creditor").get("name"),
+                "debtor_iban": nested(txn, "debtor_account").get("iban"),
+                "creditor_iban": nested(txn, "creditor_account").get("iban"),
                 "remittance_information": txn.get("remittance_information"),
                 "merchant_category_code": txn.get("merchant_category_code"),
                 "bank_transaction_code": _parse_bank_code(
@@ -566,6 +584,7 @@ class EnableBankingClient:
         by an active user to bypass the 4/day background fetch rate limit.
         """
         all_transactions: list[dict[str, Any]] = []
+        seen: set[str] = set()
         continuation_key: str | None = None
 
         while True:
@@ -581,6 +600,9 @@ class EnableBankingClient:
 
             if continuation_key is None:
                 break
+            if not isinstance(continuation_key, str) or continuation_key in seen:
+                raise EnableBankingTransportError("INVALID_CONTINUATION")
+            seen.add(continuation_key)
 
             logger.debug(
                 "Fetching next transaction page ref=%s count=%d",
