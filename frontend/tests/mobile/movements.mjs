@@ -11,10 +11,13 @@ import { createBank } from './bank.mjs';
 const names = process.argv.length > 2 ? process.argv.slice(2) : ['webkit', 'chromium'];
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' };
 
-async function openPhone(browser, url, { count = 200, path = '/transactions', ...options } = {}) {
+async function openPhone(browser, url, { count = 200, path = '/transactions', standalone = false, ...options } = {}) {
   const app = await newPage(browser, url, { ...PHONE, ...options });
   const bank = createBank(count);
   app.answer = bank.answer;
+  if (standalone) {
+    await app.page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  }
   await app.page.goto(`${url}${path}`);
   await app.page.locator('[data-movement]').first().waitFor();
   const row = (id) => app.page.locator(`[data-movement="${id}"]`);
@@ -237,6 +240,243 @@ async function pages(browser, url) {
   await close();
 }
 
+/** The filters take the place of their sheet: one step back leaves the list as it was. */
+async function filters(browser, url) {
+  const { page, row, asked, bank, close } = await openPhone(browser, url);
+  const sheet = page.getByRole('dialog', { name: 'Filtros' });
+  const opener = page.locator('header').getByRole('button', { name: 'Filtros' });
+  const steps = () => page.evaluate(() => history.length);
+  const shown = () => page.locator('[data-movement]').evaluateAll((all) => all.map((one) => one.dataset.movement));
+  const before = await steps();
+  const requests = asked.length;
+  const first = await row('bread').boundingBox();
+  assert.ok(first.y < 320, `the first movement, at ${first.y} px`);
+
+  for (const leave of [() => page.goBack(), () => sheet.getByRole('button', { name: 'Ver movimientos' }).tap(),
+    () => sheet.getByRole('button', { name: 'Limpiar' }).tap()]) {
+    await opener.tap();
+    await sheet.getByLabel('Categoría').waitFor();
+    await leave();
+    await sheet.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !history.state.walloSheet);
+  }
+  assert.equal(asked.length, requests, 'nothing has changed, so nothing is asked');
+  assert.equal(await steps(), before + 1);
+
+  await opener.tap();
+  await sheet.getByLabel('Categoría').selectOption('bars');
+  await sheet.getByRole('button', { name: 'Últimos 3 meses' }).tap();
+  assert.equal(await sheet.getByRole('button', { name: 'Últimos 3 meses' }).getAttribute('aria-pressed'), 'true');
+  await sheet.getByRole('button', { name: 'Ver movimientos' }).tap();
+  await sheet.waitFor({ state: 'detached' });
+  await row('bread').waitFor({ state: 'detached' });
+  await page.getByText(/^Bares y restaurantes · .+ – .+/).waitFor();
+  assert.equal(await steps(), before + 1, 'the filters are in the step of the sheet');
+  const isBar = new Set(bank.movements.filter((one) => one.category_id === 'bars').map(({ id }) => id));
+  assert.ok((await shown()).length > 5 && (await shown()).every((id) => isBar.has(id)));
+  const filtered = new URL(page.url()).search;
+  await page.goBack();
+  await row('bread').waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Quitar los filtros' }).count(), 0);
+
+  // What another section links to: it says what is filtered, and it can be left.
+  await page.goto(`${url}/transactions${filtered}`);
+  await page.getByText(/^Bares y restaurantes · /).waitFor();
+  await page.locator('header').getByRole('button', { name: 'Filtros, hay alguno puesto' }).tap();
+  assert.equal(await sheet.getByLabel('Categoría').inputValue(), 'bars');
+  assert.equal(await sheet.getByLabel('Desde').inputValue(), new URLSearchParams(filtered).get('date_from'));
+  await page.goBack();
+  await page.getByRole('button', { name: 'Quitar los filtros' }).tap();
+  await row('bread').waitFor();
+  assert.equal(new URL(page.url()).search, '');
+
+  // The search is applied when the keyboard goes away, and it is never in the address.
+  const box = page.getByRole('searchbox', { name: 'Buscar movimientos' });
+  await box.fill('olivo');
+  assert.equal(await row('bread').count(), 1, 'not with each letter');
+  await box.press('Enter');
+  await row('bread').waitFor({ state: 'detached' });
+  await row('olivo').waitFor();
+  assert.ok(!page.url().includes('olivo') && !(await page.evaluate(() => JSON.stringify(history.state))).includes('olivo'));
+  assert.ok(await box.evaluate((it) => it !== document.activeElement), 'the keyboard goes away');
+  // The filters of the sheet are added to it.
+  await opener.tap();
+  await sheet.getByRole('button', { name: 'Este mes' }).tap();
+  await sheet.getByRole('button', { name: 'Ver movimientos' }).tap();
+  await page.getByRole('button', { name: 'Quitar los filtros' }).waitFor();
+  assert.equal(await box.inputValue(), 'olivo');
+  await page.getByRole('button', { name: 'Quitar los filtros' }).tap();
+  await page.getByRole('button', { name: 'Quitar los filtros' }).waitFor({ state: 'detached' });
+  assert.equal(await box.inputValue(), 'olivo');
+  await page.getByRole('button', { name: 'Borrar la búsqueda' }).tap();
+  await row('bread').waitFor();
+
+  // Deleting what was not searched yet does not search it.
+  const [length, count] = [await steps(), asked.length];
+  await box.fill('nada');
+  await page.getByRole('button', { name: 'Borrar la búsqueda' }).tap();
+  assert.deepEqual([await steps(), asked.length, await box.inputValue()], [length, count, '']);
+
+  // An account, with its balance.
+  await page.getByRole('button', { name: /Nordbank/ }).first().tap();
+  await page.getByText('Saldo', { exact: true }).waitFor();
+  await row('bread').waitFor({ state: 'detached' });
+  assert.deepEqual(await shown(), ['havn', 'longdkk']);
+  assert.equal(await page.getByRole('button', { name: /por confirmar/ }).count(), 0);
+  await close();
+}
+
+/** The shops to confirm: a line, its sheet, and back to it from each shop. */
+async function toConfirm(browser, url) {
+  const { page, row, close } = await openPhone(browser, url);
+  const sheet = page.getByRole('dialog', { name: 'Por confirmar' });
+  const line = page.getByRole('button', { name: /por confirmar$/ });
+  const shopOf = (id) => sheet.locator(`[data-unconfirmed-shop="${id}"]`);
+  await page.getByRole('button', { name: '2 comercios por confirmar' }).tap();
+  for (const leave of [() => page.goBack(), () => page.getByRole('button', { name: 'Volver a todos' }).tap()]) {
+    await shopOf('unknown').tap();
+    await page.waitForURL('**merchant_of=unknown**');
+    await page.getByRole('heading', { name: /Movimientos sin categoría de/ }).waitFor();
+    assert.equal(await sheet.count(), 0);
+    assert.equal(await page.locator('[data-movement]').count(), 1);
+    await leave();
+    await shopOf('unknown').waitFor();
+    await page.waitForFunction(() => document.activeElement?.dataset.unconfirmedShop === 'unknown');
+    assert.equal(new URL(page.url()).search, '');
+  }
+
+  await sheet.getByRole('button', { name: 'Confirmar Ocio y deporte para Tienda Lumen' }).tap();
+  await sheet.getByRole('status').waitFor();
+  await shopOf('lumen').waitFor({ state: 'detached' });
+  await sheet.getByRole('button', { name: /Elegir la categoría de/ }).tap();
+  const picker = page.getByRole('dialog', { name: /categoría/ });
+  await picker.getByText('Transporte').tap();
+  await picker.getByRole('button', { name: 'Guardar' }).tap();
+  await sheet.getByText('No queda ningún comercio por confirmar.').waitFor();
+  await page.goBack();
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(await line.count(), 0);
+  assert.match(await row('lumen').innerText(), /Ocio y deporte/);
+  await close();
+
+  // A shop opened from nowhere still has a way to all of them.
+  const alone = await openPhone(browser, url, { path: '/transactions?category_id=uncategorized&merchant_of=unknown' });
+  await alone.page.getByRole('button', { name: 'Volver a todos' }).tap();
+  await alone.row('bread').waitFor();
+  await alone.close();
+}
+
+/** Pulling down updates the list, and does nothing with a sheet open. */
+async function pulling(browser, url) {
+  const app = await openPhone(browser, url, { standalone: true });
+  const { page, asked, row, sheet, close } = app;
+  const pull = (on) => page.evaluate((selector) => {
+    const target = document.querySelector(selector);
+    const touch = (type, name, y) => target.dispatchEvent(
+      Object.assign(new Event(type, { bubbles: true }), { [name]: [{ clientX: 150, clientY: y }] }));
+    touch('touchstart', 'touches', 200);
+    touch('touchend', 'changedTouches', 340);
+  }, on);
+  const syncs = () => asked.filter((path) => /sync/.test(path)).length;
+  await page.waitForLoadState('networkidle');
+  const start = syncs();
+  await pull('[data-movement="olivo"]');
+  await page.waitForTimeout(400);
+  const after = syncs();
+  assert.ok(after > start, `the list is updated: ${asked.join(' ')}`);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await row('bread').tap();
+  await sheet.waitFor();
+  await pull('dialog h2');
+  await pull('dialog');
+  await page.goBack();
+  await page.getByRole('button', { name: 'Filtros' }).tap();
+  await pull('dialog select');
+  await page.waitForTimeout(400);
+  assert.equal(syncs(), after, 'not with a sheet open');
+  await close();
+}
+
+/** With the eye closed there is no amount nor whole IBAN, neither in the list nor in a sheet. */
+async function eyeClosed(browser, url) {
+  const { page, row, sheet, close } = await openPhone(browser, url);
+  await page.getByRole('button', { name: 'Ocultar importes' }).filter({ visible: true }).tap();
+  await page.locator('[data-movement] [data-amount]').first().waitFor();
+  const nothingSeen = async (where) => {
+    const found = await page.evaluate(() => {
+      const texts = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('script, style')) texts.push(walker.currentNode.nodeValue);
+      for (const one of document.querySelectorAll('[title], [aria-label]')) texts.push(one.title, one.ariaLabel ?? '');
+      const digits = [...document.querySelectorAll('[data-amount]')].map((one) => one.textContent).filter((text) => /\d/.test(text));
+      return { texts, digits };
+    });
+    assert.deepEqual(found.digits, [], where);
+    assert.deepEqual(found.texts.filter((text) => /\d[.,]\d{2}(?!\d)/.test(text) || /[A-Z]{2}\d{14,}/.test(text)), [], where);
+  };
+  await nothingSeen('the list');
+  for (const id of ['olivo', 'havn', 'moved', 'refund', 'music', 'cancelled', 'long']) {
+    await row(id).tap();
+    await sheet.locator('summary').tap();
+    await sheet.getByText('IBAN', { exact: true }).waitFor();
+    await nothingSeen(id);
+    await page.goBack();
+    await sheet.waitFor({ state: 'detached' });
+  }
+  await page.getByRole('button', { name: '2 comercios por confirmar' }).tap();
+  await nothingSeen('the shops');
+  await page.goBack();
+  await page.getByRole('button', { name: /Nordbank/ }).first().tap();
+  await page.getByText('Saldo', { exact: true }).waitFor();
+  await nothingSeen('an account');
+  await close();
+}
+
+/** With the longest names and amounts, the sheets fit and a finger too. */
+async function sizes(browser, url) {
+  for (const [width, height] of [[320, 568], [390, 844], [402, 874], [844, 390]]) {
+    const { page, row, sheet, close } = await openPhone(browser, url, { viewport: { width, height } });
+    const fits = async (dialog, what) => {
+      const where = `${what}, ${width} px`;
+      await dialog.waitFor();
+      const found = await dialog.evaluate((it) => ({
+        isWide: it.scrollWidth > it.clientWidth,
+        small: [...it.querySelectorAll('a, button, input, select, summary')].filter((one) => one.checkVisibility())
+          .filter((one) => one.getBoundingClientRect().height < 44).map((one) => one.outerHTML.slice(0, 90)),
+        cut: [...it.querySelectorAll('.tabular-nums')].filter((one) => one.checkVisibility())
+          .filter((one) => one.scrollWidth > Math.ceil(one.getBoundingClientRect().width) + 1).map((one) => one.textContent),
+      }));
+      assert.deepEqual(found, { isWide: false, small: [], cut: [] }, where);
+      const box = await dialog.boundingBox();
+      assert.ok(box.y >= 0 && Math.abs(box.y + box.height - height) < 1, where);
+    };
+    for (const id of ['long', 'longdkk', 'moved', 'refund', 'music', 'lumen']) {
+      await row(id).tap();
+      await sheet.locator('summary').tap();
+      await fits(sheet, id);
+      await page.goBack();
+      await sheet.waitFor({ state: 'detached' });
+    }
+    const opened = async (button, name) => {
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await page.getByRole('button', { name: button }).tap();
+      await fits(page.getByRole('dialog', { name }), name);
+      await page.goBack();
+      await page.getByRole('dialog', { name }).waitFor({ state: 'detached' });
+    };
+    await opened('Filtros', 'Filtros');
+    await opened(/por confirmar$/, 'Por confirmar');
+    for (const [name, amount] of [[/Banco Norte/, '1.234.567,89'], [/Caja Rural/, '75,20']]) {
+      await page.getByRole('button', { name }).first().tap();
+      const balance = page.locator('main').getByText(amount).first();
+      await balance.waitFor();
+      const right = await balance.evaluate((it) => it.getBoundingClientRect().right);
+      assert.ok(right <= width && (await page.evaluate(() => document.documentElement.scrollWidth)) <= width);
+    }
+    await close();
+  }
+}
+
 /** Twelve thousand movements, and a thousand of them loaded. */
 async function many(browser, url) {
   const { page, row, sheet, close } = await openPhone(browser, url, { count: 12_000, path: '/transactions?page=50' });
@@ -266,7 +506,9 @@ async function many(browser, url) {
   await close();
 }
 
-const TESTS = { list, sheetAndBack, elsewhereAndBack, reloadWithSheet, changes, pages };
+const TESTS = {
+  list, sheetAndBack, elsewhereAndBack, reloadWithSheet, changes, pages, filters, toConfirm, pulling, eyeClosed, sizes,
+};
 
 const only = process.env.ONLY?.split(',');
 const app = await startApp();

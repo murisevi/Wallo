@@ -47,3 +47,32 @@ export function AccountHeader({ account, mainCurrency }: AccountHeaderProps) {
     </div>
   );
 }
+
+/** What a phone shows of the account: which one it is, its tab says it. */
+export function AccountBalance({ account, mainCurrency }: AccountHeaderProps) {
+  const { balance_amount: balance, currency } = account;
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-2xl bg-white px-3.5 py-2.5 shadow-card">
+      <div className="min-w-0 text-[12.5px] text-[#5d605f]">
+        <p className="text-sm font-bold text-[#303333]">Saldo</p>
+        <p>Actualizado {relativeTime(account.last_synced_at).toLowerCase()}</p>
+      </div>
+      <div className="shrink-0 text-right tabular-nums">
+        <p
+          className={`text-lg font-extrabold ${
+            Number(balance) < 0 ? 'text-red-600' : 'text-[#303333]'
+          }`}
+        >
+          <Amount value={balance} currency={currency} />
+        </p>
+        <ConvertedAmount
+          held={currency}
+          converted={account.converted_balance}
+          currency={mainCurrency}
+          as="p"
+          className="text-xs text-[#5d605f]"
+        />
+      </div>
+    </div>
+  );
+}

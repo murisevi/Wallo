@@ -9,10 +9,12 @@ import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useIsPhone } from '@/hooks/useIsPhone';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
-import { NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
+import { categoryLabel, NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
 import { queries } from '@/lib/queries';
 import {
+  rangeLabel,
   readTransactionFilters,
+  transactionsHref,
   unconfirmedOf,
   type TransactionFilters,
 } from '@/lib/transaction-filters';
@@ -20,17 +22,21 @@ import {
   applyTransactionFilters,
   restoreReturnFocus,
   transactionsViewHistory as viewHistory,
+  type FilterDraft,
   type Sheet,
   type ViewMemory,
 } from '@/lib/transactions-view';
 import { TRANSFERS_FILTER } from '@/lib/transfers';
 import { useAuth } from '@/providers/auth-provider';
-import { AccountHeader } from '@/components/features/AccountHeader';
+import { AccountBalance, AccountHeader } from '@/components/features/AccountHeader';
 import { AccountTabs } from '@/components/features/AccountTabs';
 import { CategoryDialog, type CategoryTarget } from '@/components/features/categories/CategoryDialog';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
+import { HeaderAction } from '@/components/features/mobile/MobileHeader';
+import { FilterSheet } from '@/components/features/transactions/FilterSheet';
 import { MovementList } from '@/components/features/transactions/MovementList';
 import { TransactionTable } from '@/components/features/transactions/TransactionTable';
+import { MovementSearch } from '@/components/features/transactions/MovementSearch';
 import { MovementSheet } from '@/components/features/transactions/MovementSheet';
 import { targetOf, targetOfShop } from '@/components/features/transactions/category-target';
 import { UnconfirmedMerchants } from '@/components/features/UnconfirmedMerchants';
@@ -92,6 +98,8 @@ export default function TransactionsPage() {
   const openMovement = useCallback((movement: string) => openSheet({ movement }), [openSheet]);
   const closeSheet = useCallback(() => viewHistory.closeSheet(window), []);
   const sheet = isPhone ? entry.sheet : undefined;
+  // The step before this shop is the list of shops, open.
+  const sheetBefore = isPhone && entry.cameFromSheet;
 
   // ── Editing modal ──────────────────────────────────────────────────────────
   const [editing, setEditing] = useState<CategoryTarget | null>(null);
@@ -196,6 +204,7 @@ export default function TransactionsPage() {
         shopName: merchant.name,
         returnScrollY: y,
         returnShopId: merchant.transaction_id,
+        cameFromSheet: sheet === 'unconfirmed',
       },
       {
         scrollY: y,
@@ -231,7 +240,11 @@ export default function TransactionsPage() {
 
   function handleApply(e: React.FormEvent) {
     e.preventDefault();
-    const next = applyTransactionFilters(urlFilters, draft);
+    apply(draft);
+  }
+
+  function apply(changed: FilterDraft) {
+    const next = applyTransactionFilters(urlFilters, changed);
     const nextSearch = next.search ?? '';
     const keepShop = Boolean(next.merchantOf);
     const nextMemory: ViewMemory = {
@@ -258,7 +271,26 @@ export default function TransactionsPage() {
     }
   }
 
+  /** From the sheet of filters, whose place in the history they take. */
+  function applyFromSheet(next: TransactionFilters) {
+    if (transactionsHref(next) === transactionsHref({ ...urlFilters, page: 1 })) {
+      closeSheet();
+      return;
+    }
+    viewHistory.replace(window, next);
+    window.scrollTo({ top: 0 });
+  }
+
+  /** Neither the account nor the shop nor the text: each has its own way to leave it. */
+  const withoutFilters: TransactionFilters = merchantOf
+    ? { accountId, merchantOf, categoryId: urlFilters.categoryId }
+    : { accountId };
+
   function handleBackToAll() {
+    if (sheetBefore) {
+      window.history.back();
+      return;
+    }
     setDraft(draftOf({}));
     const { pushed } = viewHistory.navigate(
       window,
@@ -276,6 +308,18 @@ export default function TransactionsPage() {
   }
 
   const hasActiveFilters = Object.values(applied).some(Boolean);
+  // What a phone says of the filters, which are not in sight.
+  const categoryId = merchantOf ? undefined : urlFilters.categoryId;
+  const chosen = categories?.find(({ id }) => id === categoryId);
+  const categoryName =
+    categoryId === UNCATEGORIZED
+      ? NO_CATEGORY_LABEL
+      : categoryId === TRANSFERS_FILTER
+        ? 'Traspasos'
+        : chosen
+          ? categoryLabel(chosen)
+          : categoryId && 'Una categoría';
+  const filterSummary = [categoryName, rangeLabel(urlFilters)].filter(Boolean).join(' · ');
   const openedShopLabel = entry.shopName
     ? shop(entry.shopName, 'este comercio')
     : 'este comercio';
@@ -336,39 +380,69 @@ export default function TransactionsPage() {
         />
       )}
 
-      <div className="space-y-6">
+      {isPhone && (
+        <HeaderAction
+          label={filterSummary ? 'Filtros, hay alguno puesto' : 'Filtros'}
+          icon={SlidersHorizontal}
+          isOn={Boolean(filterSummary)}
+          onClick={() => openSheet('filters')}
+        />
+      )}
+      {sheet === 'filters' && (
+        <FilterSheet
+          applied={applied}
+          categories={categories ?? []}
+          onApply={(changed) =>
+            applyFromSheet(applyTransactionFilters(urlFilters, { ...changed, search: '' }))
+          }
+          onClear={() => applyFromSheet(withoutFilters)}
+          onClose={closeSheet}
+        />
+      )}
+
+      <div className="space-y-6 movil:space-y-3.5">
         {/* Page header */}
-        <div
-          className={`flex flex-wrap items-start justify-between gap-4 ${accountId ? '' : 'movil:contents'}`}
-        >
-          <div className="min-w-0 flex-1">
-            {account ? (
-              <AccountHeader account={account} mainCurrency={user?.currency ?? 'EUR'} />
-            ) : accountId && accountsLoading ? (
-              <div className="h-[4.25rem] w-64 animate-pulse rounded-2xl bg-[#f3f4f3]" />
-            ) : (
-              <div className="movil:sr-only">
-                <h1
-                  ref={pageHeading}
-                  tabIndex={-1}
-                  className="rounded text-3xl font-extrabold tracking-tight text-[#303333] outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
-                >
-                  Movimientos
-                </h1>
-                <p className="mt-1 text-sm text-[#5d605f]">
-                  Gestiona y revisa todos tus movimientos financieros en un solo lugar.
-                </p>
-              </div>
-            )}
+        {isPhone ? (
+          <>
+            <h1 ref={pageHeading} tabIndex={-1} className="sr-only">
+              Movimientos
+            </h1>
+            <MovementSearch
+              applied={appliedSearch}
+              onApply={(search) => apply({ ...applied, search })}
+            />
+          </>
+        ) : (
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="min-w-0 flex-1">
+              {account ? (
+                <AccountHeader account={account} mainCurrency={user?.currency ?? 'EUR'} />
+              ) : accountId && accountsLoading ? (
+                <div className="h-[4.25rem] w-64 animate-pulse rounded-2xl bg-[#f3f4f3]" />
+              ) : (
+                <div>
+                  <h1
+                    ref={pageHeading}
+                    tabIndex={-1}
+                    className="rounded text-3xl font-extrabold tracking-tight text-[#303333] outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
+                  >
+                    Movimientos
+                  </h1>
+                  <p className="mt-1 text-sm text-[#5d605f]">
+                    Gestiona y revisa todos tus movimientos financieros en un solo lugar.
+                  </p>
+                </div>
+              )}
+            </div>
+            <Link
+              href="/recurring"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#0060ad] shadow-card transition-colors hover:bg-[#e8f0f8]"
+            >
+              <Repeat size={14} />
+              Recurrentes
+            </Link>
           </div>
-          <Link
-            href="/recurring"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-bold text-[#0060ad] shadow-card transition-colors hover:bg-[#e8f0f8] movil:hidden"
-          >
-            <Repeat size={14} />
-            Recurrentes
-          </Link>
-        </div>
+        )}
 
         {/* ── Accounts ───────────────────────────────────────────────────── */}
         {accounts && accounts.length > 1 && (
@@ -395,119 +469,149 @@ export default function TransactionsPage() {
           </p>
         )}
 
+        {isPhone && account && (
+          <AccountBalance account={account} mainCurrency={user?.currency ?? 'EUR'} />
+        )}
+
+        {isPhone && filterSummary && (
+          <div className="flex items-center gap-3 rounded-2xl bg-[#e8f0f8] pl-3.5 text-[13px] text-[#303333]">
+            <p className="min-w-0 flex-1 py-2 font-semibold break-words">{filterSummary}</p>
+            <button
+              type="button"
+              aria-label="Quitar los filtros"
+              onClick={() => navigateKeepingShop(withoutFilters)}
+              className="min-h-11 shrink-0 px-3.5 text-sm font-bold text-[#0060ad]"
+            >
+              Quitar
+            </button>
+          </div>
+        )}
+
         {/* ── To confirm ─────────────────────────────────────────────────── */}
         {/* About every account, so only in the first view of all of them. */}
         <UnconfirmedMerchants
-          visible={!accountId && page === 1 && !hasActiveFilters && !merchantOf}
+          visible={!accountId && (isPhone || page === 1) && !hasActiveFilters && !merchantOf}
           onOpen={handleOpenShop}
           onChoose={(merchant) => setEditing(targetOfShop(merchant))}
           onDone={handleDone}
           onFailed={(message) => setToast({ message, type: 'error' })}
+          sheet={
+            isPhone
+              ? {
+                  isOpen: sheet === 'unconfirmed',
+                  onOpen: () => openSheet('unconfirmed'),
+                  onClose: closeSheet,
+                  notice: renderNotice(true),
+                }
+              : undefined
+          }
           onListReady={handleUnconfirmedReady}
         />
 
         {/* ── Filter bar ─────────────────────────────────────────────────── */}
-        <form
-          onSubmit={handleApply}
-          className="rounded-2xl bg-white p-5 shadow-card"
-        >
-          <div className="flex flex-wrap gap-3 movil:grid movil:grid-cols-2 movil:md:grid-cols-4">
-            {/* Search */}
-            <div className="min-w-[180px] flex-1 movil:col-span-2">
-              <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-                Buscador
-              </label>
-              <div className="relative">
-                <Search
-                  size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f]"
-                />
-                <input
-                  type="text"
-                  placeholder="Comercio o concepto…"
-                  value={draft.search}
-                  onChange={(e) => setDraft({ ...draft, search: e.target.value })}
-                  className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] placeholder:text-[#5d605f]/60 outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
-                />
+        {!isPhone && (
+          <form
+            onSubmit={handleApply}
+            className="rounded-2xl bg-white p-5 shadow-card"
+          >
+            <div className="flex flex-wrap gap-3">
+              {/* Search */}
+              <div className="min-w-[180px] flex-1">
+                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                  Buscador
+                </label>
+                <div className="relative">
+                  <Search
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f]"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Comercio o concepto…"
+                    value={draft.search}
+                    onChange={(e) => setDraft({ ...draft, search: e.target.value })}
+                    className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] placeholder:text-[#5d605f]/60 outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
+                  />
+                </div>
               </div>
-            </div>
 
-            {/* Category */}
-            <div className="min-w-[160px] flex-1 movil:col-span-2">
-              <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-                Categoría
-              </label>
-              <select
-                value={draft.categoryId}
-                onChange={(e) => setDraft({ ...draft, categoryId: e.target.value })}
-                className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-3 pr-8 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all appearance-none"
-              >
-                <option value="">Todas</option>
-                <option value={UNCATEGORIZED}>{NO_CATEGORY_LABEL}</option>
-                <option value={TRANSFERS_FILTER}>Traspasos</option>
-                <CategoryOptions categories={categories ?? []} />
-              </select>
-            </div>
-
-            {/* Date from */}
-            <div className="min-w-[140px] movil:min-w-0">
-              <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-                Desde
-              </label>
-              <div className="relative">
-                <Calendar
-                  size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f] max-[359px]:hidden"
-                />
-                <input
-                  type="date"
-                  value={draft.dateFrom}
-                  onChange={(e) => setDraft({ ...draft, dateFrom: e.target.value })}
-                  className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
-                />
-              </div>
-            </div>
-
-            {/* Date to */}
-            <div className="min-w-[140px] movil:min-w-0">
-              <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-                Hasta
-              </label>
-              <div className="relative">
-                <Calendar
-                  size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f] max-[359px]:hidden"
-                />
-                <input
-                  type="date"
-                  value={draft.dateTo}
-                  onChange={(e) => setDraft({ ...draft, dateTo: e.target.value })}
-                  className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
-                />
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-end gap-2 movil:col-span-2">
-              <button
-                type="submit"
-                className="flex items-center gap-2 movil:min-h-11 movil:flex-1 movil:justify-center rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all whitespace-nowrap"
-              >
-                <SlidersHorizontal size={14} />
-                Aplicar
-              </button>
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={handleClearFilters}
-                  className="rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-sm font-medium movil:min-h-11 text-[#303333] hover:bg-[#edeeed] transition-colors whitespace-nowrap"
+              {/* Category */}
+              <div className="min-w-[160px] flex-1">
+                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                  Categoría
+                </label>
+                <select
+                  value={draft.categoryId}
+                  onChange={(e) => setDraft({ ...draft, categoryId: e.target.value })}
+                  className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-3 pr-8 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all appearance-none"
                 >
-                  Limpiar
+                  <option value="">Todas</option>
+                  <option value={UNCATEGORIZED}>{NO_CATEGORY_LABEL}</option>
+                  <option value={TRANSFERS_FILTER}>Traspasos</option>
+                  <CategoryOptions categories={categories ?? []} />
+                </select>
+              </div>
+
+              {/* Date from */}
+              <div className="min-w-[140px]">
+                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                  Desde
+                </label>
+                <div className="relative">
+                  <Calendar
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f]"
+                  />
+                  <input
+                    type="date"
+                    value={draft.dateFrom}
+                    onChange={(e) => setDraft({ ...draft, dateFrom: e.target.value })}
+                    className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Date to */}
+              <div className="min-w-[140px]">
+                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                  Hasta
+                </label>
+                <div className="relative">
+                  <Calendar
+                    size={14}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f]"
+                  />
+                  <input
+                    type="date"
+                    value={draft.dateTo}
+                    onChange={(e) => setDraft({ ...draft, dateTo: e.target.value })}
+                    className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-9 pr-3 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
+                  />
+                </div>
+              </div>
+
+              {/* Actions */}
+              <div className="flex items-end gap-2">
+                <button
+                  type="submit"
+                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all whitespace-nowrap"
+                >
+                  <SlidersHorizontal size={14} />
+                  Aplicar
                 </button>
-              )}
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={handleClearFilters}
+                    className="rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors whitespace-nowrap"
+                  >
+                    Limpiar
+                  </button>
+                )}
+              </div>
             </div>
-          </div>
-        </form>
+          </form>
+        )}
 
         {/* ── Shop opened from "Por confirmar" ────────────────────────────── */}
         {merchantOf && (
@@ -529,7 +633,7 @@ export default function TransactionsPage() {
             <button
               type="button"
               onClick={handleBackToAll}
-              className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#0060ad] hover:underline"
+              className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#0060ad] hover:underline movil:min-h-11 movil:text-sm"
             >
               <ChevronLeft size={14} />
               Volver a todos

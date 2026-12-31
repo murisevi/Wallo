@@ -300,6 +300,87 @@ async function closeModal(page) {
   await page.waitForTimeout(200);
 }
 
+/** The table of movements of a computer. */
+async function sweepTable(page) {
+  // Expand first two rows (covers EUR and DKK details including full IBAN & converted EUR)
+  const detailButtons = page.locator('button[title="Ver detalles"]:visible');
+  const detailCount = await detailButtons.count();
+  if (detailCount > 0) {
+    await detailButtons.first().scrollIntoViewIfNeeded();
+    await detailButtons.first().click();
+    await page.waitForTimeout(250);
+    await capture(page, 'transactions:detail-first');
+  }
+  // Also expand the DKK row ("SUPERMERCADO NORDICO DEMO") if present
+  const dkkRow = page.locator('tr', { hasText: 'SUPERMERCADO NORDICO DEMO' }).first();
+  if ((await dkkRow.count()) > 0) {
+    const dkkDetailBtn = dkkRow.locator('button[title="Ver detalles"]');
+    if ((await dkkDetailBtn.count()) > 0) {
+      await dkkDetailBtn.scrollIntoViewIfNeeded();
+      await dkkDetailBtn.click();
+      await page.waitForTimeout(250);
+      await capture(page, 'transactions:detail-dkk');
+    }
+  }
+
+  // Open "Vincular a serie existente" dropdown inside expanded transaction details if available
+  const linkSeriesBtn = page.getByRole('button', { name: 'Vincular a serie existente' }).first();
+  if ((await linkSeriesBtn.count()) > 0) {
+    await linkSeriesBtn.scrollIntoViewIfNeeded();
+    await linkSeriesBtn.click();
+    await page.waitForTimeout(350);
+    await capture(page, 'transactions:link-recurring-picker');
+  }
+
+  // Open Edit category modal on the first editable transaction
+  const editTxnBtn = page.locator('button[title="Editar categoría"]').first();
+  if ((await editTxnBtn.count()) > 0) {
+    await editTxnBtn.click({ force: true });
+    await page.waitForTimeout(250);
+    await capture(page, 'transactions:edit-category-modal');
+    await closeModal(page);
+  }
+}
+
+/** The list of a phone: a movement of each kind in its sheet, the filters and the shops. */
+async function sweepSheets(page) {
+  const sheet = page.locator('dialog[open]');
+  const leave = async () => {
+    await page.goBack();
+    await sheet.waitFor({ state: 'detached' });
+  };
+  const rows = page.locator('[data-movement]');
+  const count = await rows.count();
+  if (count === 0) errors.push('there are no movements to open');
+  for (let index = 0; index < count; index += 1) {
+    await rows.nth(index).click();
+    await sheet.locator('summary').click();
+    await capture(page, `transactions:sheet-${index + 1}`);
+    const series = sheet.getByRole('button', { name: 'Vincular a serie existente' });
+    if (index === 0 && (await series.count()) > 0) {
+      await series.click();
+      await page.waitForTimeout(350);
+      await capture(page, 'transactions:link-recurring-picker');
+    }
+    await leave();
+  }
+  await rows.first().click();
+  await sheet.getByRole('button', { name: /^(Cambiar|Elegir) categoría$/ }).click();
+  await page.waitForTimeout(250);
+  await capture(page, 'transactions:edit-category-modal');
+  await leave();
+
+  await page.locator('header').getByRole('button', { name: 'Filtros' }).click();
+  await capture(page, 'transactions:filters');
+  await leave();
+  const shops = page.getByRole('button', { name: /por confirmar$/ });
+  if ((await shops.count()) > 0) {
+    await shops.click();
+    await capture(page, 'transactions:unconfirmed');
+    await leave();
+  }
+}
+
 const launchOptions = process.env.SWEEP_CHANNEL
   ? { channel: process.env.SWEEP_CHANNEL }
   : {};
@@ -361,44 +442,8 @@ try {
   await navTo(page, '/transactions');
   await capture(page, 'transactions:all');
 
-  // Expand first two rows (covers EUR and DKK details including full IBAN & converted EUR)
-  const detailButtons = page.locator('button[title="Ver detalles"]:visible');
-  const detailCount = await detailButtons.count();
-  if (detailCount > 0) {
-    await detailButtons.first().scrollIntoViewIfNeeded();
-    await detailButtons.first().click();
-    await page.waitForTimeout(250);
-    await capture(page, 'transactions:detail-first');
-  }
-  // Also expand the DKK row ("SUPERMERCADO NORDICO DEMO") if present
-  const dkkRow = page.locator('tr', { hasText: 'SUPERMERCADO NORDICO DEMO' }).first();
-  if ((await dkkRow.count()) > 0) {
-    const dkkDetailBtn = dkkRow.locator('button[title="Ver detalles"]');
-    if ((await dkkDetailBtn.count()) > 0) {
-      await dkkDetailBtn.scrollIntoViewIfNeeded();
-      await dkkDetailBtn.click();
-      await page.waitForTimeout(250);
-      await capture(page, 'transactions:detail-dkk');
-    }
-  }
-
-  // Open "Vincular a serie existente" dropdown inside expanded transaction details if available
-  const linkSeriesBtn = page.getByRole('button', { name: 'Vincular a serie existente' }).first();
-  if ((await linkSeriesBtn.count()) > 0) {
-    await linkSeriesBtn.scrollIntoViewIfNeeded();
-    await linkSeriesBtn.click();
-    await page.waitForTimeout(350);
-    await capture(page, 'transactions:link-recurring-picker');
-  }
-
-  // Open Edit category modal on the first editable transaction
-  const editTxnBtn = page.locator('button[title="Editar categoría"]').first();
-  if ((await editTxnBtn.count()) > 0) {
-    await editTxnBtn.click({ force: true });
-    await page.waitForTimeout(250);
-    await capture(page, 'transactions:edit-category-modal');
-    await closeModal(page);
-  }
+  if (options.profile === 'mobile') await sweepSheets(page);
+  else await sweepTable(page);
 
   // Click into the DKK account tab to cover AccountHeader (with converted balance)
   const dkkAccountTab = page.locator('main a, main button', { hasText: /DKK|Divisa/ }).first();

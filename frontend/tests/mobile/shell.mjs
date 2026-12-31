@@ -180,6 +180,7 @@ async function menuAndHeader(browser, url) {
 
 /** What the user can open with these answers: how, its name, and its main button. */
 const SHEETS = [
+  ['transactions', 'Filtros', 'Filtros', 'Ver movimientos'],
   ['budgets', 'Nuevo presupuesto', 'Nuevo Presupuesto', 'Crear Presupuesto'],
   ['budgets', 'Editar presupuestos', 'Editar Presupuestos', 'Guardar Cambios'],
   ['goals', 'Nuevo objetivo', 'Nuevo objetivo', null],

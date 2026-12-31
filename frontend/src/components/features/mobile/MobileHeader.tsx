@@ -68,15 +68,20 @@ interface HeaderActionProps {
   icon: LucideIcon;
   onClick: () => void;
   disabled?: boolean;
+  /** A dot on it, for example when there are filters. */
+  isOn?: boolean;
 }
 
 /** The main action of a page, in the header of a phone. A computer has it in the page. */
-export function HeaderAction({ label, icon: Icon, onClick, disabled }: HeaderActionProps) {
+export function HeaderAction({ label, icon: Icon, onClick, disabled, isOn }: HeaderActionProps) {
   const slot = useContext(ActionSlot);
   if (!slot) return null;
   return createPortal(
-    <button type="button" aria-label={label} onClick={onClick} disabled={disabled} className={ICON_BUTTON}>
+    <button type="button" aria-label={label} onClick={onClick} disabled={disabled} className={`relative ${ICON_BUTTON}`}>
       <Icon size={22} aria-hidden="true" />
+      {isOn && (
+        <span className="absolute top-2 right-2 h-2.5 w-2.5 rounded-full border-2 border-[#faf9f8] bg-[#0060ad]" />
+      )}
     </button>,
     slot,
   );

@@ -48,7 +48,7 @@ export function AccountTabs({ accounts, selectedId, onSelect, onIntent }: Accoun
             onClick={() => onSelect(id)}
             onPointerEnter={() => onIntent(id)}
             onFocus={() => onIntent(id)}
-            className={`shrink-0 rounded-xl px-4 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 ${
+            className={`shrink-0 rounded-xl px-4 py-2 movil:flex movil:min-h-11 movil:items-center movil:gap-1.5 movil:px-3.5 movil:py-0 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 ${
               active
                 ? 'bg-[#0060ad] text-white'
                 : 'bg-white text-[#303333] shadow-card hover:bg-[#e8f0f8]'
@@ -56,7 +56,7 @@ export function AccountTabs({ accounts, selectedId, onSelect, onIntent }: Accoun
           >
             <span className="block max-w-48 truncate text-sm font-bold">{title}</span>
             <span
-              className={`block text-xs tabular-nums ${active ? 'text-white/80' : 'text-[#5d605f]'}`}
+              className={`block text-xs tabular-nums ${id ? '' : 'movil:hidden'} ${active ? 'text-white/80' : 'text-[#5d605f]'}`}
             >
               {detail}
             </span>

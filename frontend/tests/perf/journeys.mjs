@@ -260,10 +260,10 @@ async function runRound(browser) {
   await menuLink(page, '/transactions').click();
   await quiet(session);
   const { traffic } = session;
-  await page.getByPlaceholder('Comercio o concepto…').fill(SEARCH);
-  await measure(session, 'transactions: search', () =>
-    page.locator('main button[type="submit"]').click(),
-  );
+  const search = page.getByPlaceholder(/^Comercio o concepto/);
+  await search.fill(SEARCH);
+  // The key does it on a computer and on a phone, where there is no button.
+  await measure(session, 'transactions: search', () => search.press('Enter'));
   if (!traffic.api.some(({ url }) => url.endsWith('/transactions/search'))) {
     problems.push('the search did not reach the API');
   }
