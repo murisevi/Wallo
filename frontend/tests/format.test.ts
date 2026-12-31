@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { formatPoints } from '@/components/features/investments/format';
 import { accountLabel, convertedLabel, formatCurrency, maskIban, parseLocalDate } from '@/lib/format';
 
 /** Intl separates the amount and the currency with a non-breaking space. */
@@ -44,4 +45,13 @@ it('parses YYYY-MM-DD in local time without UTC shift', () => {
   assert.equal(parsed.getFullYear(), 2026);
   assert.equal(parsed.getMonth(), 4);
   assert.equal(parsed.getDate(), 1);
+});
+
+it('only signs differences that still differ from zero after rounding', () => {
+  const options = { signed: true, decimals: 2 };
+  assert.equal(formatPoints(-0.000049, options), '0,00');
+  assert.equal(formatPoints(0.000049, options), '0,00');
+  assert.equal(formatPoints(-0.00005, options), '−0,01');
+  assert.equal(formatPoints(0.00005, options), '+0,01');
+  assert.equal(formatPoints(-0.0004, { signed: true }), '0,0');
 });

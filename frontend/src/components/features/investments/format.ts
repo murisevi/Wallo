@@ -47,17 +47,7 @@ export function formatPercent(
   if (fraction === null || fraction === undefined || !Number.isFinite(fraction)) {
     return 'Faltan datos';
   }
-  const decimals = options?.decimals ?? 1;
-  const pct = fraction * 100;
-  const abs = Math.abs(pct);
-  const formatted = numberFormat({
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  }).format(abs);
-
-  const sign =
-    pct < -1e-9 ? MINUS : options?.signed && pct > 1e-9 ? '+' : '';
-  return `${sign}${formatted} %`;
+  return `${formatPoints(fraction, options)} %`;
 }
 
 export function formatNumber(
@@ -80,15 +70,12 @@ export function formatPoints(
   options?: { signed?: boolean; decimals?: number },
 ): string {
   const decimals = options?.decimals ?? 1;
-  const pts = fraction * 100;
-  const abs = Math.abs(pts);
-  const formatted = numberFormat({
+  // Let Intl decide the sign after rounding to the displayed precision.
+  return numberFormat({
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
-  }).format(abs);
-  const sign =
-    pts < -1e-9 ? MINUS : options?.signed && pts > 1e-9 ? '+' : '';
-  return `${sign}${formatted}`;
+    signDisplay: options?.signed ? 'exceptZero' : 'negative',
+  }).format(fraction * 100).replace('-', MINUS);
 }
 
 export function formatDayMonth(isoDate: string): string {

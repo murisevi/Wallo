@@ -85,6 +85,10 @@ async def list_transactions(
             )
         ),
     ] = None,
+    merchant_of: Annotated[
+        uuid.UUID | None,
+        Query(description="Only the movements of the same shop as this one"),
+    ] = None,
 ) -> TransactionListResponse:
     """List transactions for the authenticated user without private text in URL."""
     if search is not None and search.strip():
@@ -107,6 +111,7 @@ async def list_transactions(
         date_from=date_from,
         date_to=date_to,
         category_id=validated_category,
+        merchant_of=merchant_of,
     )
 
 
@@ -127,6 +132,7 @@ async def search_transactions(
         date_from=body.date_from,
         date_to=body.date_to,
         category_id=body.category_id,
+        merchant_of=body.merchant_of,
     )
 
 

@@ -1,31 +1,51 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   PiggyBank, Wallet, Home, Car, Plane, Heart, Star, Shield,
   GraduationCap, Laptop, Gift, Music, Camera, Book, Coffee,
   Sun, Umbrella, Anchor, Target, Trophy, X, type LucideIcon,
 } from 'lucide-react';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import type { GoalUpdate, SavingsGoal } from '@/types/goals';
 
-const ICONS: { name: string; Icon: LucideIcon }[] = [
-  { name: 'piggy-bank', Icon: PiggyBank }, { name: 'wallet', Icon: Wallet },
-  { name: 'home', Icon: Home }, { name: 'car', Icon: Car },
-  { name: 'plane', Icon: Plane }, { name: 'heart', Icon: Heart },
-  { name: 'star', Icon: Star }, { name: 'shield', Icon: Shield },
-  { name: 'graduation-cap', Icon: GraduationCap }, { name: 'laptop', Icon: Laptop },
-  { name: 'gift', Icon: Gift }, { name: 'music', Icon: Music },
-  { name: 'camera', Icon: Camera }, { name: 'book', Icon: Book },
-  { name: 'coffee', Icon: Coffee }, { name: 'sun', Icon: Sun },
-  { name: 'umbrella', Icon: Umbrella }, { name: 'anchor', Icon: Anchor },
-  { name: 'target', Icon: Target }, { name: 'trophy', Icon: Trophy },
+const ICONS: { name: string; label: string; Icon: LucideIcon }[] = [
+  { name: 'piggy-bank', label: 'Hucha', Icon: PiggyBank },
+  { name: 'wallet', label: 'Cartera', Icon: Wallet },
+  { name: 'home', label: 'Casa', Icon: Home },
+  { name: 'car', label: 'Coche', Icon: Car },
+  { name: 'plane', label: 'Avión', Icon: Plane },
+  { name: 'heart', label: 'Corazón', Icon: Heart },
+  { name: 'star', label: 'Estrella', Icon: Star },
+  { name: 'shield', label: 'Escudo', Icon: Shield },
+  { name: 'graduation-cap', label: 'Educación', Icon: GraduationCap },
+  { name: 'laptop', label: 'Portátil', Icon: Laptop },
+  { name: 'gift', label: 'Regalo', Icon: Gift },
+  { name: 'music', label: 'Música', Icon: Music },
+  { name: 'camera', label: 'Cámara', Icon: Camera },
+  { name: 'book', label: 'Libro', Icon: Book },
+  { name: 'coffee', label: 'Café', Icon: Coffee },
+  { name: 'sun', label: 'Sol', Icon: Sun },
+  { name: 'umbrella', label: 'Paraguas', Icon: Umbrella },
+  { name: 'anchor', label: 'Ancla', Icon: Anchor },
+  { name: 'target', label: 'Diana', Icon: Target },
+  { name: 'trophy', label: 'Trofeo', Icon: Trophy },
 ];
 
-const COLORS = [
-  '#EF4444', '#F59E0B', '#F97316', '#10B981', '#3B82F6',
-  '#6366F1', '#8B5CF6', '#EC4899', '#14B8A6', '#6B7280',
-  '#84CC16', '#06B6D4',
+const COLORS: { value: string; label: string }[] = [
+  { value: '#EF4444', label: 'Rojo' },
+  { value: '#F59E0B', label: 'Ámbar' },
+  { value: '#F97316', label: 'Naranja' },
+  { value: '#10B981', label: 'Verde' },
+  { value: '#3B82F6', label: 'Azul' },
+  { value: '#6366F1', label: 'Índigo' },
+  { value: '#8B5CF6', label: 'Morado' },
+  { value: '#EC4899', label: 'Rosa' },
+  { value: '#14B8A6', label: 'Turquesa' },
+  { value: '#6B7280', label: 'Gris' },
+  { value: '#84CC16', label: 'Lima' },
+  { value: '#06B6D4', label: 'Cian' },
 ];
 
 interface EditGoalModalProps {
@@ -43,6 +63,12 @@ export function EditGoalModal({
   onCancel,
   isLoading,
 }: EditGoalModalProps) {
+  const { dialogRef, titleId, close } = useModalDialog();
+  const fieldId = useId();
+  const completeTriggerRef = useRef<HTMLButtonElement>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
+  const hasToggledConfirm = useRef(false);
+
   const [name, setName] = useState(goal.name);
   const [targetAmount, setTargetAmount] = useState(goal.target_amount);
   const [monthlyContribution, setMonthlyContribution] = useState(
@@ -52,6 +78,12 @@ export function EditGoalModal({
   const [icon, setIcon] = useState(goal.icon);
   const [color, setColor] = useState(goal.color);
   const [confirmComplete, setConfirmComplete] = useState(false);
+
+  useEffect(() => {
+    if (!hasToggledConfirm.current) return;
+    if (confirmComplete) confirmCancelRef.current?.focus();
+    else completeTriggerRef.current?.focus();
+  }, [confirmComplete]);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -70,19 +102,38 @@ export function EditGoalModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-xl">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onCancel}
+      onCancel={(event) => {
+        if (!confirmComplete) return;
+        event.preventDefault();
+        hasToggledConfirm.current = true;
+        setConfirmComplete(false);
+      }}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+    >
+      <div>
         <div className="flex items-center justify-between border-b border-[#f3f4f3] px-5 py-4">
-          <h2 className="font-semibold text-[#303333]">Editar objetivo</h2>
-          <button onClick={onCancel} className="text-[#9ca3af] hover:text-[#5d605f]">
-            <X size={20} />
+          <h2 id={titleId} className="font-semibold text-[#303333]">Editar objetivo</h2>
+          <button
+            type="button"
+            aria-label="Cerrar"
+            onClick={close}
+            className="text-[#5d605f] hover:text-[#303333]"
+          >
+            <X size={20} aria-hidden="true" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="max-h-[70vh] overflow-y-auto p-5 space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#5d605f]">Nombre *</label>
+            <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+              Nombre *
+            </label>
             <input
+              id={`${fieldId}-name`}
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -92,10 +143,11 @@ export function EditGoalModal({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#5d605f]">
+            <label htmlFor={`${fieldId}-target`} className="mb-1 block text-xs font-medium text-[#5d605f]">
               Importe objetivo (€) *
             </label>
             <AmountInput
+              id={`${fieldId}-target`}
               type="number"
               wrapperClassName="w-full text-sm"
               value={targetAmount}
@@ -107,10 +159,11 @@ export function EditGoalModal({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#5d605f]">
+            <label htmlFor={`${fieldId}-monthly`} className="mb-1 block text-xs font-medium text-[#5d605f]">
               Aportación mensual (€) — opcional
             </label>
             <AmountInput
+              id={`${fieldId}-monthly`}
               type="number"
               wrapperClassName="w-full text-sm"
               value={monthlyContribution}
@@ -121,40 +174,45 @@ export function EditGoalModal({
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#5d605f]">
+            <label htmlFor={`${fieldId}-deadline`} className="mb-1 block text-xs font-medium text-[#5d605f]">
               Fecha límite — opcional
             </label>
             <input
+              id={`${fieldId}-deadline`}
               type="date"
               value={deadline}
               onChange={(e) => setDeadline(e.target.value)}
               className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
             />
           </div>
-          <div>
-            <label className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</label>
-            <div className="grid grid-cols-7 gap-1 sm:grid-cols-10">
-              {ICONS.map(({ name: n, Icon }) => (
+          <fieldset>
+            <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</legend>
+            <div className="grid grid-cols-6 gap-1 sm:grid-cols-10">
+              {ICONS.map(({ name: n, label, Icon }) => (
                 <button
                   key={n}
                   type="button"
+                  aria-label={`Icono ${label}`}
+                  aria-pressed={icon === n}
                   onClick={() => setIcon(n)}
                   className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
                     icon === n ? 'bg-[#e8f0f8]' : 'hover:bg-[#f3f4f3]'
                   }`}
                 >
-                  <Icon size={18} style={{ color: icon === n ? color : '#9ca3af' }} />
+                  <Icon size={18} aria-hidden="true" style={{ color: icon === n ? color : '#5d605f' }} />
                 </button>
               ))}
             </div>
-          </div>
-          <div>
-            <label className="mb-2 block text-xs font-medium text-[#5d605f]">Color</label>
+          </fieldset>
+          <fieldset>
+            <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Color</legend>
             <div className="flex flex-wrap gap-2">
-              {COLORS.map((c) => (
+              {COLORS.map(({ value: c, label }) => (
                 <button
                   key={c}
                   type="button"
+                  aria-label={`Color ${label}`}
+                  aria-pressed={color === c}
                   onClick={() => setColor(c)}
                   className={`h-7 w-7 rounded-full transition-transform ${
                     color === c ? 'scale-125 ring-2 ring-offset-1 ring-[#303333]' : ''
@@ -163,7 +221,7 @@ export function EditGoalModal({
                 />
               ))}
             </div>
-          </div>
+          </fieldset>
 
           {goal.status === 'active' && (
             <div className="rounded-xl border border-green-200 bg-green-50 p-3">
@@ -175,8 +233,12 @@ export function EditGoalModal({
                   </p>
                   <div className="mt-2 flex gap-2">
                     <button
+                      ref={confirmCancelRef}
                       type="button"
-                      onClick={() => setConfirmComplete(false)}
+                      onClick={() => {
+                        hasToggledConfirm.current = true;
+                        setConfirmComplete(false);
+                      }}
                       className="flex-1 rounded-lg border border-green-300 py-1.5 text-xs font-medium text-green-700"
                     >
                       Cancelar
@@ -193,8 +255,12 @@ export function EditGoalModal({
                 </div>
               ) : (
                 <button
+                  ref={completeTriggerRef}
                   type="button"
-                  onClick={() => setConfirmComplete(true)}
+                  onClick={() => {
+                    hasToggledConfirm.current = true;
+                    setConfirmComplete(true);
+                  }}
                   className="w-full text-sm font-medium text-green-700 hover:underline"
                 >
                   Marcar como completado ✓
@@ -206,7 +272,7 @@ export function EditGoalModal({
           <div className="flex gap-3 pt-2">
             <button
               type="button"
-              onClick={onCancel}
+              onClick={close}
               className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
             >
               Cancelar
@@ -221,6 +287,6 @@ export function EditGoalModal({
           </div>
         </form>
       </div>
-    </div>
+    </dialog>
   );
 }

@@ -8,6 +8,13 @@ export interface TransactionFilters {
   dateFrom?: string;
   dateTo?: string;
   categoryId?: string; // UUID, "uncategorized" or "transfers"
+  /** Only the movements of the same shop as this one. Its name never goes in the address. */
+  merchantOf?: string;
+}
+
+/** What is waiting for a category in the shop of that movement. */
+export function unconfirmedOf(transactionId: string): TransactionFilters {
+  return { categoryId: 'uncategorized', merchantOf: transactionId };
 }
 
 /** The address of the page and the API give each URL-safe filter the same name.
@@ -18,6 +25,7 @@ const PARAMS = [
   ['categoryId', 'category_id'],
   ['dateFrom', 'date_from'],
   ['dateTo', 'date_to'],
+  ['merchantOf', 'merchant_of'],
 ] as const;
 
 /** Only the filters in use, without the page. */

@@ -260,10 +260,20 @@ def load_provenance(path: Path) -> dict[str, Any]:
             "provenance_schema", "Falta archivos_autorizados en procedencia.json."
         )
     # Cada autorizacion cubre una version concreta ya revisada, nunca una ruta entera.
+    accepted = data.get("avisos_historial_aceptados", [])
+    if not isinstance(accepted, list) or not all(
+        isinstance(entry, dict)
+        and all(isinstance(entry.get(key), str) and entry[key] for key in ("regla", "ruta"))
+        for entry in accepted
+    ):
+        raise ControlError(
+            "provenance_schema",
+            "avisos_historial_aceptados debe indicar la regla y la ruta exactas de cada aviso.",
+        )
     authors = data.get("correos_autor_publicados") or {}
     fingerprints = [
         entry.get("sha256") if isinstance(entry, dict) and entry.get("revisado") is True else None
-        for entry in approved.values()
+        for entry in [*approved.values(), *accepted]
     ] + (list(authors.get("huellas_sha256") or []) if isinstance(authors, dict) else [None])
     for section in _EXAMPLE_SECTIONS:
         cfg = data.get(section, {"rutas_por_huella": {}})
@@ -384,6 +394,25 @@ def _has_personal_email(text: str, provenance: dict[str, Any]) -> bool:
         domain not in allowed_domains and not domain.endswith(".example.com")
         for domain in domains
     )
+
+
+def _without_accepted(
+    findings: list[Finding], contents: dict[str, tuple[str, str]], provenance: dict[str, Any]
+) -> list[Finding]:
+    """Retira los avisos del historial ya aceptados: misma regla, ruta y contenido exactos.
+
+    ``contents``: ruta y SHA-256 de cada archivo revisado, por su referencia opaca. Se aplica
+    al terminar, asi que no cambia lo que se detecta. Otra version del archivo vuelve a avisar.
+    """
+    accepted = {
+        (entry["regla"], entry["ruta"], entry["sha256"])
+        for entry in provenance.get("avisos_historial_aceptados", [])
+    }
+    return [
+        finding
+        for finding in findings
+        if (finding.regla, *contents.get(finding.ref_opaca, ())) not in accepted
+    ]
 
 
 def scan_text_generic(
@@ -1168,6 +1197,7 @@ def run_guard(
 
         findings: list[Finding] = []
         gitleaks_items: list[tuple[str, bytes, str]] = []
+        contents: dict[str, tuple[str, str]] = {}
         seen: set[tuple[str, str]] = set()
         reviewed_blobs: set[str] = set()
         files_checked = 0
@@ -1190,6 +1220,7 @@ def run_guard(
                     continue
                 content = run_git(repo, "cat-file", "blob", entry.oid)
                 reviewed_blobs.add(entry.oid)
+                contents[ref] = (entry.path, sha256_bytes(content))
                 findings.extend(
                     scan_blob(entry.path, content, provenance, matcher, ref_override=ref)
                 )
@@ -1282,6 +1313,7 @@ def run_guard(
                         review(_tree_entries(repo, tip_sha), "tree_obj", tip_sha)
 
             findings.extend(run_gitleaks_on_items(gitleaks_items, gitleaks_bin))
+            findings = _without_accepted(findings, contents, provenance)
 
         if findings:
             return GuardReport(

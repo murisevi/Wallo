@@ -16,10 +16,9 @@ export function ConnectionStatus({
   connection,
   onSync,
   onManage,
-  isSyncing,
+  isSyncing: running,
   syncError,
 }: ConnectionStatusProps) {
-  const running = connection.sync_status === 'running' || isSyncing;
   const hasBlockingError = connection.status === 'error';
 
   return (

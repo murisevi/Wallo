@@ -15,6 +15,7 @@ import {
   transfersApi,
   type RecurringListParams,
 } from '@/lib/api';
+import { isInvestmentSyncRunning } from '@/lib/investment-sync';
 import { closuresPollDelay } from '@/lib/bank-closures';
 import { filterParams, type TransactionFilters } from '@/lib/transaction-filters';
 import type { BankInstitution, ConnectedAccount, Dashboard, TransactionList } from '@/types';
@@ -65,6 +66,7 @@ export const queries = {
           date_from: filters.dateFrom || null,
           date_to: filters.dateTo || null,
           category_id: filters.categoryId || null,
+          merchant_of: filters.merchantOf || null,
         }
       : null;
     const cacheKey = body ? `search:${JSON.stringify(body)}` : params;
@@ -251,15 +253,18 @@ export const queries = {
     }),
 
   /**
-   * The same, but asked for only while an update is running, to know when it ends. If the
-   * server says that it needs another one meanwhile, it was interrupted and never will.
+   * Follow a running update from every page. An explicit invalidation also needs one
+   * check: a late answer may have started a job after the user left Investments.
    */
   runningInvestmentSync: () =>
     queryOptions({
       ...queries.investmentConnection(),
-      enabled: ({ state: { data } }) => data?.sync_status === 'running' && !data.needs_sync,
-      refetchInterval: ({ state: { data } }) =>
-        data?.last_report_date ? SYNC_POLL_MS : FIRST_SYNC_POLL_MS,
+      enabled: ({ state: { data, isInvalidated } }) =>
+        isInvalidated || isInvestmentSyncRunning(data),
+      refetchInterval: ({ state: { data } }) => {
+        if (!isInvestmentSyncRunning(data)) return false;
+        return data?.last_report_date ? SYNC_POLL_MS : FIRST_SYNC_POLL_MS;
+      },
     }),
 
   investmentOverview: (period: InvestmentPeriod) =>

@@ -6,6 +6,7 @@ import { formatCurrency } from '@/lib/format';
 import {
   areAmountsHidden,
   maskFormattedAmount,
+  maskMerchantName,
   maskSentence,
   subscribeToHiddenAmounts,
 } from '@/lib/hidden-amounts';
@@ -30,6 +31,7 @@ export interface AmountTextHelpers {
     options?: { signed?: boolean; decimals?: number },
   ) => string;
   sentence: (text: string) => string;
+  shop: (name: string, fallback?: string) => string;
 }
 
 /**
@@ -51,6 +53,9 @@ export function useAmountText(): AmountTextHelpers {
       },
       sentence(text) {
         return hidden ? maskSentence(text) : text;
+      },
+      shop(name, fallback) {
+        return hidden ? maskMerchantName(name, fallback) : name;
       },
     }),
     [hidden],

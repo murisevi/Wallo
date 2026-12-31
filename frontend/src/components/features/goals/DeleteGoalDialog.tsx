@@ -1,3 +1,7 @@
+'use client';
+
+import { useId } from 'react';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { Amount } from '@/components/features/amounts';
 import type { SavingsGoal } from '@/types/goals';
 
@@ -14,13 +18,21 @@ export function DeleteGoalDialog({
   onCancel,
   isLoading,
 }: DeleteGoalDialogProps) {
+  const { dialogRef, titleId, close } = useModalDialog();
+  const descId = useId();
   const hasSavings = parseFloat(goal.current_amount) > 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-full w-full max-w-sm overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
-        <h3 className="text-lg font-semibold text-[#303333]">Eliminar objetivo</h3>
-        <p className="mt-2 text-sm text-[#5d605f]">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      aria-describedby={descId}
+      onClose={onCancel}
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-sm overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+    >
+      <div className="p-6">
+        <h2 id={titleId} className="text-lg font-semibold text-[#303333]">Eliminar objetivo</h2>
+        <p id={descId} className="mt-2 text-sm text-[#5d605f]">
           {hasSavings ? (
             <>
               ¿Eliminar &quot;{goal.name}&quot;? Tienes{' '}
@@ -33,20 +45,22 @@ export function DeleteGoalDialog({
         </p>
         <div className="mt-5 flex gap-3">
           <button
-            onClick={onCancel}
+            type="button"
+            onClick={close}
             className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
             Cancelar
           </button>
           <button
+            type="button"
             onClick={onConfirm}
             disabled={isLoading}
-            className="flex-1 rounded-xl bg-red-500 py-2.5 text-sm font-semibold text-white hover:bg-red-600 disabled:opacity-50 transition-colors"
+            className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition-colors"
           >
             {isLoading ? 'Eliminando...' : 'Eliminar'}
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

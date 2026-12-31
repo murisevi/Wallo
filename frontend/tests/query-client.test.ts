@@ -436,3 +436,41 @@ for (const answered of [true, false]) {
     client.clear();
   });
 }
+
+it('follows a late automatic sync on the dashboard after leaving investments', async () => {
+  installBrowser();
+  const client = createQueryClient();
+  const options = queries.investmentConnection();
+  const dashboard = queries.dashboard();
+  client.setQueryData(options.queryKey, connection);
+  client.setQueryData<unknown>(dashboard.queryKey, { old: true });
+  const follow = new QueryObserver(client, queries.runningInvestmentSync());
+  const stop = follow.subscribe(() => undefined);
+  const leave = new QueryObserver(client, options).subscribe(() => undefined);
+  const visit = startBrokerChange(client, 'automatic');
+  const edit = startBrokerChange(client);
+  leave();
+  const panel = new QueryObserver(client, dashboard);
+  const close = panel.subscribe(() => undefined);
+
+  // The earlier POST may have started a job after the edit read the broker.
+  assert.equal(edit(connection), true);
+  const running = { ...connection, sync_status: 'running' as const };
+  assert.equal(visit(running), false);
+  assert.deepEqual(requests.map(({ path }) => path), ['/investments/connection']);
+  requests[0].answer(200, running);
+  await settle();
+  assert.equal(follow.getCurrentResult().isEnabled, true);
+
+  const poll = follow.refetch();
+  requests[1].answer(200, { ...connection, last_report_date: '2026-12-29' });
+  await poll;
+  assert.equal(requests[2]?.path, '/dashboard/');
+  requests[2].answer(200, { fresh: true });
+  await settle();
+  assert.deepEqual(panel.getCurrentResult().data, { fresh: true });
+  assert.equal(follow.getCurrentResult().isEnabled, false);
+  close();
+  stop();
+  client.clear();
+});

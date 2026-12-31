@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { environmentManager, QueryObserver, type QueryClient } from '@tanstack/react-query';
 import { bankingApi, investmentsApi } from '@/lib/api';
+import { startBrokerChange } from '@/lib/invalidation';
+import { isInvestmentSyncRunning } from '@/lib/investment-sync';
 import { getSessionMark } from '@/lib/auth';
 import { syncInvestmentsWhenDue } from '@/hooks/useInvestments';
 import {
@@ -182,6 +184,22 @@ describe('overlapping investment visits and recovery', () => {
   const connection = queries.investmentConnection();
   const interrupted = { id: 'a', sync_status: 'running', needs_sync: true };
   const running = { ...interrupted, needs_sync: false };
+
+  it('allows a manual retry if recovering an interrupted update fails', async () => {
+    signIn();
+    client.setQueryData<unknown>(connection.queryKey, interrupted);
+    const recovery = syncInvestmentsWhenDue(client);
+    assert.ok(isInvestmentSyncRunning(client.getQueryData(connection.queryKey), true));
+    requests[0].answer(503, {});
+    await assert.rejects(recovery);
+
+    assert.equal(isInvestmentSyncRunning(client.getQueryData(connection.queryKey)), false);
+    const publish = startBrokerChange(client);
+    const retry = investmentsApi.sync();
+    requests[1].answer(202, running);
+    publish(await retry);
+    assert.ok(isInvestmentSyncRunning(client.getQueryData(connection.queryKey)));
+  });
 
   it('shares the visit, recovery and StrictMode replay, then permits a later recovery', async () => {
     signIn();

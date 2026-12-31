@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
+from app.core.formatting import format_money
 from app.core.validation import MAX_MONEY
 from app.exchange_rates.service import converted_balance
 from app.goals.models import GoalContribution, SavingsGoal
@@ -339,12 +340,37 @@ async def create_goal(
     return _build_goal_response(goal, [])
 
 
+async def _check_reserve(
+    db: AsyncSession, user_id: uuid.UUID, user_currency: str, amount: Decimal
+) -> None:
+    """Check only the increase in active reserves, under the user's goals lock."""
+    if amount <= 0:
+        return
+    if amount > await get_available_to_reserve(db, user_id, user_currency):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "No hay suficiente dinero disponible para reservar "
+                f"{format_money(amount, user_currency)}"
+            ),
+        )
+
+
 async def update_goal(
-    db: AsyncSession, goal_id: uuid.UUID, user_id: uuid.UUID, data: GoalUpdate
+    db: AsyncSession,
+    goal_id: uuid.UUID,
+    user_id: uuid.UUID,
+    data: GoalUpdate,
+    user_currency: str = "EUR",
 ) -> GoalResponse:
     await _lock_goals(db, user_id)
     goal = await _get_goal_or_404(db, goal_id, user_id)
     updates = data.model_dump(exclude_unset=True)
+
+    if goal.status != "active" and data.status == "active":
+        await _check_reserve(
+            db, user_id, user_currency, Decimal(str(goal.current_amount))
+        )
 
     completing = (
         "status" in updates
@@ -407,16 +433,7 @@ async def add_contribution(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="El importe acumulado supera el máximo admitido",
         )
-    if data.amount > 0:
-        available = await get_available_to_reserve(db, user_id, user_currency)
-        if data.amount > available:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "No hay suficiente dinero disponible para reservar "
-                    f"{data.amount:.2f} €"
-                ),
-            )
+    await _check_reserve(db, user_id, user_currency, data.amount)
 
     contribution = GoalContribution(
         goal_id=goal_id,

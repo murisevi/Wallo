@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useBudgetCategories, useCreateBudget } from '@/hooks/useBudgets';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryPicker } from '@/components/features/categories/CategoryPicker';
 import { budgetableCategories } from '@/lib/categories';
@@ -15,7 +16,7 @@ interface NewBudgetModalProps {
 }
 
 export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBudgetModalProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
   const { data: categories = [] } = useBudgetCategories();
   const createMutation = useCreateBudget();
 
@@ -26,13 +27,6 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
   const availableCategories = budgetableCategories(categories).filter(
     (c) => !usedCategoryIds.has(c.id),
   );
-
-  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  const close = () => dialogRef.current?.close();
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -57,16 +51,14 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
   return (
     <dialog
       ref={dialogRef}
-      aria-labelledby="new-budget-title"
+      aria-labelledby={titleId}
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) close();
-      }}
+      {...backdropProps}
       className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div className="p-4 sm:p-6">
         <div className="mb-5 flex items-center justify-between">
-          <h2 id="new-budget-title" className="text-lg font-extrabold text-[#303333]">
+          <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">
             Nuevo Presupuesto
           </h2>
           <button
@@ -75,7 +67,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
             aria-label="Cerrar"
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -117,7 +109,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
             />
           </div>
 
-          {error && <p className="text-xs font-medium text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-xs font-medium text-red-600">{error}</p>}
 
           <div className="flex gap-3 pt-1">
             <button

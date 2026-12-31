@@ -75,7 +75,13 @@ async def update_goal_endpoint(
     goal_id: uuid.UUID,
     data: GoalUpdate,
 ) -> GoalResponse:
-    goal = await update_goal(db=db, goal_id=goal_id, user_id=current_user.id, data=data)
+    goal = await update_goal(
+        db=db,
+        goal_id=goal_id,
+        user_id=current_user.id,
+        data=data,
+        user_currency=current_user.currency,
+    )
     await commit_and_invalidate_dashboard(db, redis, current_user.id)
     return goal
 
