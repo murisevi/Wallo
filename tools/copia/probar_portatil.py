@@ -1,0 +1,308 @@
+"""Prueba aislada con Docker. Ver instrucciones en tools/copia/PORTATIL.md."""
+
+import csv
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import unittest
+import zipfile
+from contextlib import closing, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from tools.copia import portatil as p
+
+SEED = """
+INSERT INTO users (email,name,hashed_password) VALUES ('prueba','María','CANARIO-password');
+INSERT INTO app_bootstrap_state (id,initialized,bootstrap_token_hash,bootstrap_token_expires_at)
+VALUES (1,true,'CANARIO-inicial',now()) ON CONFLICT (id) DO UPDATE SET
+initialized=true,bootstrap_token_hash='CANARIO-inicial',bootstrap_token_expires_at=now();
+INSERT INTO user_sessions (user_id,jti,expires_at) SELECT id,'CANARIO-jti',now() FROM users;
+INSERT INTO email_change_requests (user_id,new_email,token_hash,expires_at)
+SELECT id,'otro','CANARIO-email',now() FROM users;
+INSERT INTO bank_connections (user_id,bank_name,bank_country,status,authorization_id,session_id)
+SELECT id,'Banco '||s,'ES',s,'CANARIO-auth-'||s,'CANARIO-session-'||s
+FROM users,unnest(ARRAY['active','pending','expired','disconnected']) s;
+INSERT INTO bank_oauth_states (state_hash,user_id,session_jti,connection_id,bank_name,
+bank_country,redirect_url,operation,expires_at)
+SELECT 'CANARIO-estado',user_id,'CANARIO-oauth',id,bank_name,'ES','local','connect',now()
+FROM bank_connections LIMIT 1;
+INSERT INTO bank_session_closures (user_id,session_id_ref,next_retry_at,expires_at)
+SELECT id,'CANARIO-cierre',now(),now() FROM users;
+INSERT INTO broker_connections (user_id,broker,query_id,token_encrypted,sync_status,
+sync_claim_id,sync_started_at,last_error_message)
+SELECT id,'ibkr','1','CANARIO-broker','running',gen_random_uuid(),now(),'CANARIO-error' FROM users;
+INSERT INTO bank_accounts (connection_id,user_id,external_uid,name,currency)
+SELECT id,user_id,status,'+Cuenta',CASE WHEN status='active' THEN 'EUR' ELSE 'DKK' END
+FROM bank_connections;
+INSERT INTO transactions (account_id,user_id,amount,currency,date,description,creditor_name,
+credit_debit_indicator)
+SELECT id,user_id,-12.34,currency,current_date,E'  =SUM(1;2)\nCafé','@vecino','DBIT'
+FROM bank_accounts;
+INSERT INTO transactions (account_id,user_id,amount,currency,date,description,debtor_name,
+credit_debit_indicator)
+SELECT id,user_id,10.05,currency,current_date,E'\t-pago','José','CRDT'
+FROM bank_accounts WHERE external_uid='active';
+CREATE TABLE nueva ("un""dato" numeric(20,8), texto text, datos json, nada date);
+INSERT INTO nueva VALUES (123456789012.12345678,E'ñ\n"cita"','[1,2]',NULL);
+"""
+
+
+@contextmanager
+def source():
+    image = os.environ.get("WALLO_TEST_IMAGE", "wcpr-deps")
+    with p.temporary_pg() as pg:
+        p.sql(
+            pg,
+            "postgres",
+            "CREATE ROLE wallo LOGIN SUPERUSER; CREATE DATABASE wallo OWNER wallo;",
+        )
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "--rm",
+                "--name",
+                "wcpr-migrate-" + pg[:12],
+                "--pull=never",
+                "--network=container:" + pg,
+                "-e",
+                "WALLO_DISABLE_DOTENV=1",
+                "-e",
+                "DATABASE_URL=postgresql+asyncpg://wallo@127.0.0.1/wallo",
+                "-e",
+                "PYTHONDONTWRITEBYTECODE=1",
+                "-v",
+                f"{p.ROOT}/Backend:/app:ro",
+                "-w",
+                "/app",
+                "--entrypoint",
+                "alembic",
+                image,
+                "upgrade",
+                "head",
+            ],
+            check=True,
+            timeout=60,
+        )
+        subprocess.run(
+            [
+                "docker",
+                "exec",
+                "-i",
+                pg,
+                "psql",
+                "-U",
+                "wallo",
+                "-d",
+                "wallo",
+                "-q",
+                "-v",
+                "ON_ERROR_STOP=1",
+            ],
+            input=SEED.encode(),
+            check=True,
+        )
+        yield pg
+
+
+class Backup(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        fixture = source()
+        cls.pg = fixture.__enter__()
+        cls.addClassCleanup(fixture.__exit__, None, None, None)
+        tmp = TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.folder = Path(tmp.name)
+        cls.good = p.create(cls.pg, cls.folder)
+        cls.original = cls.good.read_bytes()
+
+    def tearDown(self):
+        self.assertEqual(list(self.folder.iterdir()), [self.good])
+        self.assertEqual(self.good.read_bytes(), self.original)
+
+    def test_roundtrip(self):
+        with zipfile.ZipFile(self.good) as z:
+            files = {k: z.read(k) for k in z.namelist()}
+        for name, data in files.items():
+            self.assertNotIn(b"CANARIO", data, name)
+        manifest = json.loads(files["manifiesto.json"])
+        columns = p.schema(self.pg, "wallo")
+        before = p.summary(self.pg, "wallo", columns)
+        self.assertTrue(all(before["filas"][t] == 1 for t in p.EMPTY))
+        for t in p.EMPTY:
+            before["filas"][t] = 0
+        self.assertEqual(before["filas"], manifest["filas"])
+        self.assertEqual(before["sumas"], manifest["sumas"])
+        self.assertIn(["EUR", "-2.29"], [r[1:] for r in before["sumas"]])
+        self.assertIn(
+            b"CANARIO-password",
+            p.sql(self.pg, "wallo", "SELECT hashed_password FROM users;"),
+        )
+        with TemporaryDirectory() as tmp, p.temporary_pg() as pg:
+            work = Path(tmp)
+            self.assertEqual(p.verify(pg, self.good, work), manifest)
+            # Incluso dentro de bloques comprimidos de un dump personalizado.
+            restored = p.run(
+                "docker", "exec", pg, "pg_dump", "-U", "postgres", "-d", "prueba"
+            )
+            self.assertNotIn(b"CANARIO", restored)
+            self.assertIn(p.DISABLED.encode(), restored)
+            self.assertEqual(
+                p.sql(pg, "prueba", "SELECT initialized FROM app_bootstrap_state;"),
+                b"t\n",
+            )
+            with closing(sqlite3.connect(work / "prueba.sqlite")) as db:
+                self.assertEqual(
+                    dict(db.execute("SELECT bank_name,status FROM bank_connections")),
+                    {
+                        "Banco active": "expired",
+                        "Banco pending": "disconnected",
+                        "Banco expired": "expired",
+                        "Banco disconnected": "disconnected",
+                    },
+                )
+                self.assertEqual(
+                    db.execute("SELECT * FROM nueva").fetchone(),
+                    ("123456789012.12345678", 'ñ\n"cita"', "[1,2]", None),
+                )
+                self.assertEqual(
+                    db.execute(
+                        "SELECT count(*) FROM movimientos WHERE visible_en_wallo=0"
+                    ).fetchone(),
+                    (2,),
+                )
+                self.assertEqual(
+                    db.execute("SELECT hashed_password FROM users").fetchone(),
+                    (p.DISABLED,),
+                )
+        data = files["movimientos.csv"]
+        self.assertTrue(data.startswith(b"\xef\xbb\xbf"))
+        rows = list(
+            csv.DictReader(io.StringIO(data.decode("utf-8-sig")), delimiter=";")
+        )
+        self.assertEqual(len(rows), 5)
+        self.assertEqual({r["importe"] for r in rows}, {"-12,34", "10,05"})
+        self.assertEqual(
+            {r["concepto"] for r in rows}, {"'  =SUM(1;2) Café", "'\t-pago"}
+        )
+        self.assertEqual({r["contraparte"] for r in rows}, {"'@vecino", "José"})
+        self.assertTrue(all(r["cuenta"] == "'+Cuenta" for r in rows))
+
+    def test_damaged_and_wrong_sum(self):
+        with TemporaryDirectory() as tmp, p.temporary_pg() as pg:
+            work = Path(tmp)
+            with self.assertRaises(zipfile.BadZipFile):
+                p.verify(pg, io.BytesIO(self.original[:-100]), work)
+            with (
+                zipfile.ZipFile(self.good) as z,
+                zipfile.ZipFile(work / "bad", "w") as bad,
+            ):
+                for name in z.namelist():
+                    data = z.read(name)
+                    if name == "manifiesto.json":
+                        m = json.loads(data)
+                        m["sumas"][0][2] = "0"
+                        data = json.dumps(m).encode()
+                    bad.writestr(name, data)
+            with self.assertRaisesRegex(p.Invalid, "manifiesto"):
+                p.verify(pg, work / "bad", work)
+
+    def test_source_down_and_no_docker(self):
+        with patch.dict(os.environ, PATH=""), self.assertRaises(FileNotFoundError):
+            p.create(self.pg, self.folder)
+        with self.assertRaises(p.Invalid):
+            p.create("wcpr-absent-" + self.pg[:12], self.folder)
+
+    def test_interrupted_dump(self):
+        data = p.dump(self.pg, "wallo", "wallo")
+        with (
+            patch.object(p, "dump", return_value=data[: len(data) // 2]),
+            self.assertRaises(p.Invalid),
+        ):
+            p.create(self.pg, self.folder)
+
+    def test_disk_full_and_interrupt(self):
+        with (
+            patch.object(p.os, "fsync", side_effect=OSError(28, "ENOSPC")),
+            self.assertRaises(OSError),
+        ):
+            p.create(self.pg, self.folder)
+        with (
+            patch.object(p, "verify", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            p.create(self.pg, self.folder)
+
+    def test_overlap_and_retention(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            old = [folder / f"wallo-2025010{i}-000000.zip" for i in range(1, 8)]
+            for file in old:
+                file.write_bytes(self.original)
+            args = [
+                sys.executable,
+                "-m",
+                "tools.copia.portatil",
+                "crear",
+                "--contenedor",
+                self.pg,
+                "--destino",
+                tmp,
+            ]
+            with subprocess.Popen(
+                args, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            ) as first:
+                second = subprocess.run(
+                    args, check=False, capture_output=True, timeout=60
+                )
+                errors = [first.communicate(timeout=60)[1], second.stderr]
+                self.assertEqual(sorted([first.returncode, second.returncode]), [0, 1])
+                self.assertIn(b"BlockingIOError", b"".join(errors))
+            self.assertEqual(len(list(folder.iterdir())), 7)
+            self.assertFalse(old[0].exists())
+            for file in old[1:]:
+                self.assertEqual(file.read_bytes(), self.original)
+
+    def test_secret_column(self):
+        p.sql(self.pg, "wallo", "ALTER TABLE nueva ADD COLUMN api_key text;")
+        try:
+            with self.assertRaisesRegex(p.Invalid, "api_key"):
+                p.create(self.pg, self.folder)
+        finally:
+            p.sql(self.pg, "wallo", "ALTER TABLE nueva DROP COLUMN api_key;")
+
+    def test_fewer(self):
+        for key in p.CRITICAL:
+            with self.assertRaises(p.Invalid):
+                p.check_decrease({key: 5}, {key: 4}, False)
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            first = folder / self.good.name
+            first.write_bytes(self.original)
+            p.sql(
+                self.pg,
+                "wallo",
+                "CREATE TABLE saved AS SELECT * FROM transactions WHERE amount>0; DELETE FROM transactions WHERE amount>0;",
+            )
+            try:
+                with self.assertRaisesRegex(p.Invalid, "bajada"):
+                    p.create(self.pg, folder)
+                self.assertEqual(list(folder.iterdir()), [first])
+                self.assertTrue(p.create(self.pg, folder, True).is_file())
+                self.assertEqual(first.read_bytes(), self.original)
+            finally:
+                p.sql(
+                    self.pg,
+                    "wallo",
+                    "INSERT INTO transactions SELECT * FROM saved; DROP TABLE saved;",
+                )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
