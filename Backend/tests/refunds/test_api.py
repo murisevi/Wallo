@@ -1,8 +1,11 @@
 """See the refunds, reject them and take it back. Every amount is made up."""
 
+import csv
+import io
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import pytest
@@ -14,6 +17,8 @@ from app.banking.models import BankAccount
 from app.categories.models import Category
 from app.refunds.models import Refund
 from app.refunds.service import match_refunds
+from app.reports import service as reports
+from app.reports.schemas import PeriodEnum
 from app.transactions.models import Transaction
 from tests.conftest import TestSessionLocal
 from tests.refunds.factories import movement
@@ -104,6 +109,7 @@ async def test_every_list_tells_the_other_half(
         "can_reject": True,
         "category": None,
         "is_unassigned": False,
+        "is_bonus": False,
     }
     assert mark(books.bill) == {
         **returned,
@@ -249,3 +255,54 @@ async def test_the_list_filters_by_where_each_movement_counts(
     assert await ids(books.clothes.id, date_from="2025-11-09") == {str(books.refund.id)}
     assert await ids("uncategorized") == {str(plain.id)}
     assert len(await api.movements()) == 7
+
+
+async def test_bonus_is_labelled_as_bonus_in_api_and_csv(
+    db: AsyncSession, api: Api, books: Books
+) -> None:
+    renting = movement(
+        books.account,
+        "-250.00",
+        10,
+        text="Cuota renting coche",
+        category_id=books.clothes.id,
+    )
+    bonus = movement(
+        books.account,
+        "250.00",
+        11,
+        text="Bonificación renting Santander",
+        code="PMNT",
+    )
+    db.add_all([renting, bonus])
+    await db.flush()
+    await match_refunds(db, books.account.user_id)
+    await db.commit()
+
+    # Figures still subtract the bonus from spending.
+    assert await figures(api) == ("0.00", "0")
+
+    listed = await api.movements()
+    assert listed[str(renting.id)]["refund"] is None
+    mark = listed[str(bonus.id)]["refund"]
+    assert (mark["kind"], mark["is_bonus"], mark["can_reject"]) == (
+        "refund",
+        True,
+        True,
+    )
+    assert mark["other"]["transaction_id"] == str(renting.id)
+    assert listed[str(books.refund.id)]["refund"]["is_bonus"] is False
+
+    csv_buf = await reports.export_transactions_csv(
+        db, books.account.user_id, PeriodEnum.month, date(2025, 11, 1)
+    )
+    by_concept = {
+        row["Concepto"]: row["Cuenta como"]
+        for row in csv.DictReader(io.StringIO(csv_buf.getvalue()))
+    }
+    assert by_concept["Bonificación renting Santander"] == "Bonificación"
+    assert by_concept["Cuota renting coche"] == "Gasto"
+
+    await reject(api, bonus.id)
+    rejected = (await api.movements())[str(bonus.id)]["refund"]
+    assert (rejected["kind"], rejected["is_bonus"]) == ("rejected", True)

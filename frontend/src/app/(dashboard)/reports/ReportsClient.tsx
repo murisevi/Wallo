@@ -403,7 +403,7 @@ export default function ReportsClient() {
                 <Undo2 size={14} className="mt-[3px] shrink-0" />
                 <span>
                   El diagrama no incluye <Amount value={refundsLeft} currency="EUR" /> en
-                  devoluciones: superan lo gastado en su categoría o no se sabe de qué gasto son.
+                  devoluciones y bonificaciones: superan lo gastado en su categoría o no se sabe de qué gasto son.
                 </span>
               </p>
             )}

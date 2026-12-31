@@ -13,7 +13,7 @@ from app.accounting import CATEGORY_KIND, classify
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category, is_special
 from app.categories.schemas import CategoryResponse
-from app.refunds.matching import Movement, Result, find_refunds
+from app.refunds.matching import Movement, Result, find_refunds, is_bonus
 from app.refunds.models import Refund
 from app.refunds.schemas import RefundHalf, RefundResponse
 from app.transactions.models import Transaction
@@ -171,6 +171,9 @@ async def load_standings(
         counted.c.is_unassigned,
         sent_back.refund_id,
         Category,
+        Transaction.description,
+        Transaction.bank_transaction_code,
+        Transaction.merchant_category_code,
         other.id,
         other.amount,
         other.currency,
@@ -179,6 +182,7 @@ async def load_standings(
     rows = await db.execute(
         select(*columns)
         .select_from(counted)
+        .join(Transaction, Transaction.id == counted.c.id)
         .outerjoin(
             sent_back,
             (sent_back.charge_id == counted.c.id) & (sent_back.status == "returned"),
@@ -197,12 +201,24 @@ async def load_standings(
         )
     )
     found = {}
-    for id_, kind, gives_back, unassigned, refund_id, category, *half in rows:
+    for (
+        id_,
+        kind,
+        gives_back,
+        unassigned,
+        refund_id,
+        category,
+        description,
+        code,
+        mcc,
+        *half,
+    ) in rows:
         if kind == "cancelled":
             found[id_] = Standing(is_cancelled=True)
             continue
         # In the category of an expense, its charge says nothing about where it counts.
         is_linked = kind == "returned" or (kind == "refund" and gives_back)
+        bonus = kind != "returned" and is_bonus(description, code, mcc)
         found[id_] = Standing(
             refund=RefundResponse(
                 kind="rejected" if kind in ("income", "investment") else kind,
@@ -212,6 +228,7 @@ async def load_standings(
                 if category and kind == "refund"
                 else None,
                 is_unassigned=unassigned,
+                is_bonus=bonus,
                 other=RefundHalf(
                     transaction_id=half[0],
                     amount=half[1],

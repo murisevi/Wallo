@@ -51,7 +51,11 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
           >
             {setRejected.isPending ? 'Guardando…' : 'Deshacer'}
           </button>
-          <p className="text-xs text-[#5d605f]">Indicaste que no es una devolución.</p>
+          <p className="text-xs text-[#5d605f]">
+            {transaction.refund.is_bonus
+              ? 'Indicaste que no es una bonificación.'
+              : 'Indicaste que no es una devolución.'}
+          </p>
         </div>
         {error}
       </div>
@@ -63,7 +67,10 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
   const { other } = refund;
   const isReturned = refund.kind === 'returned';
   return (
-    <section aria-label="Devolución" className="rounded-xl bg-[#e8f0f8] p-4">
+    <section
+      aria-label={refund.is_bonus ? 'Bonificación' : 'Devolución'}
+      className="rounded-xl bg-[#e8f0f8] p-4"
+    >
       <p className="text-sm font-bold text-[#303333]">{refundLabel(refund)}</p>
       <p className="mt-1 text-xs text-[#5d605f]">{refundReason(refund, isIncome)}</p>
       {other && (
@@ -109,7 +116,11 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
           disabled={setRejected.isPending}
           className="mt-3 rounded-lg bg-white px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
         >
-          {setRejected.isPending ? 'Guardando…' : 'No es una devolución'}
+          {setRejected.isPending
+            ? 'Guardando…'
+            : refund.is_bonus
+              ? 'No es una bonificación'
+              : 'No es una devolución'}
         </button>
       )}
       {error}

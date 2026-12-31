@@ -38,4 +38,6 @@ class RefundResponse(BaseModel):
     # Where it is taken off. None if its charge has no category, or is unknown.
     category: CategoryResponse | None
     is_unassigned: bool
+    # Matched as a bank bonus (e.g. renting cashback): reduces spending, not a refund.
+    is_bonus: bool = False
     other: RefundHalf | None

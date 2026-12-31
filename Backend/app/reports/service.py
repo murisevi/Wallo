@@ -30,6 +30,7 @@ from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.core.csv_utils import sanitize_csv_cell
 from app.exchange_rates.service import converted, load_rates
+from app.refunds.matching import is_bonus
 from app.reports.schemas import (
     BalanceEvolutionPoint,
     BalanceEvolutionResponse,
@@ -761,6 +762,8 @@ async def export_transactions_csv(
             Transaction.description,
             Transaction.creditor_name,
             Transaction.debtor_name,
+            Transaction.bank_transaction_code,
+            Transaction.merchant_category_code,
             Category,
             BankAccount.iban,
             counted.c.amount,
@@ -798,6 +801,8 @@ async def export_transactions_csv(
         description,
         creditor,
         debtor,
+        code,
+        mcc,
         category,
         iban,
         amount,
@@ -806,6 +811,11 @@ async def export_transactions_csv(
         kind,
         is_unassigned,
     ) in rows:
+        counted_as = (
+            "Bonificación"
+            if kind == "refund" and is_bonus(description, code, mcc)
+            else KIND_LABELS[kind]
+        )
         writer.writerow(
             [
                 day.isoformat(),
@@ -817,7 +827,7 @@ async def export_transactions_csv(
                 str(amount),
                 sanitize_csv_cell(currency),
                 "" if eur is None else str(eur),
-                KIND_LABELS[kind],
+                counted_as,
             ]
         )
 

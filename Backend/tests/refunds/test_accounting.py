@@ -97,7 +97,7 @@ async def month_of(
         if not row["Importe (EUR)"]:
             continue  # Without an exchange rate it does not count anywhere
         euros = Decimal(row["Importe (EUR)"])
-        if row["Cuenta como"] in ("Gasto", "Devolución"):
+        if row["Cuenta como"] in ("Gasto", "Devolución", "Bonificación"):
             csv_spent[row["Categoría"]] -= euros
         elif row["Cuenta como"] == "Ingreso":
             csv_earned[row["Categoría"]] += euros

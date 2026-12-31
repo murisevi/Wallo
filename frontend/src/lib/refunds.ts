@@ -40,15 +40,16 @@ export function usesCategory(transaction: Transaction): boolean {
 }
 
 /** Takes the place of the category in the lists, e.g. "Devolución: Ropa". */
-export function refundLabel({ kind, category, is_unassigned }: Refund): string {
+export function refundLabel({ kind, category, is_unassigned, is_bonus }: Refund): string {
   if (kind === 'returned') return 'Devuelto';
   if (is_unassigned) return 'Devolución sin asignar';
-  return `Devolución: ${category ? categoryLabel(category) : NO_CATEGORY_LABEL}`;
+  const prefix = is_bonus ? 'Bonificación' : 'Devolución';
+  return `${prefix}: ${category ? categoryLabel(category) : NO_CATEGORY_LABEL}`;
 }
 
 /** What it counts as, and why. */
 export function refundReason(refund: Refund, isIncome: boolean): string {
-  const { kind, category, is_unassigned, can_reject } = refund;
+  const { kind, category, is_unassigned, can_reject, is_bonus } = refund;
   if (kind === 'returned') {
     return isIncome
       ? 'Es el dinero de un cobro que se devolvió: ninguno de los dos cuenta como gasto ni como ingreso.'
@@ -57,9 +58,15 @@ export function refundReason(refund: Refund, isIncome: boolean): string {
   if (is_unassigned) {
     return 'Resta de tus gastos, pero no se sabe de qué cobro es. Si le pones una categoría de gasto, restará de ella.';
   }
-  if (!category) return 'Resta de tus gastos sin categoría, como el cobro que devuelve.';
+  if (!category) {
+    return is_bonus
+      ? 'Resta de tus gastos sin categoría, como el cobro al que bonifica.'
+      : 'Resta de tus gastos sin categoría, como el cobro que devuelve.';
+  }
   const where = `Resta de tus gastos en «${categoryLabel(category)}»`;
   return can_reject
-    ? `${where}, la categoría del cobro que devuelve.`
+    ? is_bonus
+      ? `${where}, la categoría del cobro al que bonifica.`
+      : `${where}, la categoría del cobro que devuelve.`
     : `${where}, porque tiene una categoría de gasto. Si es un ingreso, cámbiala.`;
 }

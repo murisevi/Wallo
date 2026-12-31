@@ -88,6 +88,11 @@ it('does not ask for the category of what counts nowhere', () => {
 
 it('says of which category it is', () => {
   assert.equal(refundLabel(refund()), 'Devolución: Ropa y calzado');
+  assert.equal(refundLabel(refund({ is_bonus: true })), 'Bonificación: Ropa y calzado');
+  assert.equal(
+    refundLabel(refund({ is_bonus: true, category: null })),
+    'Bonificación: Sin categoría',
+  );
   // A charge without a category is known; an unassigned one is not.
   assert.equal(refundLabel(refund({ category: null })), 'Devolución: Sin categoría');
   assert.equal(
@@ -100,7 +105,15 @@ it('says of which category it is', () => {
 it('explains what it counts as', () => {
   assert.match(refundReason(refund({ kind: 'returned' }), true), /ninguno de los dos cuenta/);
   assert.match(refundReason(refund({ kind: 'returned' }), false), /^Este cobro se devolvió/);
-  assert.match(refundReason(refund(), true), /«Ropa y calzado», la categoría del cobro/);
+  assert.match(refundReason(refund(), true), /«Ropa y calzado», la categoría del cobro que devuelve/);
+  assert.match(
+    refundReason(refund({ is_bonus: true }), true),
+    /«Ropa y calzado», la categoría del cobro al que bonifica/,
+  );
+  assert.match(
+    refundReason(refund({ is_bonus: true, category: null }), true),
+    /cobro al que bonifica/,
+  );
   assert.match(refundReason(refund({ can_reject: false }), true), /tiene una categoría de gasto/);
   assert.match(refundReason(refund({ category: null }), true), /sin categoría/);
   assert.match(

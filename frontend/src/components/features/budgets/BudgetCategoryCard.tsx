@@ -80,7 +80,9 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
       </div>
 
       {isMoreGivenBack(budget.amount_spent) && (
-        <p className="mt-2 text-xs text-[#5d605f]">Te han devuelto más de lo gastado</p>
+        <p className="mt-2 text-xs text-[#5d605f]">
+          Devoluciones y bonificaciones superan lo gastado
+        </p>
       )}
     </Link>
   );

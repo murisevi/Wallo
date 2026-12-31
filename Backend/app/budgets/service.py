@@ -260,7 +260,7 @@ async def get_monthly_summary(
     comparison = "Revisa tus gastos del mes seleccionado."
     # Less than a euro may only be the exchange rate of a refund.
     if total_spent <= -1:
-        comparison = "Te han devuelto más de lo gastado."
+        comparison = "Las devoluciones y bonificaciones superan lo gastado."
     elif cutoff is not None:
         comparison = _build_comparison_message(today, comparable_spent, last_spent)
 

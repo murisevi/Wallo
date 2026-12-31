@@ -118,6 +118,8 @@ export interface Refund {
   /** Where it is taken off. Null if its charge has no category, or is unknown. */
   category: Category | null;
   is_unassigned: boolean;
+  /** Matched as a bank bonus (e.g. renting cashback): reduces spending, not a refund. */
+  is_bonus?: boolean;
   /** The charge or, for a charge that was sent back, its money. */
   other: { transaction_id: string; amount: string; currency: string; date: string } | null;
 }

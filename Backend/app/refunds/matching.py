@@ -212,15 +212,28 @@ def _read(movement: Movement) -> tuple[Kind | None, Reason | None]:
     return kind, None if movement.is_open or kind == "bill" else "category"
 
 
+def is_bonus(description: str | None, code: str | None, mcc: str | None) -> bool:
+    """Whether the bank describes the movement as a bonus, not a refund."""
+    return _kind_from_text(description, code, mcc) == "bonus"
+
+
 def _kind(movement: Movement) -> Kind | None:
     """By what the bank writes. Not by the name of the other party, nor by the category.
 
     Wallo also puts taxes and interests among the refunds.
     """
-    text, tx_type = movement.text, movement.type
+    return _kind_from_text(movement.description, movement.code, movement.mcc)
+
+
+def _kind_from_text(
+    description: str | None, code: str | None, mcc: str | None
+) -> Kind | None:
+    text = _words(description)
+    tx_type = _type_of(description or "", code, mcc)
+    norm_code = (code or "").strip().upper()
     if (
         tx_type == "direct_debit"
-        or _RETURNED_CODE.search(_code(movement))
+        or _RETURNED_CODE.search(norm_code)
         or _RETURNED_BILL.search(text)
     ):
         return "bill"
