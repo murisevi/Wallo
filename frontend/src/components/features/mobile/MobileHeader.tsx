@@ -32,15 +32,14 @@ interface MobileHeaderProps {
 
 /**
  * The title is not a heading: the h1 of each page is still there, only that a phone does
- * not show it.
+ * not show it. Its colour is solid because Safari paints the strip of the clock with it.
  */
 export function MobileHeader({ title, isHome, onBack, onSlot }: MobileHeaderProps) {
   return (
     <header
-      className={`sticky top-0 z-20 hidden pt-(--safe-top) pr-[max(0.375rem,var(--safe-right))] movil:block ${
+      className={`sticky top-0 z-20 hidden translate-y-(--lift-top) pt-(--safe-top) pr-[max(0.375rem,var(--safe-right))] movil:block ${
         onBack ? 'pl-[max(0.25rem,var(--safe-left))]' : 'pl-(--gutter-left)'
-      } ${isHome ? 'bg-[#e8f5ee]' : 'bg-[#faf9f8]/95 backdrop-blur-md'
-      }`}
+      } ${isHome ? 'bg-[#e8f5ee]' : 'bg-[#faf9f8]'}`}
     >
       <div className="flex h-12 items-center">
         {onBack && (

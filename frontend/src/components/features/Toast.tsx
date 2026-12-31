@@ -37,7 +37,7 @@ export function Toast({ message, type, onClose, onUndo, look = 'standard' }: Toa
   return (
     <div
       role={type === 'error' ? 'alert' : 'status'}
-      className={`fixed right-6 bottom-6 z-50 flex items-center gap-3 text-sm text-white shadow-lg transition-all ${box} ${colors[type]} movil:right-(--gutter-right) movil:bottom-[calc(var(--tab-bar)+var(--safe-bottom)+0.75rem)] movil:left-(--gutter-left) movil:mx-auto movil:max-w-lg movil:rounded-2xl movil:py-1 movil:pr-1 movil:pl-4 movil:font-medium`}
+      className={`fixed right-6 bottom-6 z-50 flex items-center gap-3 text-sm text-white shadow-lg transition-all ${box} ${colors[type]} movil:right-(--gutter-right) movil:bottom-[calc(var(--tab-bar)+var(--safe-bottom)+0.75rem)] movil:left-(--gutter-left) movil:mx-auto movil:translate-y-(--lift-bottom) movil:max-w-lg movil:rounded-2xl movil:py-1 movil:pr-1 movil:pl-4 movil:font-medium`}
     >
       <Icon size={15} aria-hidden="true" className={`shrink-0 ${icon}`} />
       <span className="movil:min-w-0 movil:flex-1 movil:py-2.5">{message}</span>

@@ -30,7 +30,10 @@
   --gutter-left: max(1rem, var(--safe-left));
   --gutter-right: max(1rem, var(--safe-right));
   /* The menu at the bottom of a phone, without --safe-bottom */
-  --tab-bar: 3.5rem;
+  --tab-bar: 3.25rem;
+  /* What iOS has raised by mistake and has to go back down: see useKeyboardRoom */
+  --lift-top: 0px;
+  --lift-bottom: 0px;
 }
 @media (orientation: landscape) and (height < 30rem) {
   :root {
@@ -120,10 +123,16 @@ body {
     height: fit-content;
     max-height: calc(var(--visible-height, 100dvh) - var(--safe-top) - 0.5rem);
     margin: auto auto var(--keyboard, 0px);
+    translate: 0 var(--lift-bottom);
     border-radius: 1.5rem 1.5rem 0 0;
+    /* It goes on below the screen, in case iOS raises it: the page must not be seen there. */
+    box-shadow: 0 6rem 0 var(--sheet-color, #ffffff);
     overscroll-behavior: contain;
     scroll-padding: 4.5rem 0 5.5rem;
     animation: sheet-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  dialog.sheet::backdrop {
+    inset: -6rem 0;
   }
   dialog.sheet > :only-child {
     padding: 0 var(--sheet-x);

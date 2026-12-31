@@ -22,3 +22,13 @@ export function keyboardOver(
     visible: Math.round(height),
   };
 }
+
+/**
+ * After the keyboard has been used, iOS may leave the visible part some pixels down the page
+ * for good. What is fixed then shows that much higher: the header, out of the screen, and the
+ * menu, with a gap below (https://bugs.webkit.org/show_bug.cgi?id=322900 and 297779). Returns
+ * how much it is, 0 when all is well or the page is zoomed in.
+ */
+export function raisedBy({ offsetTop, scale }: Pick<Viewport, 'offsetTop' | 'scale'>): number {
+  return scale > 1.01 ? 0 : Math.max(0, Math.round(offsetTop));
+}
