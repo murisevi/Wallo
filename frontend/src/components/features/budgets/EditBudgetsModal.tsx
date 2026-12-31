@@ -13,18 +13,65 @@ interface EditBudgetsModalProps {
   onClose: () => void;
 }
 
+const ENGLISH_ERROR_MESSAGES = new Set([
+  'Bad Request',
+  'Unauthorized',
+  'Forbidden',
+  'Not Found',
+  'Conflict',
+  'Unprocessable Entity',
+  'Unprocessable Content',
+  'Too Many Requests',
+  'Internal Server Error',
+  'Bad Gateway',
+  'Service Unavailable',
+  'Gateway Timeout',
+  'Budget not found',
+]);
+
+function budgetErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) {
+    const message = err.message.replace(/^Value error,\s*/i, '').trim();
+    if (message && !ENGLISH_ERROR_MESSAGES.has(message)) return message;
+  }
+  return fallback;
+}
+
+function isFocusLost(
+  dialog: HTMLDialogElement | null,
+  removedButton?: HTMLButtonElement | null,
+): boolean {
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return true;
+  if (dialog && (active === dialog || !dialog.contains(active))) return true;
+  if (removedButton && active === removedButton) return true;
+  return false;
+}
+
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const titleRef = useRef<HTMLHeadingElement>(null);
   const deleteButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const pendingFocusRef = useRef<{ deletedId: string; fallbackIds: string[] } | null>(null);
+  const pendingFocusRef = useRef<{
+    deletedId: string;
+    deletedButton: HTMLButtonElement | null;
+    fallbackIds: string[];
+  } | null>(null);
+  const failedDeleteFocusIdRef = useRef<string | null>(null);
   const updateMutation = useUpdateBudgets();
   const deleteMutation = useDeleteBudget();
+  const isPending = updateMutation.isPending || deleteMutation.isPending;
+
+  const [limits, setLimits] = useState<Record<string, string>>(
+    Object.fromEntries(budgets.map((b) => [b.id, parseFloat(b.amount_limit).toFixed(2)])),
+  );
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const pending = pendingFocusRef.current;
     if (!pending || budgets.some((b) => b.id === pending.deletedId)) return;
     pendingFocusRef.current = null;
+    if (!isFocusLost(dialogRef.current, pending.deletedButton)) return;
     for (const targetId of pending.fallbackIds) {
       const button = deleteButtonRefs.current.get(targetId);
       if (button) {
@@ -32,13 +79,20 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
         return;
       }
     }
-    titleRef.current?.focus();
-  }, [budgets]);
+    const title = titleRef.current;
+    if (title) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+  }, [budgets, dialogRef]);
 
-  const [limits, setLimits] = useState<Record<string, string>>(
-    Object.fromEntries(budgets.map((b) => [b.id, parseFloat(b.amount_limit).toFixed(2)])),
-  );
-  const [error, setError] = useState('');
+  useEffect(() => {
+    if (isPending || !failedDeleteFocusIdRef.current) return;
+    const targetId = failedDeleteFocusIdRef.current;
+    failedDeleteFocusIdRef.current = null;
+    if (!isFocusLost(dialogRef.current)) return;
+    deleteButtonRefs.current.get(targetId)?.focus();
+  }, [isPending, error, dialogRef]);
 
   async function handleSave() {
     setError('');
@@ -54,11 +108,13 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
       if (updates.length > 0) await updateMutation.mutateAsync(updates);
       close();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al guardar cambios.');
+      setError(budgetErrorMessage(err, 'Error al guardar cambios.'));
     }
   }
 
   async function handleDelete(id: string) {
+    setError('');
+    failedDeleteFocusIdRef.current = null;
     const index = budgets.findIndex((b) => b.id === id);
     const fallbackIds =
       index === -1
@@ -67,16 +123,19 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
             ...budgets.slice(index + 1).map((b) => b.id),
             ...budgets.slice(0, index).reverse().map((b) => b.id),
           ];
-    pendingFocusRef.current = { deletedId: id, fallbackIds };
+    pendingFocusRef.current = {
+      deletedId: id,
+      deletedButton: deleteButtonRefs.current.get(id) ?? null,
+      fallbackIds,
+    };
     try {
       await deleteMutation.mutateAsync(id);
-    } catch {
+    } catch (err: unknown) {
       pendingFocusRef.current = null;
-      // ignore individual delete errors silently
+      failedDeleteFocusIdRef.current = id;
+      setError(budgetErrorMessage(err, 'No se pudo eliminar el presupuesto.'));
     }
   }
-
-  const isPending = updateMutation.isPending || deleteMutation.isPending;
 
   return (
     <dialog
@@ -96,7 +155,6 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
           <h2
             id={titleId}
             ref={titleRef}
-            tabIndex={-1}
             className="text-lg font-extrabold text-[#303333] outline-none"
           >
             Editar Presupuestos

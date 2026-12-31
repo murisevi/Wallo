@@ -45,7 +45,17 @@ function makeSummary(budgets: Budget[]): BudgetSummary {
   };
 }
 
-it('moves focus to the next row and then the title when deleting budgets in EditBudgetsModal', async () => {
+interface ModalHarness {
+  doc: Document;
+  setBudgets: (next: Budget[]) => Promise<void>;
+  flush: () => Promise<void>;
+  unmount: () => Promise<void>;
+}
+
+async function mountEditBudgetsModal(options: {
+  initialBudgets: Budget[];
+  onDeleteRequest: (id: string) => Promise<Response>;
+}): Promise<ModalHarness> {
   const win = new Window({ url: 'http://wallo.test/budgets' });
   const doc = win.document;
 
@@ -60,8 +70,14 @@ it('moves focus to the next row and then the title when deleting budgets in Edit
     },
     configurable: true,
   });
+  // Mirror native HTMLDialogElement.showModal initial focus: first focusable element
+  // inside the dialog (including elements with an explicit tabindex attribute, such as tabindex="-1").
   dialogProto.showModal = function showModal(this: HTMLElement) {
     this.setAttribute('open', '');
+    const firstFocusable = this.querySelector(
+      '[tabindex], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]',
+    ) as HTMLElement | null;
+    firstFocusable?.focus();
   };
   dialogProto.close = function close(this: HTMLElement) {
     this.removeAttribute('open');
@@ -93,7 +109,7 @@ it('moves focus to the next row and then the title when deleting budgets in Edit
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
 
-  let serverBudgets = [makeBudget('b1', 'Alimentación'), makeBudget('b2', 'Transporte')];
+  let currentBudgets = [...options.initialBudgets];
   let setHostBudgets: ((next: Budget[]) => void) | null = null;
 
   globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
@@ -101,12 +117,10 @@ it('moves focus to the next row and then the title when deleting budgets in Edit
     const method = init?.method ?? 'GET';
     if (method === 'DELETE' && path.startsWith('/budgets/')) {
       const id = path.split('/').pop()!;
-      serverBudgets = serverBudgets.filter((b) => b.id !== id);
-      return new Response(null, { status: 204 });
+      return options.onDeleteRequest(id);
     }
     if (method === 'GET' && path.startsWith('/budgets')) {
-      setHostBudgets?.(serverBudgets);
-      return Response.json(makeSummary(serverBudgets), { status: 200 });
+      return Response.json(makeSummary(currentBudgets), { status: 200 });
     }
     return Response.json({}, { status: 200 });
   }) as typeof fetch;
@@ -114,7 +128,7 @@ it('moves focus to the next row and then the title when deleting budgets in Edit
   const client = createQueryClient();
   startSession(client, 'token-ana');
   setAmountsHidden(false);
-  client.setQueryData(queries.budgets(12, 2026).queryKey, makeSummary(serverBudgets));
+  client.setQueryData(queries.budgets(12, 2026).queryKey, makeSummary(currentBudgets));
 
   const container = doc.createElement('div');
   doc.body.appendChild(container);
@@ -125,7 +139,7 @@ it('moves focus to the next row and then the title when deleting budgets in Edit
   ]);
 
   function Host() {
-    const [budgets, setBudgets] = useState(serverBudgets);
+    const [budgets, setBudgets] = useState(currentBudgets);
     setHostBudgets = setBudgets;
     return React.createElement(EditBudgetsModal, {
       budgets,
@@ -142,60 +156,186 @@ it('moves focus to the next row and then the title when deleting budgets in Edit
     });
   };
 
-  try {
-    await act(async () => {
-      root = createRoot(container as unknown as HTMLElement);
-      root.render(React.createElement(QueryClientProvider, { client }, React.createElement(Host)));
-    });
-    await flush();
+  await act(async () => {
+    root = createRoot(container as unknown as HTMLElement);
+    root.render(React.createElement(QueryClientProvider, { client }, React.createElement(Host)));
+  });
+  await flush();
 
-    // 1. Delete first budget ("Alimentación") -> focus must move to the next row ("Transporte"), not body.
-    const deleteFirst = doc.querySelector(
+  return {
+    doc: doc as unknown as Document,
+    flush,
+    async setBudgets(next: Budget[]) {
+      currentBudgets = next;
+      await act(async () => {
+        setHostBudgets?.(next);
+      });
+      await flush();
+    },
+    async unmount() {
+      await act(async () => {
+        root?.unmount();
+      });
+      endSession(client);
+      client.clear();
+      await win.happyDOM.close();
+    },
+  };
+}
+
+it('opens with initial focus on the Close button and restores focus when deleting budgets', async () => {
+  const b1 = makeBudget('b1', 'Alimentación');
+  const b2 = makeBudget('b2', 'Transporte');
+  let remaining = [b1, b2];
+
+  const h = await mountEditBudgetsModal({
+    initialBudgets: remaining,
+    onDeleteRequest: async (id) => {
+      remaining = remaining.filter((b) => b.id !== id);
+      return new Response(null, { status: 204 });
+    },
+  });
+
+  try {
+    // L4: Initial focus on open must land on the Close button (same as main), not the heading.
+    const initialActive = h.doc.activeElement as HTMLElement | null;
+    assert.equal(
+      initialActive?.getAttribute('aria-label'),
+      'Cerrar',
+      'Initial focus when opening EditBudgetsModal must start on the Close button',
+    );
+    const heading = h.doc.querySelector('h2');
+    assert.equal(heading?.hasAttribute('tabindex'), false, 'Heading must not have tabindex on open');
+
+    // 1. Delete first budget -> focus moves to the next row ("Transporte"), not body.
+    const deleteFirst = h.doc.querySelector(
       'button[aria-label="Eliminar presupuesto de Alimentación"]',
-    ) as unknown as HTMLButtonElement;
-    assert.ok(deleteFirst);
+    ) as HTMLButtonElement;
     deleteFirst.focus();
     await act(async () => {
       deleteFirst.click();
     });
-    // Simulate parent re-render once query refetch returns updated budgets.
-    await act(async () => {
-      setHostBudgets?.(serverBudgets);
-    });
-    await flush();
+    await h.setBudgets(remaining);
 
-    const activeAfterFirst = doc.activeElement as unknown as HTMLElement | null;
-    assert.notEqual(activeAfterFirst, doc.body, 'Focus must not fall to body after deleting first budget');
+    const activeAfterFirst = h.doc.activeElement as HTMLElement | null;
+    assert.notEqual(activeAfterFirst?.tagName, 'BODY', 'Focus must not fall to body after deleting first budget');
     assert.equal(
       activeAfterFirst?.getAttribute('aria-label'),
       'Eliminar presupuesto de Transporte',
-      'Focus must move to the next row delete button',
     );
 
-    // 2. Delete the last remaining budget ("Transporte") -> focus must move to the modal heading.
-    const deleteLast = doc.querySelector(
+    // 2. Delete the last remaining budget -> focus moves to the modal heading.
+    const deleteLast = h.doc.querySelector(
       'button[aria-label="Eliminar presupuesto de Transporte"]',
-    ) as unknown as HTMLButtonElement;
-    assert.ok(deleteLast);
+    ) as HTMLButtonElement;
     deleteLast.focus();
     await act(async () => {
       deleteLast.click();
     });
-    await act(async () => {
-      setHostBudgets?.(serverBudgets);
-    });
-    await flush();
+    await h.setBudgets(remaining);
 
-    const activeAfterLast = doc.activeElement as unknown as HTMLElement | null;
-    assert.notEqual(activeAfterLast, doc.body, 'Focus must not fall to body after deleting last budget');
-    assert.equal(activeAfterLast?.tagName, 'H2', 'Focus must move to the dialog title when no rows remain');
+    const activeAfterLast = h.doc.activeElement as HTMLElement | null;
+    assert.notEqual(activeAfterLast?.tagName, 'BODY', 'Focus must not fall to body after deleting last budget');
+    assert.equal(activeAfterLast?.tagName, 'H2');
     assert.equal(activeAfterLast?.textContent?.trim(), 'Editar Presupuestos');
   } finally {
+    await h.unmount();
+  }
+});
+
+it('does not steal focus from another field when a delayed budget list refresh arrives after delete (B1)', async () => {
+  const b1 = makeBudget('b1', 'Alimentación');
+  const b2 = makeBudget('b2', 'Transporte');
+  const b3 = makeBudget('b3', 'Ocio');
+
+  const h = await mountEditBudgetsModal({
+    initialBudgets: [b1, b2, b3],
+    onDeleteRequest: async () => new Response(null, { status: 204 }),
+  });
+
+  try {
+    const deleteFirst = h.doc.querySelector(
+      'button[aria-label="Eliminar presupuesto de Alimentación"]',
+    ) as HTMLButtonElement;
+    deleteFirst.focus();
+
+    // DELETE succeeds, but the refreshed list has not arrived yet (slow network).
     await act(async () => {
-      root?.unmount();
+      deleteFirst.click();
     });
-    endSession(client);
-    client.clear();
-    await win.happyDOM.close();
+    await h.flush();
+
+    // Before the list refreshes, the user focuses the limit input of Transporte to edit it.
+    const transportInput = h.doc.querySelector(
+      'input[aria-label="Límite de Transporte"]',
+    ) as HTMLInputElement;
+    assert.ok(transportInput);
+    await act(async () => {
+      transportInput.focus();
+    });
+    assert.equal(
+      (h.doc.activeElement as HTMLElement | null)?.getAttribute('aria-label'),
+      'Límite de Transporte',
+    );
+
+    // Now the delayed list refresh arrives without b1: focus must stay on Transporte's input!
+    await h.setBudgets([b2, b3]);
+
+    assert.equal(
+      (h.doc.activeElement as HTMLElement | null)?.getAttribute('aria-label'),
+      'Límite de Transporte',
+      'Delayed list refresh after delete must not pull focus away from another field',
+    );
+  } finally {
+    await h.unmount();
+  }
+});
+
+it('shows a Spanish role="alert" error inside EditBudgetsModal when deleting a budget fails (L5)', async () => {
+  const b1 = makeBudget('b1', 'Alimentación');
+  const b2 = makeBudget('b2', 'Transporte');
+  let resolveDelete!: (res: Response) => void;
+
+  const h = await mountEditBudgetsModal({
+    initialBudgets: [b1, b2],
+    onDeleteRequest: () =>
+      new Promise<Response>((resolve) => {
+        resolveDelete = resolve;
+      }),
+  });
+
+  try {
+    const deleteFirst = h.doc.querySelector(
+      'button[aria-label="Eliminar presupuesto de Alimentación"]',
+    ) as HTMLButtonElement;
+    deleteFirst.focus();
+    await act(async () => {
+      deleteFirst.click();
+    });
+    await h.flush();
+    // Simulate Chromium blurring the focused button while disabled={isPending} is true.
+    assert.equal(deleteFirst.disabled, true);
+    (h.doc.body as HTMLElement).focus();
+
+    await act(async () => {
+      resolveDelete(new Response(null, { status: 500, statusText: 'Internal Server Error' }));
+    });
+    await h.flush();
+
+    const alert = h.doc.querySelector('[role="alert"]');
+    assert.ok(alert, 'EditBudgetsModal must show role="alert" when delete fails');
+    assert.match(alert.textContent ?? '', /No se pudo eliminar el presupuesto/);
+    assert.ok(alert.className.includes('text-red-600'));
+    assert.notEqual(
+      (h.doc.activeElement as HTMLElement | null)?.tagName,
+      'BODY',
+      'Focus must not remain on body after a failed delete',
+    );
+    assert.equal(
+      (h.doc.activeElement as HTMLElement | null)?.getAttribute('aria-label'),
+      'Eliminar presupuesto de Alimentación',
+    );
+  } finally {
+    await h.unmount();
   }
 });
