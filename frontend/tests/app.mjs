@@ -28,7 +28,12 @@ const budget = (index) => ({
   id: `b${index}`, category_id: `x${index}`, category_name: `Categoría ${index}`, category_icon: '🏠',
   amount_limit: '100.00', amount_spent: '40.00', percentage: 40, month: 1, year: 2026,
 });
+const account = (index) => ({
+  id: `a${index}`, iban: `ES000000000000000000000${index}`, name: null, account_type: null, currency: 'EUR',
+  balance_amount: '1.00', balance_type: null, last_synced_at: null, bank_name: 'Demo', converted_balance: '1.00',
+});
 const ANSWERS = {
+  '/banking/accounts': Array.from({ length: 9 }, (_, index) => account(index)),
   '/auth/me': { id: 'u', name: 'Ana', email: 'ana@example.com', currency: 'EUR' },
   '/auth/profile': { id: 'u', full_name: 'Ana', email: 'ana@example.com', currency: 'EUR', timezone: '' },
   '/auth/sessions': [],

@@ -35,7 +35,7 @@ export function AccountTabs({ accounts, selectedId, onSelect, onIntent }: Accoun
     <div
       role="group"
       aria-label="Cuenta"
-      className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:-mx-6 sm:px-6 lg:mx-0 lg:flex-wrap lg:px-0"
+      className="-mx-4 flex gap-2 overflow-x-auto px-4 py-1 [scrollbar-width:none] sm:-mx-6 sm:px-6 movil:-mx-4 movil:px-4 lg:mx-0 lg:flex-wrap lg:px-0"
     >
       {tabs.map(({ id, title, detail }) => {
         const active = id === selectedId;

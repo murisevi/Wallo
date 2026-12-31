@@ -15,6 +15,7 @@ const SCREENS = {
   portrait: { size: [390, 844], safe: [59, 0, 34, 0] },
   small: { size: [320, 568], safe: [20, 0, 0, 0] },
   landscape: { size: [844, 390], safe: [0, 59, 21, 59] },
+  tablet: { size: [820, 1180], safe: [24, 0, 20, 0] },
 };
 
 async function openPhone(browser, url, { size: [width, height], safe }) {
@@ -55,29 +56,29 @@ function covered(page, safe) {
       // The rest of the page moves up and down, and a row with its own scroll, sideways.
       const isOut =
         (isStuck && (box.top < top || box.bottom > innerHeight - bottom)) ||
-        (!isInRow && (box.left < left || box.right > innerWidth - right));
+        (!isInRow && (box.left < left || box.right > document.documentElement.clientWidth - right));
       if (isOut) found.push(`${element.tagName} ${element.textContent.slice(0, 40)}`);
     }
     return found;
   }, safe);
 }
 
-/** The controls that end up behind the header or the menu when they take the focus. */
+/** The controls that end up behind the header or the menu when the browser brings them into view. */
 function behindTheBars(page) {
-  return page.evaluate(async () => {
+  return page.evaluate(() => {
     const menu = document.querySelector('nav[aria-label="Secciones"]').getBoundingClientRect().top;
+    const headers = [...document.querySelectorAll('header.sticky')];
     const found = [];
     for (const from of [0, document.documentElement.scrollHeight]) {
       for (const control of document.querySelectorAll('main :is(a, button, input, select)')) {
-        if (!control.checkVisibility() || control.disabled) continue;
+        if (!control.checkVisibility()) continue;
         window.scrollTo(0, from);
-        control.focus();
-        // WebKit moves the page a moment later.
-        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+        // As focus does, but at once: WebKit waits a moment to move the page to the focus.
+        control.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         const box = control.getBoundingClientRect();
-        const header = [...document.querySelectorAll('header.sticky')].find((bar) => bar.checkVisibility()).getBoundingClientRect().bottom;
+        const header = headers.find((bar) => bar.checkVisibility()).getBoundingClientRect().bottom;
         if (box.height > menu - header) continue;
-        if (box.top < header - 1 || box.bottom > menu + 1) found.push([from, box.top, box.bottom, header, menu, control.tagName, control.textContent.slice(0, 20)].join(' '));
+        if (box.top < header || box.bottom > menu) found.push(control.outerHTML.slice(0, 80));
       }
     }
     return found;
@@ -91,7 +92,9 @@ async function nothingIsCovered(browser, url) {
       await page.goto(`${url}/${section}`, { waitUntil: 'networkidle' });
       await page.locator('main :is(h1, h2, p)').first().waitFor({ state: 'attached' });
       const where = `${section}, ${name}`;
-      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), where);
+      // Not innerWidth: Chromium makes it as wide as what sticks out.
+      const width = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(width <= screen.size[0], `${width} px in ${where}`);
       assert.deepEqual(await covered(page, screen.safe), [], where);
       // The page may grow while it goes down: some charts wait until they are near.
       await page.waitForFunction(() => {
@@ -99,7 +102,7 @@ async function nothingIsCovered(browser, url) {
         const end = document.querySelector('main').lastElementChild.getBoundingClientRect().bottom;
         return end <= document.querySelector('nav[aria-label="Secciones"]').getBoundingClientRect().top;
       }, null, { timeout: 5000 }).catch(() => assert.fail(`the end of ${where}`));
-      assert.deepEqual(await behindTheBars(page), [], `focus in ${where}`);
+      assert.deepEqual(await behindTheBars(page), [], `behind the bars in ${where}`);
     }
     await page.context().close();
   }));
