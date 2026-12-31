@@ -234,6 +234,7 @@ async def _paid_merchants(
             .join(BankConnection, BankAccount.connection_id == BankConnection.id)
             .where(
                 Transaction.user_id == user_id,
+                Transaction.original_account_id.is_(None),
                 Transaction.status == "BOOK",
                 Transaction.amount != 0,
                 ~is_transfer(),
@@ -394,6 +395,7 @@ async def _load_movements(db: AsyncSession, user_id: uuid.UUID) -> list[Txn]:
             .outerjoin(Category, Transaction.category_id == Category.id)
             .where(
                 Transaction.user_id == user_id,
+                Transaction.original_account_id.is_(None),
                 Transaction.status == "BOOK",
                 Transaction.amount != 0,
                 ~is_transfer(),

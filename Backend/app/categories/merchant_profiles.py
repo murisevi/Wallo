@@ -133,8 +133,10 @@ def question_about(
     return Question(name=name, payment_type=shop.type) if can_ask else None
 
 
-async def find_shops(db: AsyncSession) -> dict[str, Question]:
-    """What can be asked now, by the key of the shop: ROUND_SIZE of them at most."""
+async def find_shops(
+    db: AsyncSession, limit: int | None = ROUND_SIZE
+) -> dict[str, Question]:
+    """Eligible shops by key. Use limit=None to preview all of them."""
     latest = (
         select(
             Transaction.id,
@@ -168,8 +170,10 @@ async def find_shops(db: AsyncSession) -> dict[str, Question]:
     shops: dict[str, Question] = {}
     parties = await read_merchants([transaction for transaction, _, _ in rows])
     for (transaction, *holder), party in zip(rows, parties, strict=True):
+        if limit is not None and len(shops) >= limit:
+            break
         question = question_about(transaction, party, holder)
-        if question and transaction.merchant_key and len(shops) < ROUND_SIZE:
+        if question and transaction.merchant_key:
             shops[transaction.merchant_key] = question
     return shops
 
@@ -301,8 +305,8 @@ def _was_undone() -> ColumnElement[bool]:
 def _is_after_the_catalogue() -> ColumnElement[bool]:
     """It was stored when all the categories of the system were already there.
 
-    New categories bring new rules. What there was before them only changes with
-    app.categories.lot, where somebody looks at it first and it can be undone.
+    New categories bring new rules. Older movements require review via
+    app.categories.lot unless they are part of a reviewed import.
     """
     installed = (
         select(func.max(Category.created_at))
@@ -323,7 +327,8 @@ def _is_waiting() -> ColumnElement[bool]:
         Transaction.category_id.is_(None),
         Transaction.is_manually_corrected.is_(False),
         ~_was_undone(),
-        _is_after_the_catalogue(),
+        # A recovered movement retains the date it was first stored.
+        or_(Transaction.original_account_id.is_not(None), _is_after_the_catalogue()),
         Merchant.status == "done",
         Merchant.category_id.is_not(None),
         or_(
