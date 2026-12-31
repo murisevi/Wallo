@@ -115,8 +115,9 @@ acuse y apertura en Excel. El ensayo del contenedor no ejecuta PowerShell.
 
 La consulta independiente al origen y pg_dump leen la misma instantánea. La
 creación rechaza una tabla esencial vacía incluso con `--aceptar-menos`.
-Revisar cada nueva columna textual o JSON antes de incluir su tipo y nombre en
-`columnas.json`. También se bloquea al crear la copia porque el portátil guarda
+Solo pasan sin revisar las columnas de tipo `boolean`, `date`, `numeric`,
+`double precision` y los dos `timestamp`. Cualquier otra, también `uuid` y los
+enteros, se revisa antes de incluir su tipo y nombre en `columnas.json`. También se bloquea al crear la copia porque el portátil guarda
 los datos sin cifrar y una migración podría llegar sin pasar las pruebas.
 Se revisan claves sensibles anidadas en JSON. Sigue siendo necesario revisar el
 contenido de las migraciones y evitar credenciales en texto libre.

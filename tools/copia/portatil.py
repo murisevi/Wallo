@@ -24,16 +24,17 @@ from tempfile import TemporaryDirectory
 from Backend.app.core.csv_utils import sanitize_csv_cell
 from tools.copia.servidor.entregar import published
 
-TEXT_TYPES = {
-    "text",
-    "character varying",
-    "character",
-    "json",
-    "jsonb",
-    "ARRAY",
-    "USER-DEFINED",
+# Únicos tipos que pasan sin revisar. Una columna de cualquier otro, conocido o
+# no, tiene que figurar en columnas.json.
+HARMLESS_TYPES = {
+    "boolean",
+    "date",
+    "numeric",
+    "double precision",
+    "timestamp with time zone",
+    "timestamp without time zone",
 }
-REVIEWED_TEXT = json.loads(Path(__file__).with_name("columnas.json").read_bytes())
+REVIEWED_COLUMNS = json.loads(Path(__file__).with_name("columnas.json").read_bytes())
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "postgres:16-alpine"
@@ -291,7 +292,8 @@ def schema(pg, db, snapshot=None):
         if namespace != "public":
             raise Invalid("Revisar el nuevo esquema antes de exportar")
         if (
-            kind in TEXT_TYPES and REVIEWED_TEXT.get(table, {}).get(column) != kind
+            kind not in HARMLESS_TYPES
+            and REVIEWED_COLUMNS.get(table, {}).get(column) != kind
         ) or (SENSITIVE.search(column) and f"{table}.{column}" not in REVIEWED):
             raise Invalid(f"Revisar posible secreto en {table}.{column}")
         columns.setdefault(table, {})[column] = kind

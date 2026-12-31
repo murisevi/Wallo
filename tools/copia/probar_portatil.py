@@ -381,8 +381,26 @@ class Backup(unittest.TestCase):
             "device_id",
             "valor",
         ]
-        for name in names + ["datos"]:
-            kind = "jsonb" if name == "datos" else "text"
+        # Nombres que no delatan nada: solo los para el tipo.
+        kinds = {
+            "datos": "jsonb",
+            "clave_binaria": "bytea",
+            "enlace": "uuid",
+            "codigo": "integer",
+            "codigo_largo": "bigint",
+            "codigo_corto": "smallint",
+            "medida": "real",
+            "origen": "inet",
+            "equipo": "macaddr",
+            "documento": "xml",
+            "etiqueta": "name",
+            "marcas": "bit varying",
+            "duracion": "interval",
+            "hora": "time",
+            "lista": "text[]",
+        }
+        for name in names + list(kinds):
+            kind = kinds.get(name, "text")
             p.sql(self.pg, "wallo", f"ALTER TABLE users ADD COLUMN {name} {kind};")
             try:
                 with self.assertRaisesRegex(p.Invalid, "users." + name):
