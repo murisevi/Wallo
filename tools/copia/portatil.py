@@ -517,12 +517,15 @@ def prepare(pg, source, work, now, old, accept):
         "wallo.sqlite": path.read_bytes(),
         "movimientos.csv": csv_data,
     }
+    changed = changed_history(old, work)
+    # Sigue avisando si se acepta, pero entonces esta pasa a ser la buena.
+    references = [] if accept else changed
     manifest = dict(
         expected,
         fecha=now.isoformat(),
         commit=version(expected["migracion"]),
-        # Sigue avisando si se acepta, pero entonces esta pasa a ser la buena.
-        historial_cambiado=changed_history(old, work) and not accept,
+        historial_cambiado=bool(references),
+        referencias=references,
         sha256={k: digest(v) for k, v in files.items()},
     )
     with zipfile.ZipFile(work / "copia", "x", zipfile.ZIP_DEFLATED) as archive:
@@ -549,10 +552,6 @@ def totals(manifest):
     }
 
 
-def last_good(copies):
-    return next((c for c in copies if not c[2].get("historial_cambiado")), None)
-
-
 def read_movements(path):
     """Los datos vigilados de cada movimiento, por identificador."""
     with closing(sqlite3.connect(path)) as db:
@@ -565,41 +564,52 @@ def read_movements(path):
 
 
 def changed_history(old, work):
-    """Compara con la última copia sin marcar, no con la de ayer.
+    """Nombres de las copias con las que hay que seguir comparando, o ninguna.
 
-    Así el aviso se repite en cada copia hasta que alguien lo resuelva. Wallo no
-    cambia nunca estos datos de un movimiento en estado final. Los demás, como los
-    pagos pendientes, sí se liquidan con otro importe, fecha o texto.
+    Un dato de un movimiento en estado final vale lo que decía la primera copia que
+    lo tenía, y desde entonces ni falta ni cambia. Si estaba vacío se puede completar.
+
+    Sin aviso abierto basta con la copia anterior, que ya cumplía todo lo de antes.
+    Si algo no coincide, esa copia pasa a ser referencia. Mientras dure el aviso se
+    compara con las referencias, de la más antigua a la más nueva, y con la anterior,
+    que solo cuenta para lo que ninguna referencia tenía. Así se ve también lo que se
+    dañe entretanto, y el aviso se cierra solo cuando todo vuelve a estar bien.
     """
     if not old:
-        return False
-    good = last_good(old)
-    if good is None:
-        print("Aviso: no queda ninguna copia buena con que comparar", file=sys.stderr)
-        return True
-    path = work / "anterior.sqlite"
-    with zipfile.ZipFile(good[0]) as archive:
-        path.write_bytes(archive.read("wallo.sqlite"))
+        return []
+    copies = {path.name: path for path, *_ in old}
+    references = old[0][2].get("referencias", [])
     current = read_movements(work / "wallo.sqlite")
-    # Un dato que estaba vacío se puede completar, pero lo que había no cambia. El
-    # estado se lee como en la aplicación, que guarda algunos escritos de otra forma.
-    count = sum(
-        movement["status"].strip().upper() in FINAL
-        and any(
-            value is not None
-            and str(value).strip()
-            and current.get(key, {}).get(column) != value
-            for column, value in movement.items()
-        )
-        for key, movement in read_movements(path).items()
-    )
-    if count:
-        print(
-            f"Aviso: {count} movimientos ya cerrados faltan o no son como en "
-            f"{good[0].name}",
-            file=sys.stderr,
-        )
-    return count > 0
+    known, damaged = set(), set()
+    for name in [*references, old[0][0].name]:
+        if name not in copies:
+            print(f"Aviso: falta {name}, con la que comparar", file=sys.stderr)
+            damaged.add(name)
+            continue
+        path = work / "anterior.sqlite"
+        with zipfile.ZipFile(copies[name]) as archive:
+            path.write_bytes(archive.read("wallo.sqlite"))
+        changed = set()
+        for key, movement in read_movements(path).items():
+            # Como la aplicación, que guarda estados antiguos escritos de otra forma.
+            if movement["status"].strip().upper() not in FINAL:
+                continue
+            for column, value in movement.items():
+                if value is None or not str(value).strip() or (key, column) in known:
+                    continue
+                known.add((key, column))
+                if current.get(key, {}).get(column) != value:
+                    changed.add(key)
+        if changed:
+            damaged.add(name)
+            print(
+                f"Aviso: {len(changed)} movimientos ya cerrados faltan o no son como "
+                f"en {name}",
+                file=sys.stderr,
+            )
+    if not damaged:
+        return []
+    return references + sorted(damaged - set(references))
 
 
 def verify(pg, archive, work):
@@ -692,8 +702,7 @@ def create(source, directory, accept=False):
             os.link(archive, path)
             os.fsync(lock)
             for expired in old[6:]:
-                # Las copias marcadas nunca expulsan a la última buena.
-                if not expected["historial_cambiado"] or expired is not last_good(old):
+                if expired[0].name not in expected["referencias"]:
                     expired[0].unlink()
         return path
 

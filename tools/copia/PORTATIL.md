@@ -121,10 +121,17 @@ después: si una nueva la edita el usuario o la calcula Wallo, hay que añadirla
 Si un movimiento falta, o un dato que tenía desaparece o es otro, la copia se publica
 con un aviso y con `historial_cambiado` en su manifiesto. Que se complete un dato
 vacío no es un daño. Los pagos pendientes no cuentan, porque se liquidan con otro
-importe. Las copias siguientes se comparan con la última sin marcar. Por eso el
-aviso se repite cada día y esa última copia buena no se borra del servidor,
-aunque haya ya siete posteriores. Si el cambio es legítimo, repetir la creación
-con `--aceptar-menos`. La copia nueva pasa a ser la referencia.
+importe.
+
+Cada copia se compara con la anterior. Si algo no coincide, la anterior pasa a ser
+referencia y su nombre queda en `referencias`, en el manifiesto. Mientras dure el
+aviso, las siguientes se comparan también con las referencias. De cada dato vale lo
+que decía la más antigua que lo tenía, así que lo que se dañe durante el aviso no se
+oculta al reparar lo primero: añade otra referencia. Las referencias no se borran del
+servidor, aunque haya ya siete copias posteriores. El aviso se repite cada día y se
+cierra solo cuando todo vuelve a coincidir. Si el cambio es legítimo, repetir la
+creación con `--aceptar-menos`, que lo da todo por bueno. La copia nueva pasa a ser
+la referencia.
 
 La revisión semanal mira los últimos ocho días del diario. Una copia buena no
 deja ninguna de estas líneas.

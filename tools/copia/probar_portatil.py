@@ -4,12 +4,14 @@ import csv
 import io
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import unittest
 import zipfile
 from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -255,6 +257,7 @@ class Backup(unittest.TestCase):
             with patch("sys.stderr", new_callable=io.StringIO) as log:
                 changed = p.changed_history([(previous, "", manifest)], work)
             self.assertEqual(bool(changed), "Aviso" in log.getvalue())
+            self.assertLessEqual(set(marked), set(changed))
             return bool(changed)
 
     def test_changed_fields(self):
@@ -291,6 +294,10 @@ class Backup(unittest.TestCase):
         self.assertFalse(self.compare("UPDATE categories SET name='Otra'"))
         self.assertTrue(self.compare("DELETE FROM transactions WHERE rowid=1"))
         self.assertTrue(self.compare("ALTER TABLE transactions DROP COLUMN user_id"))
+
+    def test_reference_missing(self):
+        # Sin la copia de referencia no hay con qué desmentir el aviso.
+        self.assertTrue(self.compare("SELECT 1", marked=["wallo-20240101-000000.zip"]))
 
     def test_status_as_in_wallo(self):
         for status, expected in {
@@ -352,6 +359,71 @@ class Backup(unittest.TestCase):
             self.assertEqual(create(True)[1:], (False, 1))
             self.assertFalse(good.exists())
             self.assertEqual(create()[1:], (False, 0))
+
+    def test_damage_during_warning(self):
+        """Lo que se daña con un aviso abierto no se oculta al reparar lo primero."""
+
+        def create(day, order="", accept=False):
+            p.sql(pg, "wallo", order)
+            now = datetime(2025, 1, day, 7, 30, tzinfo=timezone.utc)
+            with (
+                patch.object(p, "datetime") as clock,
+                patch("sys.stderr", new_callable=io.StringIO) as log,
+            ):
+                clock.now.return_value = now
+                path = p.create(pg, directory, accept)
+            manifest = read_zip(path)[2]
+            days = [int(name[12:14]) for name in manifest["referencias"]]
+            self.assertEqual(manifest["historial_cambiado"], bool(days))
+            return days, re.findall(r"(\d+) movimientos .*-202501(\d+)", log.getvalue())
+
+        first = "UPDATE transactions SET description='{}' WHERE id='{}';"
+        with source() as pg, TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            damaged, other = (
+                p.sql(pg, "wallo", "SELECT id FROM transactions WHERE amount<0;")
+                .decode()
+                .split()[:2]
+            )
+            pending = "UPDATE transactions SET status='PDNG' WHERE amount=10.05;"
+            good = first.format("Bueno", damaged)
+            self.assertEqual(create(1, pending + good), ([], []))
+            # Durante el aviso entra un movimiento, se liquida un pendiente y a otro
+            # le llega la referencia que no tenía.
+            changes = f"""
+                INSERT INTO transactions (account_id,user_id,amount,currency,date,
+                description,credit_debit_indicator) SELECT account_id,user_id,33,
+                currency,date,'Sexto','CRDT' FROM transactions WHERE id='{other}';
+                UPDATE transactions SET status='BOOK',amount=11.05 WHERE amount=10.05;
+                UPDATE transactions SET entry_reference='R1' WHERE id='{other}';
+            """
+            self.assertEqual(
+                create(2, first.format("Malo", damaged) + changes), ([1], [("1", "01")])
+            )
+            # Se repara el primero y se dañan los tres que solo están en la segunda.
+            damage = f"""
+                UPDATE transactions SET amount=0,description=NULL WHERE amount=33;
+                UPDATE transactions SET amount=1 WHERE amount=11.05;
+                UPDATE transactions SET entry_reference=NULL WHERE id='{other}';
+            """
+            self.assertEqual(create(3, good + damage), ([1, 2], [("3", "02")]))
+            # Ni una semana de copias marcadas borra las dos que hacen falta.
+            data = (directory / "wallo-20250103-073000.zip").read_bytes()
+            for day in range(4, 11):
+                (directory / f"wallo-202501{day:02d}-073000.zip").write_bytes(data)
+            self.assertEqual(create(11), ([1, 2], [("3", "02")]))
+            names = {int(path.name[12:14]) for path in directory.iterdir()}
+            self.assertEqual(names, {1, 2, *range(5, 12)})
+            # Queda uno por reparar. Después el aviso se cierra solo.
+            repair = f"""
+                UPDATE transactions SET amount=33,description='Sexto' WHERE amount=0;
+                UPDATE transactions SET entry_reference='R1' WHERE id='{other}';
+            """
+            self.assertEqual(create(12, repair), ([1, 2], [("1", "02")]))
+            settled = "UPDATE transactions SET amount=11.05 WHERE amount=1;"
+            self.assertEqual(create(13, settled), ([], []))
+            self.assertEqual(create(14), ([], []))
+            self.assertEqual(len(list(directory.iterdir())), 7)
 
     def test_sqlite_tamper(self):
         with TemporaryDirectory() as tmp, p.temporary_pg() as pg:
