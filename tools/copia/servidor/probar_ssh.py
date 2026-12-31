@@ -37,6 +37,7 @@ def publish(stamp):
             json.dumps(
                 {
                     "sha256": manifest,
+                    "migracion_conocida": True,
                     "filas": dict.fromkeys(
                         ("users", "bank_accounts", "transactions"), 1
                     ),

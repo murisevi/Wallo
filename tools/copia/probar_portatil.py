@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tools.copia import portatil as p
+from tools.copia.director import primera
 from tools.copia.servidor.entregar import read_zip
 
 SEED = """
@@ -462,9 +463,9 @@ class Backup(unittest.TestCase):
                 patch.object(p, "ROOT", folder),
                 patch("sys.stderr", new_callable=io.StringIO) as log,
             ):
-                self.assertEqual(p.version("001"), commit)
+                self.assertEqual(p.version("001"), (commit, True))
                 self.assertFalse(log.getvalue())
-                self.assertEqual(p.version("inexistente"), commit)
+                self.assertEqual(p.version("inexistente"), (commit, False))
                 self.assertIn("migración", log.getvalue())
 
     def test_release_without_tool(self):
@@ -485,6 +486,47 @@ class Backup(unittest.TestCase):
             self.assertIn("no contiene la herramienta", result.stderr.decode())
             self.assertFalse(result.stdout)
             self.assertFalse((Path(tmp) / ".local").exists())
+
+    def test_unknown_migration(self):
+        """Con otro código la copia sale, pero nadie la da por verificada."""
+
+        def check(path):
+            with (
+                patch("sys.argv", ["portatil", "comprobar", str(path)]),
+                patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                try:
+                    p.main()
+                except p.Invalid as exc:
+                    return output.getvalue(), str(exc)
+            return output.getvalue(), None
+
+        output, error = check(self.good)
+        self.assertIn("Restauración comprobada", output)
+        self.assertIsNone(error)
+        with TemporaryDirectory() as tmp:
+            # Un código sin la última migración, como 6f17bbd ante la de devoluciones.
+            root = Path(tmp) / "codigo"
+            versions = root / "Backend/alembic/versions"
+            versions.mkdir(parents=True)
+            (versions / "001_inicial.py").touch()
+            (root / ".wallo-commit").write_text("0" * 40)
+            private = Path(tmp) / "privado"
+            with (
+                patch.object(p, "ROOT", root),
+                patch.object(primera, "PRIVATE", private),
+                patch("sys.stdout", new_callable=io.StringIO),
+                patch("sys.stderr", new_callable=io.StringIO) as log,
+                self.assertRaisesRegex(SystemExit, "No verificada"),
+            ):
+                primera.first(self.pg)
+            self.assertIn("Aviso: la migración", log.getvalue())
+            self.assertFalse((private / "primera.json").exists())
+            [path] = (private / "primera").iterdir()
+            self.assertIs(read_zip(path)[2]["migracion_conocida"], False)
+            output, error = check(path)
+            self.assertNotIn("comprobada", output)
+            self.assertIn("No verificada para restaurar", error)
 
     def test_empty(self):
         with source() as pg, TemporaryDirectory() as tmp:

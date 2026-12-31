@@ -63,10 +63,15 @@ function Remove-WalloSurplus {
 function Get-WalloResult($Manifest) {
     # PowerShell 7 ya convierte la fecha al leer el JSON y 5.1 la deja en texto.
     $date = ([datetime]$Manifest.fecha).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')
-    if ($Manifest.historial_cambiado) {
-        return "AVISO - copia del $date UTC recibida, pero faltan o han cambiado " +
-            'movimientos ya cerrados. No borres las copias anteriores.'
-    }
+    $notices = @(
+        if ($Manifest.historial_cambiado) {
+            'Faltan o han cambiado movimientos ya cerrados. No borres las copias anteriores.'
+        }
+        if (-not $Manifest.migracion_conocida) {
+            'El codigo que indica no sirve para restaurar Wallo.'
+        }
+    )
+    if ($notices) { return "AVISO - copia del $date UTC recibida. $notices" }
     return "OK - copia del $date UTC comprobada"
 }
 

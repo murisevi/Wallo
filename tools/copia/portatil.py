@@ -124,6 +124,8 @@ son texto. Las categorías usan el nombre guardado, que puede diferir del rótul
 manifiesto.json contiene el commit, la migración, recuentos, sumas y SHA-256.
 Para verificar en el repositorio usa python3 -m tools.copia.portatil comprobar ARCHIVO
 con Docker y PostgreSQL 16 Alpine disponible. Usa únicamente copias de confianza.
+Si migracion_conocida no es true, ese commit no sirve para restaurar Wallo: hace
+falta uno que contenga la migración indicada.
 Para recuperar, consigue el código del commit indicado, prepara .env, la clave
 .pem y TLS por separado y arranca db en un proyecto nuevo y vacío. Extrae
 restaurar.dump y usa PostgreSQL 16 contra esa base vacía, nunca sobre la original:
@@ -133,6 +135,10 @@ tokens de acceso. Antes de arrancar la app hay que asignar una contraseña nueva
 (la herramienta de recuperación de acceso queda pendiente). Después de arrancar,
 renueva los bancos y actualiza el token del bróker.
 """
+UNKNOWN_MIGRATION = (
+    "la migración de la base no figura en la versión del código. Esta copia guarda "
+    "los datos, pero ese código no sirve para restaurar Wallo"
+)
 FILES = {"LEEME.txt", "restaurar.dump", "wallo.sqlite", "movimientos.csv"}
 
 
@@ -483,21 +489,20 @@ def source_copy(source):
 
 
 def version(migration):
+    """El commit de este código y si conoce la migración de la base."""
     marker = ROOT / ".wallo-commit"
     commit = (
         marker.read_text().strip()
         if marker.is_file()
         else run("git", "-C", ROOT, "rev-parse", "HEAD").decode().strip()
     )
-    if not any(
+    known = any(
         path.name.startswith(migration + "_")
         for path in (ROOT / "Backend/alembic/versions").glob("*.py")
-    ):
-        print(
-            "Aviso: la migración de la base no figura en la versión del código",
-            file=sys.stderr,
-        )
-    return commit
+    )
+    if not known:
+        print(f"Aviso: {UNKNOWN_MIGRATION}", file=sys.stderr)
+    return commit, known
 
 
 def prepare(pg, source, work, now, old, accept):
@@ -520,10 +525,12 @@ def prepare(pg, source, work, now, old, accept):
     changed = changed_history(old, work)
     # Sigue avisando si se acepta, pero entonces esta pasa a ser la buena.
     references = [] if accept else changed
+    commit, known = version(expected["migracion"])
     manifest = dict(
         expected,
         fecha=now.isoformat(),
-        commit=version(expected["migracion"]),
+        commit=commit,
+        migracion_conocida=known,
         historial_cambiado=bool(references),
         referencias=references,
         sha256={k: digest(v) for k, v in files.items()},
@@ -726,7 +733,10 @@ def main():
     else:
         with TemporaryDirectory() as tmp, temporary_pg() as pg:
             result = verify(pg, args.archivo, Path(tmp))
-            print("Restauración comprobada.", result["filas"])
+            print("Los datos se restauran y coinciden.", result["filas"])
+            if not result.get("migracion_conocida"):
+                raise Invalid(f"No verificada para restaurar: {UNKNOWN_MIGRATION}")
+            print("Restauración comprobada.")
 
 
 if __name__ == "__main__":

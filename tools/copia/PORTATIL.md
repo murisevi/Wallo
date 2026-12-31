@@ -54,7 +54,10 @@ de la versión desplegada. Ejecutar los pasos siguientes desde el directorio
 que devuelve. Repetir ambas cosas, fijar e instalar, tras cada despliegue con
 migración. Si no, el manifiesto apunta a un código que no sabe restaurar esa
 base. La tarea usará esa versión fija aunque cambie la rama del repositorio.
-Investigar los avisos de migración que no figura en el código. El verificador
+Si el código no conoce la migración de la base, la copia sale igual, porque guarda
+los datos, pero con un aviso y con `migracion_conocida` a `false` en su manifiesto.
+`comprobar` termina entonces con error, el portátil lo dice en su resultado y la
+primera copia no se puede instalar: ese código no sirve para restaurar Wallo. El verificador
 también compara las sumas exactas de SQLite con PostgreSQL.
 
 El director prepara un único instalador privado con los ajustes del servidor.

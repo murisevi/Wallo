@@ -43,7 +43,11 @@ class Pickup(unittest.TestCase):
         date = datetime(2025, 1, 1, 7, 30, tzinfo=timezone.utc) + timedelta(day - 1)
         path = (folder or self.folder) / date.strftime("wallo-%Y%m%d-%H%M%S.zip")
         data = str(day).encode()
-        manifest = {"fecha": date.isoformat(), "historial_cambiado": False} | manifest
+        manifest = {
+            "fecha": date.isoformat(),
+            "historial_cambiado": False,
+            "migracion_conocida": True,
+        } | manifest
         with zipfile.ZipFile(path, "w") as archive:
             hashes = {}
             for name in (
@@ -77,11 +81,17 @@ class Pickup(unittest.TestCase):
         cmd.chmod(0o700)
 
     def test_warning(self):
-        for day, marked, expected in (
-            (3, True, r" AVISO - copia del 2025-01-03 07:30 UTC .*movimientos"),
-            (4, False, r" OK - copia del 2025-01-04 07:30 UTC comprobada$"),
+        for day, warning, expected in (
+            (1, {"migracion_conocida": False}, r" AVISO - .*2025-01-01 .*restaurar"),
+            (2, {"historial_cambiado": True}, r" AVISO - .*2025-01-02 .*movimientos"),
+            (
+                3,
+                {"historial_cambiado": True, "migracion_conocida": False},
+                r" AVISO - copia del 2025-01-03 07:30 UTC .*movimientos.*restaurar",
+            ),
+            (4, {}, r" OK - copia del 2025-01-04 07:30 UTC comprobada$"),
         ):
-            name, checksum = self.local(day, self.home, historial_cambiado=marked)
+            name, checksum = self.local(day, self.home, **warning)
             self.serve(name, checksum)
             # Primero la descarga. Después ya la tiene.
             for turn in range(2):

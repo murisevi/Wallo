@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -19,6 +20,9 @@ def first(container):
     path = backup.create(container, folder)
     _, digest, manifest = read_zip(path)
     print(path, digest, manifest["filas"])
+    if not manifest["migracion_conocida"]:
+        # Sin primera.json, la sección 3 del guion no la puede instalar.
+        sys.exit(f"No verificada para restaurar: {backup.UNKNOWN_MIGRATION}")
     with TemporaryDirectory(dir=PRIVATE) as tmp:
         marker = Path(tmp) / "primera.json"
         marker.write_text(
