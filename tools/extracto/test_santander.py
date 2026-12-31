@@ -64,6 +64,7 @@ echo '{"counts":{"created":1},"html":"Secreto, inventado"}'
         self.program(
             "soffice",
             """echo "$HOME" >"$(dirname "$0")/profile"
+readlink /proc/self/ns/net >"$(dirname "$0")/network"
 cp statement.xls statement.fods
 """,
         )
@@ -164,10 +165,21 @@ cp statement.xls statement.fods
                 closing=Decimal("15.80"),
             )
 
+    def test_office_has_no_network_of_the_host(self):
+        self.check_exit(self.start(), 0)
+        network = (self.root / "network").read_text().strip()
+        self.assertRegex(network, r"^net:\[\d+\]$")
+        self.assertNotEqual(network, os.readlink("/proc/self/ns/net"))
+
     def test_unavailable_destination_stops_before_backend(self):
         self.output = self.root / "absent" / "report.html"
         self.check_exit(self.start())
         self.assertFalse((self.root / "received").exists())
+
+    def test_hash_cannot_be_given_twice_even_abbreviated(self):
+        for option in ("--sha256", "--sha256=" + "a" * 64, "--sha", "--s=a"):
+            self.check_exit(self.start(options=(option,)))
+            self.assertFalse((self.root / "profile").exists())
 
     def test_no_overwrite(self):
         self.output.write_text("before")
@@ -182,12 +194,25 @@ cp statement.xls statement.fods
         self.assertFalse((self.root / "profile").exists())
 
     def test_invalid_input_never_reaches_backend(self):
+        good = sheet(HEADERS, VALUES)
+        start, end = "<table:table ", "</table:table>"
+        table = good[good.index(start) : good.index(end) + len(end)]
         for xml in (
             PRIVATE,
             sheet(HEADERS[:-1], VALUES),
             sheet(HEADERS, VALUES[:-1]),
             sheet(HEADERS + ["Saldo"], VALUES),
+            good.replace("<table:table-cell", '<table:table-cell table:formula="1"'),
+            good.replace(
+                "<table:table-row><table:table-cell office:value-type="
+                f'"string"><text:p>{VALUES[0]}',
+                '<table:table-row table:number-rows-repeated="2">'
+                '<table:table-cell office:value-type="string">'
+                f"<text:p>{VALUES[0]}",
+            ),
+            good.replace(table, table + table),
         ):
+            self.assertNotEqual(xml, good)
             self.source.write_text(xml)
             self.check_exit(self.start())
             self.assertFalse((self.root / "received").exists())
@@ -354,4 +379,5 @@ cp ../statement.xls ../statement.fods
                 process.send_signal(sig)
                 self.check_exit(process, 130)
             ready.unlink()
-            self.assertEqual(set(self.root.iterdir()), before | {self.root / "profile"})
+            fakes = {self.root / "profile", self.root / "network"}
+            self.assertEqual(set(self.root.iterdir()), before | fakes)

@@ -222,6 +222,13 @@ def test_missing_hidden_payment_stops(status):
             match(movements=[payment(status=status)], other_text=other_text)
 
 
+def test_identical_pending_payments_with_a_row_each_are_all_recovered():
+    pending = [payment(i, status="PDNG", entry_reference=str(i)) for i in (1, 2)]
+    result = match([row(), row(2)], pending, pending=2)
+    assert result.recover == (Pair(row(), pending[0]), Pair(row(2), pending[1]))
+    assert not result.hidden
+
+
 def test_ambiguous_pending_references_never_assigned_by_order():
     with pytest.raises(StatementError, match="distinguen"):
         match(
@@ -402,6 +409,33 @@ def test_original_ids_checked_before_later_arrivals_even_if_count_is_unchanged()
 def test_original_cannot_be_substituted_by_identical_later_charge():
     with pytest.raises(StatementError, match="inequívoca"):
         match(active=[replace(ORIGINAL, amount=Decimal("-8")), LATER], reviewed=1)
+
+
+@pytest.mark.parametrize(
+    "fields, reason",
+    [
+        ({"description": "Otro texto"}, "inequívoca"),
+        ({"description": "Café"}, "inequívoca"),
+        ({"description": None}, "concepto"),
+        ({"status": "RJCT"}, "originales"),
+    ],
+)
+def test_original_needs_the_text_of_its_row_and_not_be_cancelled(fields, reason):
+    with pytest.raises(StatementError, match=reason):
+        match(active=[replace(ORIGINAL, **fields)])
+
+
+def test_visible_pending_is_never_taken_for_a_copy():
+    pending = replace(ORIGINAL, id=UUID(int=800), status="PDNG")
+    ids = frozenset({ORIGINAL.id, pending.id})
+    for other_text, text in ((0, pending.description), (1, "Otro texto")):
+        with pytest.raises(DoubtError, match="inequívoca"):
+            match(
+                active=[ORIGINAL, replace(pending, description=text)],
+                originals=2,
+                original_ids=ids,
+                other_text=other_text,
+            )
 
 
 def test_every_original_must_have_a_distinct_row_and_no_visible_row_can_be_created():
