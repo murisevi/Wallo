@@ -146,7 +146,8 @@ def get_psu_headers(request: Request) -> PsuHeaders:
     """What tells the bank that the user is asking for the data right now.
 
     With them, the limit of 4 downloads a day does not apply. Use them only for what
-    the user asks for explicitly, or when they have just signed in. Trust
+    the user asks for explicitly, which includes reloading the page, or when they have
+    just signed in. Never when it is only known that the app was opened. Trust
     X-Forwarded-For ONLY when the direct peer matches ``TRUSTED_PROXY_IPS`` (T2.7,
     T3.9).
     """
@@ -475,6 +476,27 @@ async def sync_on_login(
         return AutomaticSyncResponse(updated=False)
     updated = await sync_user(
         db, eb_client, current_user.id, Trigger.LOGIN, redis=redis, **psu
+    )
+    return AutomaticSyncResponse(updated=updated)
+
+
+@router.post("/sync/reload", response_model=AutomaticSyncResponse)
+async def sync_on_reload(
+    current_user: CurrentUser,
+    eb_client: EBClient,
+    db: DbSession,
+    redis: RedisClient,
+    psu: Psu,
+) -> AutomaticSyncResponse:
+    """Refresh what is more than some minutes old because the user reloaded the page.
+
+    Only for when the app is sure of it: it forwards the PSU headers, so it does not
+    spend the daily limit of the banks. In doubt, use ``/sync/automatic``.
+    """
+    if not settings.banking_auto_sync:
+        return AutomaticSyncResponse(updated=False)
+    updated = await sync_user(
+        db, eb_client, current_user.id, Trigger.RELOAD, redis=redis, **psu
     )
     return AutomaticSyncResponse(updated=updated)
 

@@ -3,9 +3,10 @@
 Without the user asking for it, a bank serves each account 4 times a day at most
 (article 36(5) of the EU Regulation 2018/389). Opening the app does not count as asking,
 according to the European Banking Authority, but pressing "Actualizar" does. Wallo also
-counts signing in, when the user has just typed their password. So the automatic syncs
-share those 4: one early every day, so that the figures of the morning are ready, and
-the rest when the user opens the app and the data is no longer recent.
+counts reloading the page, which is a gesture of the user too, and signing in, when they
+have just typed their password. The other syncs share those 4: they happen when the user
+opens the app and the data is no longer recent, and when a bank has not been asked for a
+whole day.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
 from functools import partial
 from typing import Any
@@ -43,27 +44,29 @@ MAX_UNATTENDED_SYNCS = 4
 # Slightly over a day: the requests go out a little after the sync starts.
 LIMIT_WINDOW = timedelta(hours=24, minutes=10)
 # Data newer than this is recent enough for someone who opens the app.
-# With 4 syncs a day, this also spreads them over it.
-RECENT = timedelta(hours=5)
-# Signing in twice in a row, or in two browsers, asks the banks once.
-LOGIN_COOLDOWN = timedelta(minutes=3)
-# What Enable Banking recommends waiting after a bank reaches its limit.
+RECENT = timedelta(hours=2)
+# And than this, for someone who reloads the page to have the latest.
+FRESH = timedelta(minutes=15)
+# Signing in twice in a row, or in two browsers, asks the banks once. A bank that always
+# fails is never fresh: this also keeps each reload from asking it.
+COOLDOWN = timedelta(minutes=3)
+# What Enable Banking recommends waiting after a bank reaches its limit. It only says so
+# for the unattended requests: applying it to the others is a precaution.
 AFTER_LIMIT_REACHED = timedelta(hours=6)
-# 5 or 6 in the morning in Spain, once the banks have closed the day.
-DAILY_SYNC_AT = time(4, tzinfo=timezone.utc)
 CHECK_EVERY = timedelta(minutes=15)
 
 
 class Trigger(Enum):
     USER = auto()  # Pressed the button
     LOGIN = auto()  # Signed in
-    VISIT = auto()  # Opened the app
-    DAILY = auto()  # Nobody did anything
+    RELOAD = auto()  # Reloaded the page, for sure
+    VISIT = auto()  # Opened the app, or came back to it
+    DAILY = auto()  # Nobody did anything in a whole day
 
 
 def _is_attended(trigger: Trigger) -> bool:
     """Whether the user is there asking for it: the daily limit does not apply."""
-    return trigger in (Trigger.USER, Trigger.LOGIN)
+    return trigger in (Trigger.USER, Trigger.LOGIN, Trigger.RELOAD)
 
 
 # One sync at a time for each user. An entry disappears when nobody holds its lock.
@@ -80,9 +83,35 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _last_daily_sync_time(now: datetime) -> datetime:
-    today = datetime.combine(now.date(), DAILY_SYNC_AT)
-    return today if today <= now else today - timedelta(days=1)
+def _last_success(attempts: Sequence[BankSyncAttempt]) -> datetime | None:
+    """When everything was last downloaded and stored."""
+    return max(
+        (
+            as_aware(attempt.finished_at)
+            for attempt in attempts
+            if attempt.finished_at and not attempt.error
+        ),
+        default=None,
+    )
+
+
+def _is_paused(attempts: Sequence[BankSyncAttempt], now: datetime) -> bool:
+    """Whether the bank said not long ago that it accepts no more requests.
+
+    Another failure since then does not mean that it accepts them again. A success does.
+    """
+    limited = max(
+        (
+            as_aware(attempt.finished_at)
+            for attempt in attempts
+            if attempt.finished_at and attempt.error == "rate_limited"
+        ),
+        default=None,
+    )
+    if limited is None or now - limited >= AFTER_LIMIT_REACHED:
+        return False
+    success = _last_success(attempts)
+    return success is None or success < limited
 
 
 def is_due(
@@ -94,20 +123,21 @@ def is_due(
     """
     if trigger is Trigger.USER:
         return True
+    if trigger is Trigger.DAILY:
+        return not attempts
     unattended = sum(not attempt.is_attended for attempt in attempts)
-    if not _is_attended(trigger) and unattended >= MAX_UNATTENDED_SYNCS:
+    if trigger is Trigger.VISIT and unattended >= MAX_UNATTENDED_SYNCS:
         return False
     if not attempts:
         return True
-    last = attempts[-1]
-    last_start = as_aware(last.started_at)
-    if trigger is Trigger.DAILY and last_start >= _last_daily_sync_time(now):
+    if _is_paused(attempts, now):
         return False
-    if last.error == "rate_limited":
-        wait = AFTER_LIMIT_REACHED
-    else:
-        wait = LOGIN_COOLDOWN if trigger is Trigger.LOGIN else RECENT
-    return now - last_start >= wait
+    if trigger is Trigger.RELOAD:
+        success = _last_success(attempts)
+        if success and now - success <= FRESH:
+            return False
+    wait = RECENT if trigger is Trigger.VISIT else COOLDOWN
+    return now - as_aware(attempts[-1].started_at) >= wait
 
 
 async def _claim(
@@ -223,7 +253,7 @@ async def sync_every_user(
     eb_client: EnableBankingClient,
     redis: Any | None = None,
 ) -> None:
-    """Do the daily sync of those who have not had one yet."""
+    """Sync the banks that nobody has asked for in a whole day."""
     async with session_factory() as db:
         user_ids = await db.scalars(
             select(BankConnection.user_id)
@@ -285,8 +315,7 @@ async def run_daily_syncs(
 ) -> None:
     """Runs as long as the server does.
 
-    It checks often what is pending instead of waiting for the exact time, so a server
-    that was off at that time catches up as soon as it starts.
+    The attempts are in the database: starting the server again does not repeat a sync.
     """
     while True:
         try:

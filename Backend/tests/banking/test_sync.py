@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import os
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from unittest.mock import AsyncMock, create_autospec, patch
 
 import pytest
+import uvicorn
 from httpx import AsyncClient
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -28,7 +29,9 @@ from app.banking.models import BankAccount, BankConnection, BankSyncAttempt
 from app.banking.router import get_eb_client
 from app.banking.sync import Trigger, is_due, sync_every_user, sync_user
 from app.config import settings
+from app.dependencies import get_db
 from app.main import app
+from tests.banking.support import Sessions
 from tests.conftest import TestSessionLocal
 
 NOON = datetime(2026, 5, 10, 12, tzinfo=timezone.utc)
@@ -88,11 +91,17 @@ async def make_connection(db: AsyncSession, user_id: uuid.UUID | None = None) ->
 
 
 def attempt(at: datetime, attended: bool = False, error: str | None = None) -> Any:
-    return BankSyncAttempt(is_attended=attended, started_at=at, error=error)
+    """One that took no time."""
+    return BankSyncAttempt(
+        is_attended=attended, started_at=at, finished_at=at, error=error
+    )
 
 
 def ago(**delta: float) -> datetime:
     return NOON - timedelta(**delta)
+
+
+USER, LOGIN, RELOAD, VISIT = Trigger.USER, Trigger.LOGIN, Trigger.RELOAD, Trigger.VISIT
 
 
 @pytest.mark.parametrize(
@@ -100,38 +109,106 @@ def ago(**delta: float) -> datetime:
     [
         ([], set(Trigger)),
         # Somebody has just signed in, or the button has just been pressed.
-        ([attempt(ago(minutes=2))], {Trigger.USER}),
-        ([attempt(ago(minutes=2), attended=True)], {Trigger.USER}),
-        ([attempt(ago(minutes=3), attended=True)], {Trigger.USER, Trigger.LOGIN}),
-        # Recent data, wherever it came from.
-        ([attempt(ago(hours=4.9))], {Trigger.USER, Trigger.LOGIN}),
-        ([attempt(ago(hours=4.9), attended=True)], {Trigger.USER, Trigger.LOGIN}),
-        # Any other error does not keep the user waiting longer.
-        ([attempt(ago(minutes=3), error="failed")], {Trigger.USER, Trigger.LOGIN}),
-        # Today's daily sync is done, but the data is no longer recent.
-        ([attempt(ago(hours=5))], {Trigger.USER, Trigger.LOGIN, Trigger.VISIT}),
-        # The last one was yesterday, or before 4:00 UTC today.
-        ([attempt(ago(hours=9))], set(Trigger)),
+        ([attempt(ago(minutes=2, seconds=59), attended=True)], {USER}),
+        ([attempt(ago(minutes=3), attended=True)], {USER, LOGIN}),
+        # Fresh data, wherever it came from: a reload would bring nothing.
+        ([attempt(ago(minutes=14, seconds=59))], {USER, LOGIN}),
+        ([attempt(ago(minutes=15))], {USER, LOGIN}),
+        ([attempt(ago(minutes=15, seconds=1))], {USER, LOGIN, RELOAD}),
+        # A failure does not make old data fresh, nor waits as long as a success.
+        ([attempt(ago(minutes=2, seconds=59), error="failed")], {USER}),
+        ([attempt(ago(minutes=3), error="failed")], {USER, LOGIN, RELOAD}),
+        (
+            [attempt(ago(minutes=25)), attempt(ago(minutes=5), error="failed")],
+            {USER, LOGIN, RELOAD},
+        ),
+        # But it does not make fresh data old either.
+        (
+            [attempt(ago(minutes=10)), attempt(ago(minutes=5), error="failed")],
+            {USER, LOGIN},
+        ),
+        # Recent enough for someone who only opens the app.
+        (
+            [attempt(ago(hours=1, minutes=59, seconds=59), attended=True)],
+            {USER, LOGIN, RELOAD},
+        ),
+        ([attempt(ago(hours=2), attended=True)], {USER, LOGIN, RELOAD, VISIT}),
         # The bank asked for a break.
-        ([attempt(ago(hours=5.9), error="rate_limited")], {Trigger.USER}),
+        (
+            [attempt(ago(hours=5, minutes=59, seconds=59), error="rate_limited")],
+            {USER},
+        ),
         (
             [attempt(ago(hours=6), error="rate_limited")],
-            {Trigger.USER, Trigger.LOGIN, Trigger.VISIT},
+            {USER, LOGIN, RELOAD, VISIT},
+        ),
+        # Another failure since then does not end the break. A success does.
+        (
+            [
+                attempt(ago(hours=5), error="rate_limited"),
+                attempt(ago(hours=3), attended=True, error="failed"),
+            ],
+            {USER},
+        ),
+        (
+            [
+                attempt(ago(hours=5), error="rate_limited"),
+                attempt(ago(hours=3), attended=True),
+            ],
+            {USER, LOGIN, RELOAD, VISIT},
+        ),
+        (
+            [
+                attempt(ago(hours=5), attended=True),
+                attempt(ago(hours=3), error="rate_limited"),
+            ],
+            {USER},
         ),
         # The four of the day are spent.
-        (
-            [attempt(ago(hours=h)) for h in (23, 18, 14, 9)],
-            {Trigger.USER, Trigger.LOGIN},
-        ),
+        ([attempt(ago(hours=h)) for h in (23, 18, 14, 9)], {USER, LOGIN, RELOAD}),
         # Those that the user asked for do not count.
         (
             [attempt(ago(hours=h), attended=True) for h in (23, 18, 14, 9)],
-            set(Trigger),
+            {USER, LOGIN, RELOAD, VISIT},
+        ),
+        # The daily one waits for a whole day without any, of anybody.
+        (
+            [attempt(ago(hours=24, minutes=9), attended=True)],
+            {USER, LOGIN, RELOAD, VISIT},
         ),
     ],
 )
 def test_when_a_sync_is_due(attempts: list[Any], due: set[Trigger]) -> None:
     assert {trigger for trigger in Trigger if is_due(trigger, attempts, NOON)} == due
+
+
+def test_a_sync_counts_from_when_it_ended() -> None:
+    """For what the data tells. The cooldown counts from when it started."""
+    slow = attempt(ago(minutes=17))
+    slow.finished_at = ago(minutes=14)
+    assert not is_due(RELOAD, [slow], NOON)
+    slow.error = "failed"
+    assert is_due(RELOAD, [slow], NOON)
+    limited = attempt(ago(hours=6, minutes=3), error="rate_limited")
+    limited.finished_at = ago(hours=5, minutes=59)
+    assert not is_due(RELOAD, [limited], NOON)
+
+
+def test_a_server_that_stopped_halfway_only_delays_a_reload() -> None:
+    unfinished = BankSyncAttempt(is_attended=True, started_at=ago(minutes=3))
+    assert is_due(RELOAD, [attempt(ago(hours=1)), unfinished], NOON)
+    unfinished.started_at = ago(minutes=2)
+    assert not is_due(RELOAD, [attempt(ago(hours=1)), unfinished], NOON)
+
+
+@pytest.mark.parametrize(("minutes", "due"), [(9, False), (11, True)])
+async def test_the_daily_sync_waits_for_a_day_without_any(
+    db: AsyncSession, bank: Any, clock: Any, minutes: int, due: bool
+) -> None:
+    connection = await make_connection(db)
+    await sync_user(db, bank, connection.user_id, Trigger.USER)
+    clock.advance(hours=24, minutes=minutes)
+    assert await sync_user(db, bank, connection.user_id, Trigger.DAILY) == due
 
 
 async def test_no_day_has_more_than_four_automatic_syncs(
@@ -154,76 +231,169 @@ async def test_no_day_has_more_than_four_automatic_syncs(
     assert len(asked) == 12
 
 
-async def test_the_daily_sync_happens_once_even_if_the_app_is_never_opened(
+async def test_without_visits_there_is_about_one_sync_a_day(
     db: AsyncSession, bank: Any, clock: Any
 ) -> None:
     await make_connection(db)
-    clock.now = datetime(2026, 5, 10, 3, tzinfo=timezone.utc)
     done: list[str] = []
     bank.get_account_balances.side_effect = lambda *_, **__: done.append(
         f"{clock.now:%d %H:%M}"
     )
-    for _ in range(2 * 24 * 4):
+    for _ in range(5 * 24 * 4):
+        # Twice, as if the server had started again in between: it remembers nothing.
+        await sync_every_user(TestSessionLocal, bank)
         await sync_every_user(TestSessionLocal, bank)
         clock.advance(minutes=15)
 
-    # The first one catches up with the day before.
-    assert done == ["10 03:00", "10 08:00", "11 04:00"]
+    assert done == ["10 12:00", "11 12:15", "12 12:30", "13 12:45", "14 13:00"]
 
 
 @pytest.mark.parametrize("trigger", list(Trigger))
-async def test_only_the_button_and_signing_in_count_as_present(
+async def test_only_what_the_user_asks_for_says_so_to_the_bank(
     db: AsyncSession, bank: Any, trigger: Trigger
 ) -> None:
     connection = await make_connection(db)
 
     assert await sync_user(db, bank, connection.user_id, trigger, **PSU)
 
-    sent = bank.get_account_balances.await_args.kwargs
-    is_user = trigger in (Trigger.USER, Trigger.LOGIN)
-    assert sent == (PSU if is_user else dict.fromkeys(PSU))
+    is_user = trigger in (USER, LOGIN, RELOAD)
+    expected = PSU if is_user else dict.fromkeys(PSU)
+    assert bank.get_account_balances.await_args.kwargs == expected
+    sent = bank.get_all_transactions.await_args.kwargs
+    assert {name: sent[name] for name in PSU} == expected
     (logged,) = (await db.scalars(select(BankSyncAttempt))).all()
     assert (logged.is_attended, logged.error) == (is_user, None)
     assert logged.finished_at is not None
 
 
-async def test_signing_in_does_not_spend_the_limit_of_the_day(
-    db: AsyncSession, bank: Any, clock: Any
+@pytest.mark.parametrize(("trigger", "wait"), [(LOGIN, 3), (RELOAD, 16)])
+async def test_what_the_user_asks_for_does_not_spend_the_limit_of_the_day(
+    db: AsyncSession, bank: Any, clock: Any, trigger: Trigger, wait: int
 ) -> None:
     connection = await make_connection(db)
     user_id = connection.user_id
     for _ in range(6):
-        assert await sync_user(db, bank, user_id, Trigger.LOGIN, **PSU)
+        assert await sync_user(db, bank, user_id, trigger, **PSU)
         clock.advance(minutes=2)
-        assert not await sync_user(db, bank, user_id, Trigger.LOGIN, **PSU)
-        clock.advance(minutes=1)
+        assert not await sync_user(db, bank, user_id, trigger, **PSU)
+        clock.advance(minutes=wait - 2)
 
     assert bank.get_account_balances.await_count == 6
-    clock.advance(hours=5)
-    assert await sync_user(db, bank, user_id, Trigger.VISIT)
+    clock.advance(hours=2)
+    assert await sync_user(db, bank, user_id, VISIT)
 
 
-async def test_simultaneous_visits_share_one_sync(bank: Any) -> None:
+async def test_a_reload_only_asks_the_banks_that_are_not_fresh(
+    db: AsyncSession, bank: Any
+) -> None:
+    old = await make_connection(db)
+    fresh = await make_connection(db, old.user_id)
+    now = datetime.now(timezone.utc)
+    for connection, minutes in ((old, 20), (fresh, 10)):
+        logged = attempt(now - timedelta(minutes=minutes))
+        logged.connection_id = connection.id
+        db.add(logged)
+    await db.commit()
+
+    assert await sync_user(db, bank, old.user_id, RELOAD, **PSU)
+
+    attended = select(BankSyncAttempt.connection_id).where(BankSyncAttempt.is_attended)
+    assert (await db.scalars(attended)).all() == [old.id]
+
+
+@pytest.mark.parametrize(
+    "triggers", [(VISIT, VISIT), (VISIT, RELOAD), (RELOAD, RELOAD), (USER, RELOAD)]
+)
+async def test_simultaneous_syncs_share_one_download(
+    bank: Any, triggers: tuple[Trigger, Trigger]
+) -> None:
     """Two tabs, or a reload before the first answer."""
     async with TestSessionLocal() as db:
         connection = await make_connection(db)
 
-    async def visit() -> bool:
+    async def ask(trigger: Trigger) -> bool:
         async with TestSessionLocal() as db:
-            return await sync_user(db, bank, connection.user_id, Trigger.VISIT)
+            return await sync_user(db, bank, connection.user_id, trigger)
 
     # Both have to look at the new data.
-    assert await asyncio.gather(visit(), visit()) == [True, True]
+    assert await asyncio.gather(*map(ask, triggers)) == [True, True]
     bank.get_account_balances.assert_awaited_once()
-    assert not await visit()
+    assert not await ask(triggers[1])
 
 
-async def test_expired_consents_are_not_asked_for(db: AsyncSession, bank: Any) -> None:
+async def until(condition: Callable[[], bool]) -> None:
+    """For what the server does not announce."""
+    while not condition():  # noqa: ASYNC110
+        await asyncio.sleep(0.01)
+
+
+async def test_the_download_ends_although_nobody_waits_for_it(
+    committed: Sessions, bank: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The phone loses the network, or the tab is closed. With a real server."""
+    async with committed() as db:
+        connection = await make_connection(db)
+        token, _ = await create_user_session(db, connection.user_id, label="test")
+        await db.commit()
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def slow(*_: Any, **__: Any) -> list[Any]:
+        asked.set()
+        await answer.wait()
+        return [{"balance_type": "ITAV", "amount": Decimal("77.00")}]
+
+    async def sessions() -> AsyncGenerator[AsyncSession, None]:
+        async with committed() as db:
+            yield db
+
+    bank.get_account_balances.side_effect = slow
+    monkeypatch.setitem(app.dependency_overrides, get_eb_client, lambda: bank)
+    monkeypatch.setitem(app.dependency_overrides, get_db, sessions)
+    monkeypatch.setattr(settings, "banking_auto_sync", True)
+    server = uvicorn.Server(
+        uvicorn.Config(app, port=0, lifespan="off", log_config=None)
+    )
+    running = asyncio.create_task(server.serve())
+    try:
+        async with asyncio.timeout(20):
+            await until(lambda: server.started)
+            port = server.servers[0].sockets[0].getsockname()[1]
+            async with AsyncClient(base_url=f"http://127.0.0.1:{port}") as browser:
+                request = asyncio.create_task(
+                    browser.post(
+                        "/api/v1/banking/sync/reload",
+                        headers={"Authorization": f"Bearer {token}"},
+                    )
+                )
+                await asked.wait()
+                request.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await request
+            await until(lambda: not server.server_state.connections)
+            assert sync.is_syncing(connection.user_id)
+            answer.set()
+            await until(lambda: not sync.is_syncing(connection.user_id))
+    finally:
+        server.should_exit = True
+        await running
+
+    async with committed() as db:
+        (account,) = (await db.scalars(select(BankAccount))).all()
+        (logged,) = (await db.scalars(select(BankSyncAttempt))).all()
+    assert account.balance_amount == Decimal("77.00")
+    assert (logged.is_attended, logged.error) == (True, None)
+    assert logged.finished_at is not None
+
+
+@pytest.mark.parametrize("trigger", [USER, RELOAD])
+async def test_expired_consents_are_not_asked_for(
+    db: AsyncSession, bank: Any, trigger: Trigger
+) -> None:
     connection = await make_connection(db)
     connection.session_valid_until = datetime.now(timezone.utc) - timedelta(days=1)
     await db.commit()
 
-    assert not await sync_user(db, bank, connection.user_id, Trigger.USER)
+    assert not await sync_user(db, bank, connection.user_id, trigger)
     bank.get_account_balances.assert_not_called()
 
 
@@ -291,7 +461,7 @@ async def test_one_failing_user_does_not_stop_the_others(
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-@pytest.mark.parametrize("path", ["automatic", "login"])
+@pytest.mark.parametrize("path", ["automatic", "login", "reload"])
 async def test_automatic_endpoints(
     client: AsyncClient,
     db: AsyncSession,
@@ -314,10 +484,19 @@ async def test_automatic_endpoints(
     assert bank.get_account_balances.await_count == enabled
     if enabled:
         sent = bank.get_account_balances.await_args.kwargs
-        is_login = path == "login"
-        assert sent["psu_user_agent"] == ("browser" if is_login else None)
-        assert bool(sent["psu_ip"]) == is_login
+        is_user = path != "automatic"
+        assert sent["psu_user_agent"] == ("browser" if is_user else None)
+        assert bool(sent["psu_ip"]) == is_user
     assert (await client.post(url)).status_code == 401
+
+
+async def test_a_reload_needs_a_provider(client: AsyncClient, db: AsyncSession) -> None:
+    connection = await make_connection(db)
+    token, _ = await create_user_session(db, connection.user_id, label="test")
+    await db.commit()
+    headers = {"Authorization": f"Bearer {token}"}
+    answer = await client.post("/api/v1/banking/sync/reload", headers=headers)
+    assert answer.status_code == 503
 
 
 @pytest.mark.parametrize("fails", [False, True])
