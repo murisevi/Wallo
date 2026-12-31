@@ -144,6 +144,10 @@ def main():
             (UNITS / name).unlink(missing_ok=True)
         systemctl("daemon-reload")
         return
+    if not (HERE.parents[2] / ".wallo-commit").is_file():
+        raise SystemExit(
+            "Ejecuta primero tools/copia/director/fijar.sh y usa la carpeta fija"
+        )
     config = json.loads(args.ajustes.read_bytes())
     owner = pwd.getpwnam(config["usuario"])
     if owner.pw_uid == 0 or owner.pw_name == ACCOUNT:

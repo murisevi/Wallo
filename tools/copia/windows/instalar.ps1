@@ -66,6 +66,7 @@ try {
     Pop-Location
 }
 
+Set-Clipboard -Value $public
 $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $arguments = '--headless "' + $psExe + '" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $scriptPath + '"'
 $action = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\conhost.exe') -Argument $arguments
@@ -74,5 +75,4 @@ $logon = New-ScheduledTaskTrigger -AtLogOn -User $identity.Name
 $principal = New-ScheduledTaskPrincipal -UserId $identity.Name -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
 Register-ScheduledTask -TaskName $task -TaskPath '\' -Action $action -Trigger @($hourly,$logon) -Principal $principal -Settings $settings -Force | Out-Null
-Set-Clipboard -Value $public
 Write-Host 'Tarea creada. Pega con Ctrl+V la clave publica en el chat. No compartas la privada.'

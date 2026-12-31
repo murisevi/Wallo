@@ -66,6 +66,11 @@ function Receive-WalloCopy {
     $name, $expected = $latest.Split(' ')
     if ($expected -eq $digest) { return }
     $final = Join-Path $folder $name
+    if ((Test-Path -LiteralPath $final -PathType Leaf) -and ((Get-WalloHash $final) -eq $expected)) {
+        Test-WalloZip $final
+        [void](Get-WalloLatest $expected)
+        return
+    }
     $partial = Join-Path $folder 'wallo.zip.parcial'
     if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial }
 

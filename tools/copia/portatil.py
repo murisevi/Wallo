@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import time
 import zipfile
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -457,6 +459,24 @@ def source_copy(source):
     return expected, data
 
 
+def version(migration):
+    marker = ROOT / ".wallo-commit"
+    commit = (
+        marker.read_text().strip()
+        if marker.is_file()
+        else run("git", "-C", ROOT, "rev-parse", "HEAD").decode().strip()
+    )
+    if not any(
+        path.name.startswith(migration + "_")
+        for path in (ROOT / "Backend/alembic/versions").glob("*.py")
+    ):
+        print(
+            "Aviso: la migración de la base no figura en la versión del código",
+            file=sys.stderr,
+        )
+    return commit
+
+
 def prepare(pg, source, work, now):
     expected, data = source_copy(source)
     restore(pg, "limpia", data)
@@ -477,7 +497,7 @@ def prepare(pg, source, work, now):
     manifest = dict(
         expected,
         fecha=now.isoformat(),
-        commit=run("git", "-C", ROOT, "rev-parse", "HEAD").decode().strip(),
+        commit=version(expected["migracion"]),
         sha256={k: digest(v) for k, v in files.items()},
     )
     with zipfile.ZipFile(work / "copia", "x", zipfile.ZIP_DEFLATED) as archive:
@@ -485,6 +505,39 @@ def prepare(pg, source, work, now):
             archive.writestr(name, data)
         archive.writestr("manifiesto.json", json.dumps(manifest, indent=2))
     return manifest
+
+
+def sqlite_totals(db, only_previous=False):
+    query = "SELECT account_id,currency,amount FROM transactions"
+    if only_previous:
+        query += " WHERE id IN (SELECT id FROM previous.transactions)"
+    totals = {}
+    for account, currency, amount in db.execute(query):
+        key = (account, currency)
+        totals[key] = totals.get(key, 0) + Decimal(amount)
+    return totals
+
+
+def totals(manifest):
+    return {
+        (account, currency): Decimal(amount)
+        for account, currency, amount in manifest["sumas"]
+    }
+
+
+def warn_history(previous, work):
+    path, _, manifest = previous
+    old = work / "anterior.sqlite"
+    with zipfile.ZipFile(path) as archive:
+        old.write_bytes(archive.read("wallo.sqlite"))
+    with closing(sqlite3.connect(work / "prueba.sqlite")) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("ATTACH DATABASE ? AS previous", (str(old),))
+        if sqlite_totals(db, True) != totals(manifest):
+            print(
+                "Aviso: cambió la suma de movimientos antiguos por cuenta o moneda",
+                file=sys.stderr,
+            )
 
 
 def verify(pg, archive, work):
@@ -505,6 +558,8 @@ def verify(pg, archive, work):
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         check_sqlite(db, actual["filas"])
+        if sqlite_totals(db) != totals(actual):
+            raise Invalid("Las sumas de SQLite no coinciden con el volcado")
         if movements(db) != files["movimientos.csv"]:
             raise Invalid("El CSV no coincide con SQLite")
     return manifest
@@ -533,10 +588,17 @@ def create(source, directory, accept=False):
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", source):
         raise Invalid("Contenedor incorrecto")
     with locked(directory) as lock:
+        for abandoned in directory.iterdir():
+            if (
+                re.fullmatch(r"\.(?:wallo|primera)-[a-z0-9_]{8}", abandoned.name)
+                and abandoned.is_dir()
+                and not abandoned.is_symlink()
+            ):
+                shutil.rmtree(abandoned)
         now = datetime.now(timezone.utc)
         path = directory / now.strftime("wallo-%Y%m%d-%H%M%S.zip")
         old = list(published(directory, warn=True))
-        with TemporaryDirectory(dir=directory) as tmp:
+        with TemporaryDirectory(dir=directory, prefix=".wallo-") as tmp:
             work = Path(tmp)
             archive = work / "copia"
             with temporary_pg() as pg:
@@ -546,6 +608,7 @@ def create(source, directory, accept=False):
             if old:
                 previous = old[0][2]["filas"]
                 check_decrease(previous, expected["filas"], accept)
+                warn_history(old[0], work)
             # Enlace exclusivo después de fsync. Ni un corte ni una colisión
             # permiten que el lector vea medio archivo o que se pise una copia.
             archive.chmod(0o640)

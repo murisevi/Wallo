@@ -219,6 +219,64 @@ class Backup(unittest.TestCase):
         with self.assertRaises(p.Invalid):
             p.create("wcpr-absent-" + self.pg[:12], self.folder)
 
+    def test_history_and_cleanup(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            abandoned = directory / ".wallo-abcd1234"
+            abandoned.mkdir()
+            (abandoned / "copia").write_bytes(b"partial")
+            (directory / "otra").mkdir()
+            with source() as pg:
+                p.create(pg, directory)
+                p.sql(pg, "wallo", "UPDATE transactions SET amount=0,description=NULL;")
+                with patch("sys.stderr", new_callable=io.StringIO) as log:
+                    p.create(pg, directory)
+                self.assertIn("movimientos antiguos", log.getvalue())
+            self.assertFalse(abandoned.exists())
+            self.assertTrue((directory / "otra").exists())
+
+    def test_sqlite_tamper(self):
+        with TemporaryDirectory() as tmp, p.temporary_pg() as pg:
+            work = Path(tmp)
+            with zipfile.ZipFile(self.good) as z:
+                files = {name: z.read(name) for name in p.FILES}
+                manifest = json.loads(z.read("manifiesto.json"))
+            path = work / "fake.sqlite"
+            path.write_bytes(files["wallo.sqlite"])
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("UPDATE transactions SET amount=printf('%.2f',amount*10)")
+                db.execute("UPDATE users SET name='Otro'")
+                db.commit()
+                files["movimientos.csv"] = p.movements(db)
+            files["wallo.sqlite"] = path.read_bytes()
+            manifest["sha256"] = {k: p.digest(data) for k, data in files.items()}
+            with zipfile.ZipFile(work / "fake", "w") as z:
+                for k, data in files.items():
+                    z.writestr(k, data)
+                z.writestr("manifiesto.json", json.dumps(manifest))
+            with self.assertRaisesRegex(p.Invalid, "sumas de SQLite"):
+                p.verify(pg, work / "fake", work)
+
+    def test_release(self):
+        with TemporaryDirectory() as tmp:
+            commit = p.run("git", "rev-parse", "HEAD").decode().strip()
+            for _ in range(2):
+                result = subprocess.run(
+                    ["bash", "tools/copia/director/fijar.sh", commit],
+                    env=dict(os.environ, HOME=tmp),
+                    check=True,
+                    capture_output=True,
+                )
+            folder = Path(result.stdout.decode().strip())
+            with (
+                patch.object(p, "ROOT", folder),
+                patch("sys.stderr", new_callable=io.StringIO) as log,
+            ):
+                self.assertEqual(p.version("001"), commit)
+                self.assertFalse(log.getvalue())
+                self.assertEqual(p.version("inexistente"), commit)
+                self.assertIn("migración", log.getvalue())
+
     def test_empty(self):
         with source() as pg, TemporaryDirectory() as tmp:
             for table in ("transactions", "bank_accounts", "users"):

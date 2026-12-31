@@ -53,6 +53,21 @@ class Pickup(unittest.TestCase):
             archive.writestr("manifiesto.json", json.dumps({"sha256": hashes}))
         return path.name, hashlib.sha256(path.read_bytes()).hexdigest()
 
+    def test_newer_local(self):
+        name, checksum = self.local(1)
+        self.local(2)
+        self.ssh.write_text(f"#!/bin/sh\necho {name} {checksum}\n")
+        for _ in range(3):
+            result = self.invoke()
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(list(self.folder.iterdir())), 2)
+
+    def test_clipboard(self):
+        body = Path(__file__).with_name("instalar.ps1").read_text()
+        self.assertLess(
+            body.index("Set-Clipboard"), body.index("New-ScheduledTaskAction")
+        )
+
     def test_log(self):
         self.assertNotEqual(self.invoke().returncode, 0)
         self.assertRegex(

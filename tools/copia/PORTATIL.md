@@ -27,7 +27,8 @@ sin red externa, con datos en tmpfs y sin registros de Docker. La máquina ha
 de disponer de memoria para ambos juegos de datos (512 MiB de tmpfs en total)
 y para los archivos en memoria. Si el creador muere abruptamente, el contenedor
 tiene un límite de diez minutos. Los directorios temporales abandonados solo
-pueden contener datos ya depurados, igualmente privados.
+pueden contener datos ya depurados, igualmente privados. El siguiente creador
+los retira bajo bloqueo antes de volver a empezar.
 
 El ZIP incluye instrucciones, un volcado para PostgreSQL 16, SQLite y CSV.
 La verificación restaura en una base vacía, compara tablas y sumas por cuenta
@@ -46,6 +47,15 @@ contenga las dependencias del backend. Aplica las migraciones del árbol
 actual en un contenedor nuevo, sin red exterior ni base del equipo.
 
 ## Recogida automática
+
+Antes de instalar, desde el repositorio ejecutar
+`bash tools/copia/director/fijar.sh "$SHA_DESPLEGADO"` con el commit completo
+de la versión desplegada. Ejecutar los pasos siguientes desde el directorio
+que devuelve. Repetir la instalación al actualizar el despliegue. La tarea
+usará esa versión fija aunque cambie la rama del repositorio. Investigar los
+avisos si falta la migración en el código o cambian las sumas por cuenta y
+moneda de los movimientos que ya existían en el ZIP anterior. El verificador
+también compara las sumas exactas de SQLite con PostgreSQL.
 
 El director prepara un único instalador privado con los ajustes del servidor.
 En el servidor se instala la clave pública que devuelve el portátil. La cuenta
