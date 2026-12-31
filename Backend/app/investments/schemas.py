@@ -96,6 +96,8 @@ class PerformancePoint(BaseModel):
 class BrokerCheck(BaseModel):
     """Wallo's return against the one IBKR reports for the same dates."""
 
+    period_from: date
+    period_to: date
     computed: float
     reported: float
     difference: float
