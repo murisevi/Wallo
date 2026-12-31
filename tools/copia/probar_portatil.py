@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tools.copia import portatil as p
+from tools.copia.servidor.entregar import read_zip
 
 SEED = """
 INSERT INTO users (email,name,hashed_password) VALUES ('prueba','María','CANARIO-password');
@@ -226,14 +227,91 @@ class Backup(unittest.TestCase):
             abandoned.mkdir()
             (abandoned / "copia").write_bytes(b"partial")
             (directory / "otra").mkdir()
-            with source() as pg:
-                p.create(pg, directory)
-                p.sql(pg, "wallo", "UPDATE transactions SET amount=0,description=NULL;")
-                with patch("sys.stderr", new_callable=io.StringIO) as log:
-                    p.create(pg, directory)
-                self.assertIn("movimientos antiguos", log.getvalue())
+            p.create(self.pg, directory)
             self.assertFalse(abandoned.exists())
             self.assertTrue((directory / "otra").exists())
+
+    def test_changed_fields(self):
+        cases = {
+            "SELECT 1": False,
+            "UPDATE categories SET name='Otra'": False,
+            "UPDATE transactions SET category_id='otra'": False,
+            "UPDATE transactions SET amount='0.00'": True,
+            "UPDATE transactions SET date='2000-01-01'": True,
+            "UPDATE transactions SET description=NULL": True,
+            "UPDATE transactions SET creditor_name='Otro'": True,
+            "UPDATE transactions SET account_id='otra'": True,
+            # Los mismos recuentos y sumas, pero son otros movimientos.
+            "UPDATE transactions SET id='x'||id": True,
+        }
+        good = read_zip(self.good)[2]
+        marked = dict(good, historial_cambiado=True)
+        copies = [(self.good, "", marked), (self.good, "", good)]
+        with zipfile.ZipFile(self.good) as z:
+            data = z.read("wallo.sqlite")
+        with patch("sys.stderr", new_callable=io.StringIO) as log:
+            for statement, expected in cases.items():
+                with self.subTest(statement), TemporaryDirectory() as tmp:
+                    path = Path(tmp) / "wallo.sqlite"
+                    path.write_bytes(data)
+                    with closing(sqlite3.connect(path)) as db:
+                        db.execute(statement)
+                        db.commit()
+                    changed = p.changed_history(copies, Path(tmp))
+                    self.assertEqual(changed, expected)
+                    self.assertEqual("ya cerrados" in log.getvalue(), expected)
+                    log.seek(0)
+                    log.truncate()
+            # Sin ninguna buena no hay con qué desmentir la marca.
+            self.assertTrue(p.changed_history(copies[:1], self.folder))
+
+    def test_changed_history(self):
+        def create(*args):
+            with patch("sys.stderr", new_callable=io.StringIO) as log:
+                path = p.create(pg, directory, *args)
+            marked = read_zip(path)[2]["historial_cambiado"]
+            return path, marked, log.getvalue().count("ya cerrados")
+
+        with source() as pg, TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            p.sql(
+                pg,
+                "wallo",
+                "UPDATE transactions SET status='PDNG' WHERE amount>0;",
+            )
+            first, *result = create()
+            self.assertEqual(result, [False, 0])
+            # Un pago pendiente que se liquida con otro importe y otra fecha.
+            p.sql(
+                pg,
+                "wallo",
+                """UPDATE transactions SET status='BOOK',amount=11.05,
+                date=date+1,description='Liquidado' WHERE status='PDNG';""",
+            )
+            settled, *result = create()
+            self.assertEqual(result, [False, 0])
+            first.unlink()
+            good = directory / "wallo-20250101-073000.zip"
+            settled.rename(good)
+            # Sin tocar los importes, también es un daño.
+            p.sql(pg, "wallo", "UPDATE transactions SET description=NULL;")
+            changed, *result = create()
+            self.assertEqual(result, [True, 1])
+            data = changed.read_bytes()
+            changed.unlink()
+            damaged = [directory / f"wallo-2025010{i}-073000.zip" for i in range(2, 9)]
+            for path in damaged:
+                path.write_bytes(data)
+            # Una semana después sigue avisando y conserva la última buena.
+            _, *result = create()
+            self.assertEqual(result, [True, 1])
+            self.assertTrue(good.exists())
+            self.assertFalse(damaged[0].exists())
+            self.assertEqual(len(list(directory.iterdir())), 8)
+            # Quien lo revisa puede darlo por bueno. Después ya no avisa.
+            self.assertEqual(create(True)[1:], (False, 1))
+            self.assertFalse(good.exists())
+            self.assertEqual(create()[1:], (False, 0))
 
     def test_sqlite_tamper(self):
         with TemporaryDirectory() as tmp, p.temporary_pg() as pg:

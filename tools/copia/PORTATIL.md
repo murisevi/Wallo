@@ -51,10 +51,10 @@ actual en un contenedor nuevo, sin red exterior ni base del equipo.
 Antes de instalar, desde el repositorio ejecutar
 `bash tools/copia/director/fijar.sh "$SHA_DESPLEGADO"` con el commit completo
 de la versión desplegada. Ejecutar los pasos siguientes desde el directorio
-que devuelve. Repetir la instalación al actualizar el despliegue. La tarea
-usará esa versión fija aunque cambie la rama del repositorio. Investigar los
-avisos si falta la migración en el código o cambian las sumas por cuenta y
-moneda de los movimientos que ya existían en el ZIP anterior. El verificador
+que devuelve. Repetir ambas cosas, fijar e instalar, tras cada despliegue con
+migración. Si no, el manifiesto apunta a un código que no sabe restaurar esa
+base. La tarea usará esa versión fija aunque cambie la rama del repositorio.
+Investigar los avisos de migración que no figura en el código. El verificador
 también compara las sumas exactas de SQLite con PostgreSQL.
 
 El director prepara un único instalador privado con los ajustes del servidor.
@@ -110,6 +110,25 @@ El servidor SSH, sus claves efímeras y el cliente de prueba viven en el
 contenedor. En el portátil falta comprobar OpenSSH, el puerto 22, la tarea
 sin privilegios ni ventana, batería, suspensión, corte de conexión, reintento,
 acuse y apertura en Excel. El ensayo del contenedor no ejecuta PowerShell.
+
+## Aviso de historial cambiado
+
+Wallo no cambia nunca la cuenta, el importe, la moneda, la fecha, el estado ni
+los textos de un movimiento en estado final (`BOOK`, `RJCT` o `CNCL`). Si alguno
+falta o es distinto, la copia se publica con un aviso y con `historial_cambiado`
+en su manifiesto. Los pagos pendientes no cuentan, porque se liquidan con otro
+importe. Las copias siguientes se comparan con la última sin marcar. Por eso el
+aviso se repite cada día y esa última copia buena no se borra del servidor,
+aunque haya ya siete posteriores. Si el cambio es legítimo, repetir la creación
+con `--aceptar-menos`. La copia nueva pasa a ser la referencia.
+
+La revisión semanal mira los últimos ocho días del diario. Una copia buena no
+deja ninguna de estas líneas.
+
+```sh
+journalctl -u wallo-copia.service --since '-8 days' --no-pager \
+  | grep -E 'Aviso|Bajada|Falló|Revis|Failed'
+```
 
 ## Revisión de migraciones y fallos
 

@@ -479,7 +479,7 @@ def version(migration):
     return commit
 
 
-def prepare(pg, source, work, now):
+def prepare(pg, source, work, now, old, accept):
     expected, data = source_copy(source)
     restore(pg, "limpia", data)
     columns = schema(pg, "limpia")
@@ -500,6 +500,8 @@ def prepare(pg, source, work, now):
         expected,
         fecha=now.isoformat(),
         commit=version(expected["migracion"]),
+        # Sigue avisando si se acepta, pero entonces esta pasa a ser la buena.
+        historial_cambiado=changed_history(old, work) and not accept,
         sha256={k: digest(v) for k, v in files.items()},
     )
     with zipfile.ZipFile(work / "copia", "x", zipfile.ZIP_DEFLATED) as archive:
@@ -509,12 +511,11 @@ def prepare(pg, source, work, now):
     return manifest
 
 
-def sqlite_totals(db, only_previous=False):
-    query = "SELECT account_id,currency,amount FROM transactions"
-    if only_previous:
-        query += " WHERE id IN (SELECT id FROM previous.transactions)"
+def sqlite_totals(db):
     totals = {}
-    for account, currency, amount in db.execute(query):
+    for account, currency, amount in db.execute(
+        "SELECT account_id,currency,amount FROM transactions"
+    ):
         key = (account, currency)
         totals[key] = totals.get(key, 0) + Decimal(amount)
     return totals
@@ -527,19 +528,53 @@ def totals(manifest):
     }
 
 
-def warn_history(previous, work):
-    path, _, manifest = previous
-    old = work / "anterior.sqlite"
-    with zipfile.ZipFile(path) as archive:
-        old.write_bytes(archive.read("wallo.sqlite"))
-    with closing(sqlite3.connect(work / "prueba.sqlite")) as db:
+def last_good(copies):
+    return next((c for c in copies if not c[2].get("historial_cambiado")), None)
+
+
+def changed_history(old, work):
+    """Compara con la última copia sin marcar, no con la de ayer.
+
+    Así el aviso se repite en cada copia hasta que alguien lo resuelva. Wallo no
+    cambia nunca estos datos de un movimiento en estado final. Los demás, como los
+    pagos pendientes, sí se liquidan con otro importe, fecha o texto.
+    """
+    if not old:
+        return False
+    good = last_good(old)
+    if good is None:
+        print("Aviso: no queda ninguna copia buena con que comparar", file=sys.stderr)
+        return True
+    path = work / "anterior.sqlite"
+    with zipfile.ZipFile(good[0]) as archive:
+        path.write_bytes(archive.read("wallo.sqlite"))
+    fields = [
+        "account_id",
+        "amount",
+        "currency",
+        "date",
+        "status",
+        "description",
+        "creditor_name",
+        "debtor_name",
+    ]
+    new, before = (", ".join(f"{t}.{f}" for f in fields) for t in ("new", "before"))
+    with closing(sqlite3.connect(work / "wallo.sqlite")) as db:
         db.execute("PRAGMA trusted_schema=OFF")
-        db.execute("ATTACH DATABASE ? AS previous", (str(old),))
-        if sqlite_totals(db, True) != totals(manifest):
-            print(
-                "Aviso: cambió la suma de movimientos antiguos por cuenta o moneda",
-                file=sys.stderr,
-            )
+        db.execute("ATTACH DATABASE ? AS previous", (str(path),))
+        count = db.execute(
+            f"""SELECT count(*) FROM previous.transactions before
+            LEFT JOIN transactions new USING (id)
+            WHERE before.status IN ('BOOK','RJCT','CNCL')
+              AND ({new}) IS NOT ({before})"""
+        ).fetchone()[0]
+    if count:
+        print(
+            f"Aviso: {count} movimientos ya cerrados faltan o no son como en "
+            f"{good[0].name}",
+            file=sys.stderr,
+        )
+    return count > 0
 
 
 def verify(pg, archive, work):
@@ -604,13 +639,12 @@ def create(source, directory, accept=False):
             work = Path(tmp)
             archive = work / "copia"
             with temporary_pg() as pg:
-                expected = prepare(pg, source, work, now)
+                expected = prepare(pg, source, work, now, old, accept)
                 if verify(pg, archive, work) != expected:
                     raise Invalid("Cambió el manifiesto")
             if old:
                 previous = old[0][2]["filas"]
                 check_decrease(previous, expected["filas"], accept)
-                warn_history(old[0], work)
             # Enlace exclusivo después de fsync. Ni un corte ni una colisión
             # permiten que el lector vea medio archivo o que se pise una copia.
             archive.chmod(0o640)
@@ -618,8 +652,10 @@ def create(source, directory, accept=False):
                 os.fsync(stream.fileno())
             os.link(archive, path)
             os.fsync(lock)
-            for expired, _, _ in old[6:]:
-                expired.unlink()
+            for expired in old[6:]:
+                # Las copias marcadas nunca expulsan a la última buena.
+                if not expected["historial_cambiado"] or expired is not last_good(old):
+                    expired[0].unlink()
         return path
 
 
@@ -629,7 +665,11 @@ def main():
     create_cmd = sub.add_parser("crear")
     create_cmd.add_argument("--contenedor", required=True)
     create_cmd.add_argument("--destino", type=Path, required=True)
-    create_cmd.add_argument("--aceptar-menos", action="store_true")
+    create_cmd.add_argument(
+        "--aceptar-menos",
+        action="store_true",
+        help="dar por buenos, tras revisarlos, una bajada o un cambio del historial",
+    )
     sub.add_parser("comprobar").add_argument("archivo", type=Path)
     args = parser.parse_args()
     os.umask(0o077)
