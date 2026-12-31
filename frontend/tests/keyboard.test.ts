@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { keyboardOver } from '@/lib/keyboard';
+import { keyboardOver, raisedBy } from '@/lib/keyboard';
 
 it('says what the keyboard hides and what is left in sight', () => {
   assert.deepEqual(keyboardOver(844, { height: 508, offsetTop: 0, scale: 1 }), { hidden: 336, visible: 508 });
@@ -15,4 +15,11 @@ it('does not take for a keyboard a bar of the browser or a page that is zoomed i
   assert.equal(keyboardOver(844, { height: 844, offsetTop: 0, scale: 1 }), null);
   assert.equal(keyboardOver(844, { height: 760, offsetTop: 0, scale: 1 }), null);
   assert.equal(keyboardOver(844, { height: 422, offsetTop: 100, scale: 2 }), null);
+});
+
+it('says how much iOS has raised what is fixed, but not because of the zoom', () => {
+  assert.equal(raisedBy({ offsetTop: 0, scale: 1 }), 0);
+  assert.equal(raisedBy({ offsetTop: 67.99, scale: 1 }), 68);
+  assert.equal(raisedBy({ offsetTop: -12, scale: 1 }), 0);
+  assert.equal(raisedBy({ offsetTop: 100, scale: 2 }), 0);
 });

@@ -40,7 +40,10 @@ const ANSWERS = {
   '/dashboard/': {
     ...MONEY, total_balance: '1', available_balance: '1', net_worth: '1', reserved_for_goals: '0',
     savings: [], recent_transactions: [], upcoming_charges: [],
-    accounts: [{ id: 'a', bank_name: 'Demo', currency: 'EUR', balance: '1', iban: null }],
+    accounts: [{
+      id: 'a', bank_name: 'Caja Rural de Ahorros y Monte de Piedad de las Islas', currency: 'EUR',
+      balance: '-1234567.89', iban: null,
+    }],
   },
   '/budgets/': {
     ...MONEY, month: 1, year: 2026, total_limit: '1200.00', total_spent: '480.00', percentage: 40,
@@ -53,6 +56,14 @@ const ANSWERS = {
   '/goals/': {
     goals: [], total_saved: '0', total_target: '0', total_balance: '1', reserved_for_goals: '0',
     available_to_reserve: '1', active_count: 0, completed_count: 0,
+  },
+  '/recurring-charges/': {
+    items: [],
+    summary: {
+      ...MONEY, monthly_expenses: '0', monthly_income: '0', monthly_net: '0', annual_expenses: '0',
+      annual_income: '0', remaining_this_month_expenses: '0', remaining_this_month_income: '0',
+      active_count: 0, suggested_count: 0, overdue_count: 0,
+    },
   },
   '/investments/connection': null,
   '/investments/sync/automatic': null,
