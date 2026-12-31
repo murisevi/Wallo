@@ -27,8 +27,12 @@ class CategorySpending(BaseModel):
 
 
 class SpendingByCategoryResponse(BaseModel):
+    # What is in the categories, minus the refunds without one. What was given back is
+    # already taken off, so a category and the total may be negative.
     total_spending: Decimal
     categories: list[CategorySpending]
+    # What was given back without knowing which charge it is of.
+    unassigned_refunds: Decimal
 
 
 class TimeDataPoint(BaseModel):

@@ -126,18 +126,20 @@ class Category(Base):
         return self._entry is not None and self._entry.is_one_off
 
 
-def _is_system_one_of(names: Collection[str]) -> ColumnElement[bool]:
+def _is_system_one_of(
+    names: Collection[str], category: type[Category] = Category
+) -> ColumnElement[bool]:
     """False, and not NULL, for a movement without a category."""
     return and_(
-        Category.user_id.is_(None),
-        Category.is_custom.is_(False),
-        func.coalesce(Category.name, "").in_(names),
+        category.user_id.is_(None),
+        category.is_custom.is_(False),
+        func.coalesce(category.name, "").in_(names),
     )
 
 
-def is_special() -> ColumnElement[bool]:
+def is_special(category: type[Category] = Category) -> ColumnElement[bool]:
     """The same as ``Category.is_special``, for a query."""
-    return _is_system_one_of(NON_SPENDING_CATEGORIES)
+    return _is_system_one_of(NON_SPENDING_CATEGORIES, category)
 
 
 def is_refunds() -> ColumnElement[bool]:

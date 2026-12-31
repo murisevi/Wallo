@@ -25,7 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.accounting import classify
+from app.accounting import Kind, classify
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category
 from app.core.csv_utils import sanitize_csv_cell
@@ -64,6 +64,19 @@ _IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date
 
 UNCATEGORIZED_LABEL = "Sin categoría"
 UNCATEGORIZED_COLOR = "#9CA3AF"
+UNASSIGNED_LABEL = "Devoluciones sin asignar"
+
+# What each movement counts as, for the CSV.
+KIND_LABELS: dict[Kind, str] = {
+    "cancelled": "Cancelado",
+    "nothing": "Sin efecto",
+    "transfer": "Traspaso",
+    "returned": "Devuelto",
+    "investment": "Inversión",
+    "refund": "Devolución",
+    "income": "Ingreso",
+    "expense": "Gasto",
+}
 
 MONTH_ABBR_ES = [
     "ENE", "FEB", "MAR", "ABR", "MAY", "JUN",
@@ -192,9 +205,10 @@ class _BucketTotal:
 
     bucket: int
     category: Category | None
+    is_unassigned: bool  # Refunds of an unknown charge
     account_id: uuid.UUID
     income: Decimal | None  # In euros, like the expenses
-    expenses: Decimal | None
+    expenses: Decimal | None  # Without what was given back
     settled: Decimal | None  # Net amount up to today, in the currency of the account
     first_income: date | None
     first_expense: date | None
@@ -222,24 +236,27 @@ async def _load_totals(
         *((day < limit, literal(index)) for index, limit in enumerate(limits)),
         else_=len(limits),
     ).label("bucket")
-    is_income, is_expense = (
-        counted.c.kind == kind for kind in ("income", "expense")
-    )
+    is_income = counted.c.kind == "income"
+    is_expense = counted.c.kind.in_(("expense", "refund"))
+    has_happened = and_(day <= date.today(), counted.c.kind != "cancelled")
     stmt = (
         select(
             bucket,
             Category,
+            counted.c.is_unassigned,
             counted.c.account_id,
             func.sum(case((is_income, euros))),
             func.sum(case((is_expense, -euros))),
             # The balance needs all of them, also the transfers.
-            func.sum(case((day <= date.today(), counted.c.amount))),
+            func.sum(case((has_happened, counted.c.amount))),
             func.min(case((is_income, day))),
             func.min(case((is_expense, day))),
         )
         .select_from(counted)
         .outerjoin(Category, Category.id == counted.c.category_id)
-        .group_by("bucket", Category.id, counted.c.account_id)
+        .group_by(
+            "bucket", Category.id, counted.c.is_unassigned, counted.c.account_id
+        )
     )
     return [_BucketTotal(*row) for row in (await db.execute(stmt)).all()]
 
@@ -270,17 +287,19 @@ def _sum_by(
     return totals
 
 
-def _category_shares(
-    totals: dict[Category | None, Decimal], total: Decimal
-) -> list[CategorySpending]:
-    """Largest first, with the percentage of the total each one represents."""
+def _category_shares(totals: dict[Category | None, Decimal]) -> list[CategorySpending]:
+    """Largest first, with the percentage that each one represents.
+
+    What is negative has no part in it, so that the others add up to 100.
+    """
+    total = sum((amount for amount in totals.values() if amount > 0), Decimal(0))
     return [
         CategorySpending(
             category_id=category.id if category else None,
             name=category.name if category else UNCATEGORIZED_LABEL,
             display_name=_label(category),
             amount=amount,
-            percentage=round(float(amount / total * 100) if total else 0.0, 1),
+            percentage=round(float(amount / total * 100) if amount > 0 else 0.0, 1),
             color=_color(category),
         )
         for category, amount in sorted(
@@ -300,11 +319,20 @@ def _build_spending(
     totals = _sum_by(
         (row.category, row.expenses, row.first_expense)
         for row in rows
-        if row.bucket < bucket_count
+        if row.bucket < bucket_count and not row.is_unassigned
     )
-    total = sum(totals.values(), Decimal(0))
+    unassigned = -sum(
+        (
+            row.expenses
+            for row in rows
+            if row.bucket < bucket_count and row.is_unassigned and row.expenses
+        ),
+        Decimal(0),
+    )
     return SpendingByCategoryResponse(
-        total_spending=total, categories=_category_shares(totals, total)
+        total_spending=sum(totals.values(), Decimal(0)) - unassigned,
+        categories=_category_shares(totals),
+        unassigned_refunds=unassigned,
     )
 
 
@@ -320,7 +348,7 @@ def _build_income(
     return IncomeByCategoryResponse(
         period=f"{start.isoformat()} — {end.isoformat()}",
         total_income=total,
-        categories=_category_shares(totals, total),
+        categories=_category_shares(totals),
     )
 
 
@@ -618,6 +646,7 @@ async def _load_cashflow(
         Category.id,
         -counted.c.euros,
         counted.c.kind == "expense",
+        and_(counted.c.kind == "refund", ~counted.c.is_unassigned),
         and_(is_investment, counted.c.amount < 0),
     )
     income = _sum_by(
@@ -626,7 +655,12 @@ async def _load_cashflow(
         for name, total, first in income_rows
         if name is not None
     )
-    expenses = _sum_by(expense_rows)
+    # The diagram cannot draw what is not positive. The page says how much is missing.
+    expenses = {
+        category: total
+        for category, total in _sum_by(expense_rows).items()
+        if total > 0
+    }
     return (income, expenses) if income and expenses else ({}, {})
 
 
@@ -708,9 +742,13 @@ async def export_transactions_csv(
     period: PeriodEnum,
     ref_date: date | None,
 ) -> io.StringIO:
-    """Generate CSV content for all transactions in the period."""
+    """Generate CSV content for all transactions in the period.
+
+    Its categories and its last column add up to the same as the reports.
+    """
     start, end = _get_date_range(period, ref_date)
-    stmt = _in_period(
+    counted = classify(user_id, *_between(start, end))
+    stmt = (
         select(
             Transaction.date,
             Transaction.description,
@@ -718,14 +756,18 @@ async def export_transactions_csv(
             Transaction.debtor_name,
             Category,
             BankAccount.iban,
-            Transaction.amount,
+            counted.c.amount,
             Transaction.currency,
-            _IN_EUROS,
-        ).select_from(Transaction),
-        user_id,
-        start,
-        end,
-    ).order_by(Transaction.date.asc())
+            counted.c.euros,
+            counted.c.kind,
+            counted.c.is_unassigned,
+        )
+        .select_from(counted)
+        .join(Transaction, Transaction.id == counted.c.id)
+        .join(BankAccount, BankAccount.id == counted.c.account_id)
+        .outerjoin(Category, Category.id == counted.c.category_id)
+        .order_by(Transaction.date.asc())
+    )
     rows = (await db.execute(stmt)).all()
 
     output = io.StringIO()
@@ -740,20 +782,35 @@ async def export_transactions_csv(
             "Importe",
             "Moneda",
             "Importe (EUR)",
+            "Cuenta como",
         ]
     )
 
-    for row in rows:
-        day, description, creditor, debtor, category, iban, amount, currency, eur = row
+    for (
+        day,
+        description,
+        creditor,
+        debtor,
+        category,
+        iban,
+        amount,
+        currency,
+        eur,
+        kind,
+        is_unassigned,
+    ) in rows:
         writer.writerow(
             [
                 day.isoformat(),
                 sanitize_csv_cell(description or creditor or debtor or "—"),
-                sanitize_csv_cell(_label(category)),
+                sanitize_csv_cell(
+                    UNASSIGNED_LABEL if is_unassigned else _label(category)
+                ),
                 sanitize_csv_cell(iban or "—"),
                 str(amount),
                 sanitize_csv_cell(currency),
                 "" if eur is None else str(eur),
+                KIND_LABELS[kind],
             ]
         )
 

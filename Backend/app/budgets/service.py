@@ -56,6 +56,10 @@ def _classify_period(user_id: uuid.UUID, start: date, end: date) -> Subquery:
     return classify(user_id, Transaction.date >= start, Transaction.date <= end)
 
 
+# What was given back is taken off, so a category may be negative.
+_SPENDING = ("expense", "refund")
+
+
 class _CategorySpending(NamedTuple):
     month: Decimal = Decimal("0")
     through_cutoff: Decimal = Decimal("0")
@@ -69,12 +73,11 @@ async def _amount_spent_by_category(
     year: int,
     cutoff: date | None = None,
 ) -> dict[uuid.UUID, _CategorySpending]:
-    """Sum DBIT transactions of the month for each given category, in one query.
+    """What was spent in the month in each given category, in one query.
 
-    Transactions from disconnected bank connections and transfers between accounts of
-    the user are excluded. Matches on the category_id of each movement. Categories
-    without spending are missing from the result. Track the comparable part of the month
-    separately so future debits never affect the pace comparison.
+    The same as in the reports: see ``app.accounting``. Categories without spending are
+    missing from the result. Track the comparable part of the month separately so future
+    debits never affect the pace comparison.
     """
     if not category_ids:
         return {}
@@ -90,7 +93,7 @@ async def _amount_spent_by_category(
         )
         .where(
             or_(
-                counted.c.kind == "expense",
+                counted.c.kind.in_(_SPENDING),
                 # They have no budget now, but there may be an old one.
                 and_(counted.c.kind == "investment", counted.c.amount < 0),
             ),
@@ -130,7 +133,7 @@ async def _total_spent_for_period(
     Investments and transfers between accounts of the user are not spending.
     """
     counted = _classify_period(user_id, date_from, date_to)
-    stmt = select(func.sum(-counted.c.euros)).where(counted.c.kind == "expense")
+    stmt = select(func.sum(-counted.c.euros)).where(counted.c.kind.in_(_SPENDING))
     if category_ids is not None:
         stmt = stmt.where(counted.c.category_id.in_(category_ids))
     result = await db.execute(stmt)
@@ -143,9 +146,12 @@ def _build_comparison_message(
     last_spent: Decimal,
 ) -> str:
     """Compare equal periods, or project this month's spending if no baseline."""
-    if last_spent == Decimal("0"):
+    # Less than a euro may only be the exchange rate of a refund.
+    if total_spent <= -1:
+        return "Este mes te han devuelto más de lo que has gastado."
+    if last_spent <= 0:
         days_in_month = calendar.monthrange(today.year, today.month)[1]
-        projected = total_spent / today.day * days_in_month
+        projected = max(total_spent, Decimal(0)) / today.day * days_in_month
         return (
             f"A este ritmo proyectarás gastar {projected:,.2f} € este mes "
             f"({today.day}/{days_in_month} días transcurridos)."
@@ -207,7 +213,7 @@ async def get_monthly_summary(
             comparable_ids,
         )
         # Without a baseline the projection uses all days through today.
-        cutoff = today.replace(day=day) if last_spent else today
+        cutoff = today.replace(day=day) if last_spent > 0 else today
 
     spent_by_category = await _amount_spent_by_category(
         db, user_id, [budget.category_id for budget, _ in rows], month, year, cutoff
