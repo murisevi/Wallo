@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
+from typing import Literal
 
 import pytest
 from fastapi import HTTPException
@@ -15,6 +16,7 @@ from app.goals.schemas import ContributionCreate, GoalCreate, GoalUpdate
 from app.goals.service import (
     add_contribution,
     create_goal,
+    get_goal,
     list_contributions,
     update_goal,
 )
@@ -336,3 +338,36 @@ async def test_completed_and_cancelled_goals_do_not_count_as_active_reserves():
         )
 
     assert updated.current_amount == Decimal("100")
+
+
+@pytest.mark.parametrize("inactive", ["cancelled", "completed"])
+async def test_reactivating_a_goal_respects_other_reserves(
+    inactive: Literal["cancelled", "completed"],
+) -> None:
+    from tests.conftest import TestSessionLocal
+
+    async with TestSessionLocal() as db:
+        user = await _seed_user(db)
+        await _seed_account(db, user, balance=Decimal(100))
+        data = GoalCreate(name="Viaje", target_amount=Decimal(200))
+        goal = await create_goal(db, user, data)
+        other = await create_goal(db, user, data)
+        await add_contribution(
+            db, goal.id, user, ContributionCreate(amount=Decimal(80))
+        )
+        await update_goal(db, goal.id, user, GoalUpdate(status=inactive))
+        await add_contribution(
+            db, other.id, user, ContributionCreate(amount=Decimal(21))
+        )
+
+        with pytest.raises(HTTPException) as error:
+            await update_goal(db, goal.id, user, GoalUpdate(status="active"))
+        assert error.value.status_code == 400
+        assert (await get_goal(db, goal.id, user)).status == inactive
+
+        await add_contribution(
+            db, other.id, user, ContributionCreate(amount=Decimal(-1))
+        )
+        active = await update_goal(db, goal.id, user, GoalUpdate(status="active"))
+        assert active.current_amount == 80
+        assert active.status == "active"
