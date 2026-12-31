@@ -693,6 +693,14 @@ it('keeps cancelled and returned movements read-only and stops refund edits whil
     }
 
     assert.ok(findButton(rows[2], 'Devolución'));
+    await act(async () => (rows[2] as HTMLElement).click());
+    await h.flush();
+    const refundDetail = h.document.querySelector('tbody tr td[colspan]')!;
+    const changeBtn = findButton(refundDetail as unknown as ParentNode, 'Cambiar categoría');
+    assert.ok(changeBtn.className.includes('bg-[#f3f4f3]'));
+    assert.ok(!changeBtn.className.includes('bg-[#0060ad]'));
+    assert.ok(!refundDetail.textContent?.includes('Elegir categoría'));
+
     await act(async () => findButton(h.document, 'Banco Danés').click());
     await h.flush();
     assert.ok(rows[2].textContent?.includes('Devolución'));

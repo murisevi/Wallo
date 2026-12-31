@@ -188,6 +188,7 @@ function TableRow({
   const transfer = activeTransfer(txn);
   // Neither does what was sent back or cancelled. A refund uses the one of its charge.
   const refund = activeRefund(txn);
+  const effectiveCategory = refund ? refund.category : txn.category;
   const isMarked = txn.is_cancelled || refund !== null;
   const canEdit = !transfer && usesCategory(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
@@ -408,17 +409,19 @@ function TableRow({
                         disabled={updating}
                         onClick={() => onEdit(txn)}
                         className={
-                          txn.category
+                          effectiveCategory
                             ? 'rounded-lg bg-[#f3f4f3] px-4 py-2 text-xs font-bold text-[#303333] outline-none transition-colors hover:bg-[#edeeed] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60'
                             : 'rounded-lg bg-[#0060ad] px-4 py-2 text-xs font-bold text-white outline-none transition-all hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60'
                         }
                       >
-                        {txn.category ? 'Cambiar categoría' : 'Elegir categoría'}
+                        {effectiveCategory ? 'Cambiar categoría' : 'Elegir categoría'}
                       </button>
-                      {txn.category ? (
-                        <span className="text-xs text-[#5d605f] md:hidden">
-                          {categoryLabel(txn.category)}
-                        </span>
+                      {effectiveCategory ? (
+                        !refund && (
+                          <span className="text-xs text-[#5d605f] md:hidden">
+                            {categoryLabel(effectiveCategory)}
+                          </span>
+                        )
                       ) : txn.suggested_category ? (
                         <span className="text-xs text-[#5d605f]">
                           Sugerida: {categoryLabel(txn.suggested_category)}
