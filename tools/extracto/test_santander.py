@@ -12,7 +12,13 @@ import unittest
 from decimal import Decimal
 from pathlib import Path
 
-from Backend.app.banking.statement import StatementError, read_statement
+from Backend.app.banking.statement import (
+    DoubtError,
+    MeasurementError,
+    ReviewRequired,
+    StatementError,
+    read_statement,
+)
 
 SCRIPT = Path(__file__).with_name("santander.sh").resolve()
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
@@ -219,6 +225,32 @@ cp statement.xls statement.fods
             process.send_signal(signal.SIGINT)
             output = self.check_exit(process, 4)
         self.assertIn("No se sabe si se ha guardado", output)
+
+    def test_stop_publishes_the_private_list_and_a_fixed_reason(self):
+        errors = (StatementError, MeasurementError, DoubtError, ReviewRequired)
+        for action in ("preview", "apply"):
+            for code in {error.code for error in errors}:
+                self.program(
+                    "docker",
+                    f"""cat >/dev/null
+echo '{{"counts":{{}},"html":"{PRIVATE}","stopped":"{code}"}}'
+""",
+                )
+                process = self.start(action=action)
+                output, _ = process.communicate(timeout=30)
+                self.assertEqual(process.returncode, 3, output)
+                self.assertIn("No se ha guardado nada", output)
+                self.assertNotIn(PRIVATE, output)
+                self.assertEqual(self.output.read_text(), PRIVATE)
+                self.output.unlink()
+
+    def test_unknown_reason_is_not_shown(self):
+        for extra in (f'"stopped":"{PRIVATE}"', f'"stopped":"doubt","code":"{"a" * 64}"'):
+            self.program(
+                "docker",
+                f"cat >/dev/null\necho '{{\"counts\":{{}},\"html\":\"\",{extra}}}'\n",
+            )
+            self.check_exit(self.start())
 
     def test_failure_before_apply_starts_saves_nothing(self):
         self.source.write_text(PRIVATE)

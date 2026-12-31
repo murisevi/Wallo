@@ -2,8 +2,11 @@
 # santander.sh CONTAINER XLS SHA256 NEW_HTML {preview|apply|undo} [recovery options...]
 # recovery reads five UTF-8 CSV columns on stdin. Its only stdout is one JSON
 # object with html, counts and (for an approved preview) code. Never echo logs.
-# Exit codes: 0 done, 1 failed or 130 interrupted with nothing saved, and 4 when
-# apply or undo had started and nobody knows whether it was saved.
+# If it stops on purpose, after rolling back, it still exits with 0 and adds one
+# of the STOPPED codes: the private html then says which rows and why.
+# Exit codes: 0 done, 1 failed or 130 interrupted with nothing saved, 3 stopped
+# with nothing saved, and 4 when apply or undo had started and nobody knows
+# whether it was saved.
 set -eu
 umask 077
 ulimit -c 0
@@ -28,6 +31,13 @@ OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
 TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
 TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 HEADINGS = ("FECHA OPERACION", "FECHA VALOR", "CONCEPTO", "IMPORTE", "SALDO")
+# StatementError.code in statement.py. Fixed texts: the detail is only in the html.
+STOPPED = {
+    "statement": "El extracto no se entiende o no cuadra.",
+    "baseline": "Wallo no tiene lo mismo que al medir.",
+    "doubt": "Hay filas o movimientos dudosos.",
+    "review": "Hay movimientos posteriores a la medición por revisar.",
+}
 
 
 class Interrupted(BaseException):
@@ -179,11 +189,14 @@ def reserve(destination):
 def save(report, output, destination):
     counts = report["counts"]
     code = report.get("code")
+    stopped = report.get("stopped")
     allowed = {"originals", "booked", "pending", "created", "hidden", "later", "review", "shops"}
     if not all(k in allowed and type(n) is int and n >= 0
                for k, n in counts.items()):
         raise ValueError
     if code is not None and not re.fullmatch("[0-9a-f]{64}", code):
+        raise ValueError
+    if stopped is not None and (stopped not in STOPPED or code is not None):
         raise ValueError
     output.write(report["html"].encode("utf-8"))
     output.flush()
@@ -193,6 +206,10 @@ def save(report, output, destination):
         print(key, n)
     if code:
         print("Código", code)
+    if stopped:
+        print(STOPPED[stopped], "No se ha guardado nada. El detalle está en el HTML.")
+        return 3
+    return 0
 
 
 may_have_saved = False
@@ -204,7 +221,7 @@ def main():
     destination = Path(output)
     if (action not in ("preview", "apply", "undo") or not re.fullmatch("[0-9a-f]{64}", digest)
             or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_.-]*", container)
-            or any(arg.split("=")[0] == "--sha256" for arg in options)
+            or any("--sha256".startswith(arg.split("=")[0]) for arg in options)
             or os.path.lexists(destination)):
         raise ValueError
     data = convert(Path(source), digest)
@@ -216,13 +233,15 @@ def main():
                        data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         # The answer is here: publish it whole.
         ignore_signals()
-        save(json.loads(response), report, destination)
+        return save(json.loads(response), report, destination)
 
 
 for sig in SIGNALS:
     signal.signal(sig, interrupt)
 try:
-    main()
+    status = main()
+    sys.stdout.flush()
+    sys.exit(status)
 except (Interrupted, Exception) as error:
     if may_have_saved:
         print("No se sabe si se ha guardado. Compruébalo antes de repetir.", flush=True)
