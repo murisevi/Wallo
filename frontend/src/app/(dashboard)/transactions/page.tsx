@@ -191,6 +191,11 @@ function TableRow({
   const isMarked = txn.is_cancelled || refund !== null;
   const canEdit = !transfer && usesCategory(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
+  const amountTone = txn.is_cancelled
+    ? 'text-[#5d605f] line-through'
+    : isCredit
+      ? 'text-[#1a6b3c]'
+      : 'text-red-500';
   const label = sentence(
     txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',
   );
@@ -338,13 +343,7 @@ function TableRow({
 
         {/* Amount */}
         <td
-          className={`whitespace-nowrap py-4 px-4 text-right text-sm font-bold tabular-nums ${
-            txn.is_cancelled
-              ? 'text-[#5d605f] line-through'
-              : isCredit
-                ? 'text-[#1a6b3c]'
-                : 'text-red-500'
-          }`}
+          className={`whitespace-nowrap py-4 px-4 text-right text-sm font-bold tabular-nums ${amountTone}`}
         >
           <MovementAmount transaction={txn} />
         </td>
@@ -395,9 +394,7 @@ function TableRow({
                 </p>
                 {/* On a phone, the column of the amount is out of sight. */}
                 <div
-                  className={`mt-1 text-sm font-bold tabular-nums md:hidden ${
-                    isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
-                  }`}
+                  className={`mt-1 text-sm font-bold tabular-nums md:hidden ${amountTone}`}
                 >
                   <MovementAmount transaction={txn} />
                 </div>
