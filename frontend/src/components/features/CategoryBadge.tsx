@@ -46,7 +46,7 @@ export function CategoryBadge({
         .join(' ')}
       style={{
         backgroundColor: `${color}20`,
-        color: `color-mix(in srgb, ${color} 38%, black)`,
+        color: `color-mix(in srgb, ${color} 45%, black)`,
       }}
     >
       {name}
