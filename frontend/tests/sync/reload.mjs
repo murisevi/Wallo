@@ -6,12 +6,10 @@
  * bank is required.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { join } from 'node:path';
+import { newPage, playwright, startApp } from '../app.mjs';
 
-const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const names = process.argv.length > 2 ? process.argv.slice(2) : ['firefox', 'webkit', 'chromium'];
 
 /** Only the router of Next may reload the page: see src/lib/reload.ts. */
@@ -21,82 +19,6 @@ function checkReloadsByCode() {
     .flatMap((file) => readFileSync(join('.next/static', file), 'utf8').match(/.{0,40}\blocation\.reload\(/g) ?? []);
   assert.equal(found.length, 1, found.join('\n'));
   assert.match(found[0], /__NA\)/);
-}
-
-async function startApp() {
-  const port = await new Promise((resolve) => {
-    const probe = createServer().listen(0, '127.0.0.1', () => {
-      const { port: free } = probe.address();
-      probe.close(() => resolve(free));
-    });
-  });
-  const server = spawn('node_modules/.bin/next', ['start', '-H', '127.0.0.1', '-p', String(port)], {
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  await new Promise((resolve, reject) => {
-    server.stdout.on('data', (text) => String(text).includes('Ready') && resolve());
-    server.on('exit', () => reject(new Error('next start has ended')));
-  });
-  return { url: `http://127.0.0.1:${port}`, stop: () => server.kill() };
-}
-
-const MONEY = { currency: 'EUR', unconverted_currencies: [] };
-const CATEGORY = { id: 'c1', name: 'Ocio', display_name: 'Ocio', icon: '🎭', color: '#888888', is_system: true };
-const budget = (index) => ({
-  id: `b${index}`, category_id: `x${index}`, category_name: `Categoría ${index}`, category_icon: '🏠',
-  amount_limit: '100.00', amount_spent: '40.00', percentage: 40, month: 1, year: 2026,
-});
-const ANSWERS = {
-  '/auth/me': { id: 'u', name: 'Ana', email: 'ana@example.com', currency: 'EUR' },
-  '/auth/profile': { id: 'u', full_name: 'Ana', email: 'ana@example.com', currency: 'EUR', timezone: '' },
-  '/auth/sessions': [],
-  '/dashboard/': {
-    ...MONEY, total_balance: '1', available_balance: '1', net_worth: '1', reserved_for_goals: '0',
-    savings: [], recent_transactions: [], upcoming_charges: [],
-    accounts: [{ id: 'a', bank_name: 'Demo', currency: 'EUR', balance: '1', iban: null }],
-  },
-  '/budgets/': {
-    ...MONEY, month: 1, year: 2026, total_limit: '1200.00', total_spent: '480.00', percentage: 40,
-    total_available: '720.00', status: 'DENTRO DEL LÍMITE', comparison_message: '', pending_count: 0,
-    budgets: Array.from({ length: 12 }, (_, index) => budget(index)),
-  },
-  '/budgets/categories': [CATEGORY],
-  '/categories/': [CATEGORY],
-  '/banking/connections/closures': [],
-  '/investments/connection': null,
-  '/investments/sync/automatic': null,
-};
-
-/** A page with the session open. `asked` are the requests, and `answers` can be changed. */
-async function newPage(browser, url, options) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 780 }, ...options });
-  await context.addInitScript(() => {
-    if (!localStorage.getItem('access_token')) localStorage.setItem('access_token', 'test');
-  });
-  const page = await context.newPage();
-  const app = { page, url, asked: [], isSyncing: false, sync: () => ({ json: { updated: false } }) };
-  await page.route('http://localhost:8000/**', async (route) => {
-    const request = route.request();
-    const path = new URL(request.url()).pathname.replace(/^\/api\/v1/, '');
-    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*, authorization, content-type' };
-    if (request.method() === 'OPTIONS') return route.fulfill({ headers });
-    app.asked.push(path);
-    if (path === '/banking/connections') {
-      const now = new Date().toISOString();
-      return route.fulfill({ headers, json: [{
-        id: 'a', bank_name: 'Demo', bank_country: 'ES', status: 'active', accounts_count: 1,
-        last_synced_at: now, last_success_at: now, is_syncing: app.isSyncing,
-        session_valid_until: null, sync_error: null, created_at: now,
-      }] });
-    }
-    if (path.startsWith('/banking/sync')) {
-      const answer = await app.sync();
-      return answer ? route.fulfill({ headers, ...answer }) : route.abort();
-    }
-    const json = ANSWERS[path];
-    return json === undefined ? route.fulfill({ headers, status: 404, json: {} }) : route.fulfill({ headers, json });
-  });
-  return app;
 }
 
 const syncs = ({ asked }) => asked.filter((path) => path.includes('/sync')).sort();

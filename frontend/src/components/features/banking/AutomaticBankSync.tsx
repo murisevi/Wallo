@@ -22,7 +22,7 @@ export function AutomaticBankSync({ isAnnounced }: { isAnnounced: boolean }) {
   return (
     <div
       role="status"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-30 flex justify-center px-4"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+var(--safe-bottom))] z-30 flex justify-center px-4"
     >
       {isAnnounced && isSyncing && (
         <p className="flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-medium text-[#5d605f] shadow-card-lg">

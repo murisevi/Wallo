@@ -84,8 +84,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       )}
 
       {/* Top navigation */}
-      <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md shadow-header">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-20 bg-white/90 pt-(--safe-top) backdrop-blur-md shadow-header">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8 movil:pr-(--gutter-right) movil:pl-(--gutter-left)">
           {/* Logo + nav links */}
           <div className="flex items-center gap-5 xl:gap-8">
             <span className="text-xl font-extrabold tracking-tight text-[#0060ad]">Wallo</span>
@@ -130,7 +130,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         </div>
 
         {/* Mobile and tablet nav */}
-        <div className="flex lg:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4 sm:px-6">
+        <div className="flex lg:hidden overflow-x-auto gap-1 border-t border-[#f3f4f3] px-4 sm:px-6 movil:pr-(--gutter-right) movil:pl-(--gutter-left)">
           {navLinks.map(({ href, label }) => {
             const isActive = pathname === href || pathname.startsWith(href + '/');
             return (
@@ -149,11 +149,11 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       </header>
 
       {/* Page content */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
+      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 movil:pr-(--gutter-right) movil:pl-(--gutter-left)">
         {children}
       </main>
 
-      <footer className="py-6 text-center text-xs text-[#5d605f]">© 2026 Wallo.</footer>
+      <footer className="pt-6 pb-[calc(1.5rem+var(--safe-bottom))] text-center text-xs text-[#5d605f]">© 2026 Wallo.</footer>
     </div>
   );
 }

@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* "movil:" is a phone or a tablet: a narrow window, or a touch screen narrower than a
+   laptop, such as an iPhone on its side. On a computer nothing of it applies. */
+@custom-variant movil {
+  @media (width < 48rem), ((pointer: coarse) and (width < 64rem)) {
+    @slot;
+  }
+}
+
 :root {
   --background: #faf9f8;
   --foreground: #303333;
@@ -9,6 +17,16 @@
   --primary-container: #68abff;
   --primary-light: #e8f0f8;
   --text-secondary: #5d605f;
+
+  /* What the notch, the rounded corners and the home indicator cover. Always through
+     these, never env(): the tests give them the measures of an iPhone. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* The margins of a page at the sides */
+  --gutter-left: max(1rem, var(--safe-left));
+  --gutter-right: max(1rem, var(--safe-right));
 }
 
 @theme inline {
