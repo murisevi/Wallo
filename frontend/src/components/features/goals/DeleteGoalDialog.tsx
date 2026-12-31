@@ -10,6 +10,7 @@ interface DeleteGoalDialogProps {
   onConfirm: () => void;
   onCancel: () => void;
   isLoading?: boolean;
+  error?: string | null;
 }
 
 export function DeleteGoalDialog({
@@ -17,6 +18,7 @@ export function DeleteGoalDialog({
   onConfirm,
   onCancel,
   isLoading,
+  error,
 }: DeleteGoalDialogProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const descId = useId();
@@ -43,6 +45,7 @@ export function DeleteGoalDialog({
             `¿Eliminar "${goal.name}"? Esta acción no se puede deshacer.`
           )}
         </p>
+        {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{error}</p>}
         <div className="mt-5 flex gap-3">
           <button
             type="button"

@@ -64,9 +64,10 @@ interface NewGoalModalProps {
   onSubmit: (data: GoalCreate) => void;
   onCancel: () => void;
   isLoading?: boolean;
+  error?: string | null;
 }
 
-export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProps) {
+export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const fieldId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -260,6 +261,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
                 ))}
               </div>
             </fieldset>
+            {error && <p role="alert" className="text-xs font-medium text-red-600">{error}</p>}
             <div className="flex gap-3 pt-2">
               <button
                 type="button"
