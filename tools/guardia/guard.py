@@ -91,10 +91,12 @@ ALLOWED_ENV_EXAMPLES = {".env.example", ".env.demo.example"}
 # Patrones genericos de secretos y datos financieros
 _IBAN_RE = re.compile(r"\b([A-Z]{2}[0-9]{2}[A-Z0-9]{11,30})\b")
 _CARD_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+_DIGIT_GROUPS_RE = re.compile(r"(?<!\d)\d+(?:[ -]\d+)+")
 _DNI_RE = re.compile(r"\b([0-9]{8})([A-HJ-NP-TV-Z])\b")
 _NIE_RE = re.compile(r"\b([XYZ])([0-9]{7})([A-HJ-NP-TV-Z])\b")
+# Limites ASCII: una letra acentuada o de otro alfabeto pegada al correo no lo esconde
 _EMAIL_RE = re.compile(
-    r"\b([A-Za-z0-9._%+-]+(?:\[bot\])?)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b"
+    r"(?a:\b)([A-Za-z0-9._%+-]+(?:\[bot\])?)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})(?a:\b)"
 )
 
 _SECRET_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
@@ -120,12 +122,8 @@ _SECRET_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
-# Apartados de procedencia.json que autorizan valores sueltos por su huella
-_FINGERPRINT_SECTIONS = (
-    "ibans_ejemplo_tests",
-    "tarjetas_ejemplo_tests",
-    "correos_autor_publicados",
-)
+# Apartados de procedencia.json con los archivos exactos en los que vale cada huella
+_EXAMPLE_SECTIONS = ("ibans_ejemplo_tests", "tarjetas_ejemplo_tests")
 
 _DNI_LETTERS = "TRWAGMYFPDXBNJZSQVHLCKE"
 
@@ -264,11 +262,26 @@ def load_provenance(path: Path) -> dict[str, Any]:
         entry.get("sha256") if isinstance(entry, dict) and entry.get("revisado") is True else None
         for entry in approved.values()
     ]
-    for section in _FINGERPRINT_SECTIONS:
-        cfg = data.get(section) or {}
-        fingerprints += (
-            list(cfg.get("huellas_sha256") or []) if isinstance(cfg, dict) else [None]
-        )
+    authors = data.get("correos_autor_publicados") or {}
+    fingerprints += (
+        list(authors.get("huellas_sha256") or []) if isinstance(authors, dict) else [None]
+    )
+    for section in _EXAMPLE_SECTIONS:
+        if section not in data:
+            continue
+        cfg = data[section]
+        by_fingerprint = cfg.get("rutas_por_huella") if isinstance(cfg, dict) else None
+        if not isinstance(by_fingerprint, dict) or not all(
+            isinstance(paths, list)
+            and paths
+            and all(isinstance(path, str) and path and not path.endswith("/") for path in paths)
+            for paths in by_fingerprint.values()
+        ):
+            raise ControlError(
+                "provenance_schema",
+                f"{section} debe indicar los archivos exactos de cada huella.",
+            )
+        fingerprints += list(by_fingerprint)
     if not all(isinstance(fp, str) and _SHA256_RE.fullmatch(fp) for fp in fingerprints):
         raise ControlError(
             "provenance_schema",
@@ -307,10 +320,20 @@ def _allowed_service_emails(provenance: dict[str, Any]) -> set[str]:
     }
 
 
-def _is_published_author_email(email: str, provenance: dict[str, Any]) -> bool:
-    """Correo de autor que ya es publico en el historial. Solo vale para metadatos."""
-    cfg = provenance.get("correos_autor_publicados") or {}
-    return sha256_bytes(email.encode("utf-8")) in (cfg.get("huellas_sha256") or [])
+def _allowed_metadata_email(match: re.Match[str], provenance: dict[str, Any]) -> bool:
+    """Correo de servicio, o de autor ya publicado, que ocupa entero un hueco ``<...>``.
+
+    El detector puede haber leido solo una parte de otra direccion mas larga, con signos o
+    alfabetos que no reconoce. Los angulos aseguran que no hay nada mas a los lados.
+    """
+    text = match.string
+    if not (text.endswith("<", 0, match.start()) and text.startswith(">", match.end())):
+        return False
+    email = match.group(0).casefold()
+    published = provenance.get("correos_autor_publicados") or {}
+    return email in _allowed_service_emails(provenance) or sha256_bytes(
+        email.encode("utf-8")
+    ) in (published.get("huellas_sha256") or [])
 
 
 def normalize_repo_path(rel_path: str) -> str:
@@ -346,15 +369,32 @@ def _is_forbidden_path(rel_path: str) -> bool:
 def _allowed_example(
     section: str, rel_path: str, value: str, provenance: dict[str, Any]
 ) -> bool:
-    """Numero de ejemplo autorizado por su valor exacto y solo en las rutas del apartado."""
-    cfg = provenance.get(section) or {}
-    if sha256_bytes(value.encode("utf-8")) not in (cfg.get("huellas_sha256") or []):
-        return False
-    path = normalize_repo_path(rel_path)
-    return any(
-        path.startswith(allowed) if allowed.endswith("/") else path == allowed
-        for allowed in cfg.get("rutas_permitidas") or []
-    )
+    """Numero de ejemplo autorizado por su valor exacto y solo en sus propios archivos."""
+    by_fingerprint = (provenance.get(section) or {}).get("rutas_por_huella") or {}
+    paths = by_fingerprint.get(sha256_bytes(value.encode("utf-8"))) or []
+    return normalize_repo_path(rel_path) in paths
+
+
+def _card_candidates(text: str) -> Iterator[str]:
+    """Cifras de cada posible tarjeta, tambien si otro campo de cifras la alarga.
+
+    Ademas de la fila mas larga, prueba cada tramo de grupos completos. Un grupo de una sola
+    cifra solo puede ser el ultimo: una lista de cifras sueltas no es una tarjeta.
+    """
+    for match in _CARD_CANDIDATE_RE.finditer(text):
+        yield re.sub(r"[ -]", "", match.group(0))
+    for match in _DIGIT_GROUPS_RE.finditer(text):
+        groups = re.split(r"[ -]", match.group(0))
+        for start in range(len(groups)):
+            digits = ""
+            for group in groups[start : start + 19]:
+                digits += group
+                if len(digits) > 19:
+                    break
+                if len(digits) >= 13:
+                    yield digits
+                if len(group) == 1:
+                    break
 
 
 def scan_text_generic(
@@ -391,8 +431,7 @@ def scan_text_generic(
             break
 
     # 3. Tarjetas (Luhn valido)
-    for match in _CARD_CANDIDATE_RE.finditer(text):
-        digits = re.sub(r"[ -]", "", match.group(0))
+    for digits in _card_candidates(text):
         if _valid_luhn(digits) and not _allowed_example(
             "tarjetas_ejemplo_tests", rel_path, digits, provenance
         ):
@@ -414,16 +453,9 @@ def scan_text_generic(
         allowed_domains = {
             d.casefold() for d in (provenance.get("dominios_correo_sinteticos") or [])
         }
-        allowed_service_emails = (
-            _allowed_service_emails(provenance) if alcance == "metadatos" else set()
-        )
         for match in _EMAIL_RE.finditer(text):
-            local = match.group(1)
             domain = match.group(2).casefold()
-            full_email = f"{local}@{domain}".casefold()
-            if full_email in allowed_service_emails:
-                continue
-            if alcance == "metadatos" and _is_published_author_email(full_email, provenance):
+            if alcance == "metadatos" and _allowed_metadata_email(match, provenance):
                 continue
             if domain not in allowed_domains and not domain.endswith(".example.com"):
                 add("correo_personal", "email_no_sintetico")
@@ -575,8 +607,9 @@ def scan_commit_metadata(
 ) -> list[Finding]:
     """Revisa metadatos de autor, confirmador y mensaje sin revelar sus valores."""
     meta_ref = opaque_ref("commit_meta", commit_sha)
+    # Cada campo de correo, entre angulos: ahi solo se admite una direccion completa
     combined = "\n".join(
-        [author_name, author_email, committer_name, committer_email, message]
+        [author_name, f"<{author_email}>", committer_name, f"<{committer_email}>", message]
     )
     findings = scan_text_generic(
         combined,
