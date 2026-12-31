@@ -1033,6 +1033,73 @@ def check_same_detection_as_base(_lab: Lab) -> None:
     assert forgiven > 500 and warned > 5000, (forgiven, warned)
 
 
+def check_accepted_history(lab: Lab) -> None:
+    """Un aviso aceptado del historial calla para su regla, ruta y contenido, y para nada mas."""
+    ci: dict[str, Any] = {"private_list_path": None, "private_key_path": None}
+    repo = _init_work_repo(lab.tmp / "historial")
+    unapproved = "binario_o_datos_no_autorizados"
+    old = (
+        ("CLAUDE.md", "guia uno\n", "patron_ruta_privada", "ruta_prohibida"),
+        ("CLAUDE.md", "guia dos\n", "patron_ruta_privada", "ruta_prohibida"),
+        ("datos.csv", "a;b\n", "extension_o_binario_sin_procedencia", unapproved),
+        ("prueba.py", f"x = '{M_GITLEAKS_MARKER}'\n", None, "gitleaks"),
+        ("doble.txt", f"{M_CARD}\n{M_IBAN}\n", "pan_luhn", "tarjeta"),
+        ("doble.txt", f"{M_CARD}\n{M_IBAN}\n", "iban_mod97", "iban"),
+    )
+    for path, content, _, _ in old:
+        if not (repo / path).exists() or (repo / path).read_text(encoding="utf-8") != content:
+            _commit_file(repo, path, content, "docs: antiguo")
+    _git(repo, "rm", "-q", *{path for path, *_ in old})
+    _git(repo, "commit", "-m", "chore: retirar")
+    published = _git(repo, "rev-parse", "HEAD")
+    found = lab.guard(repo, "ci", **ci)
+    (gitleaks_rule,) = {item.regla for item in found.hallazgos if item.clase == "gitleaks"}
+    entries = [
+        {
+            "regla": rule or gitleaks_rule,
+            "ruta": path,
+            "sha256": sha256_bytes(content.encode()),
+            "motivo": "inventado",
+            "revisado": True,
+        }
+        for path, content, rule, _ in old
+    ]
+    manifest = lab.tmp / "procedencia_historial.json"
+
+    def scan(accepted: list[dict[str, Any]], **scope: Any) -> list[str]:
+        shutil.copyfile(PROVENANCE_PATH, manifest)
+        _mutate_json(manifest, lambda data: data.update(avisos_historial_aceptados=accepted))
+        report = lab.guard(
+            repo, "ci", provenance_path=manifest, scan_final_tree=True, **ci, **scope
+        )
+        assert report.errores_control == []
+        return sorted(finding.clase for finding in report.hallazgos)
+
+    everything: dict[str, Any] = {"ref_prefixes": ["refs/heads/"]}
+    assert scan([], **everything) == sorted(clase for *_, clase in old)
+    assert scan(entries, **everything) == scan(entries) == []
+    for n, (*_, clase) in enumerate(old):
+        assert scan(entries[:n] + entries[n + 1 :], **everything) == [clase], n
+    # La regla, la ruta y el contenido tienen que coincidir a la vez
+    for key, other in (("regla", "otra"), ("ruta", "OTRA.md"), ("sha256", "0" * 64)):
+        for n, (*_, clase) in enumerate(old):
+            changed = [*entries[:n], {**entries[n], key: other}, *entries[n + 1 :]]
+            assert scan(changed, **everything) == [clase], (key, n)
+    # Otra version del mismo archivo, o el mismo contenido en otra ruta, vuelve a avisar
+    for path, content, clase in (
+        ("CLAUDE.md", "guia tres\n", "ruta_prohibida"),
+        ("docs/CLAUDE.md", "guia uno\n", "ruta_prohibida"),
+        ("datos.csv", "a;b;c\n", "binario_o_datos_no_autorizados"),
+        ("otros.csv", "a;b\n", "binario_o_datos_no_autorizados"),
+        ("otra.py", f"x = '{M_GITLEAKS_MARKER}'\n", "gitleaks"),
+    ):
+        _git(repo, "checkout", "-q", "-B", "nueva", published)
+        (repo / path).parent.mkdir(exist_ok=True)
+        _commit_file(repo, path, content, "feat: nuevo")
+        assert scan(entries, base=published) == [clase], path
+        assert scan(entries, **everything) == [clase], path
+
+
 def check_control_errors(lab: Lab) -> None:
     repo = _init_work_repo(lab.tmp / "control")
     _commit_file(repo, "x.py", "a = 1\n", "chore: base")
@@ -1108,10 +1175,18 @@ def check_control_errors(lab: Lab) -> None:
         {"rutas_por_huella": {"en-claro": ["a.py"]}},
         *({"rutas_por_huella": {fingerprint: paths}} for paths in ([], "a.py", ["Backend/tests/"])),
     )
+    notice = {"regla": "r", "ruta": "a.md", "sha256": fingerprint, "revisado": True}
+    loose: tuple[Any, ...] = (
+        {"a.md": notice},
+        ["a.md"],
+        *([{**notice, key: wrong}] for key, wrong in (("sha256", "abc"), ("revisado", False))),
+        *([{key: notice[key] for key in notice if key != lost}] for lost in notice),
+    )
     for section, wrongs in (
         ("correos_autor_publicados", in_clear),
         ("ibans_ejemplo_tests", in_clear + wide),
         ("tarjetas_ejemplo_tests", in_clear + wide),
+        ("avisos_historial_aceptados", loose),
     ):
         for wrong in wrongs:
             shutil.copyfile(PROVENANCE_PATH, bad)
@@ -1739,7 +1814,7 @@ def _check_ci_self_approval(lab: Lab) -> None:
     clean = _commit_file(repo, "limpio.py", "x = 1\n", "feat: limpio")
     assert _run_ci_guard(lab, repo, "pull_request", base, clean) == (guard_step, 0, set())
 
-    # Cada forma de autorizarse: binario, texto aplazado, IBAN, tarjeta y correos
+    # Cada forma de autorizarse: binario, texto aplazado, IBAN, tarjeta, historial y correos
     image = b"\x89PNG\r\n\x1a\n\x00\x00"
     dump = f"tarjeta;{M_CARD}\n".encode()
     local, _, domain = M_EMAIL.partition("@")
@@ -1758,6 +1833,16 @@ def _check_ci_self_approval(lab: Lab) -> None:
 
     def approve_author(data: dict[str, Any]) -> None:
         data["correos_autor_publicados"]["huellas_sha256"].append(sha256_bytes(M_EMAIL.encode()))
+
+    def approve_history(data: dict[str, Any]) -> None:
+        data.setdefault("avisos_historial_aceptados", []).append(
+            {
+                "regla": "patron_ruta_privada",
+                "ruta": "CLAUDE.md",
+                "sha256": sha256_bytes(b"guia\n"),
+                "revisado": True,
+            }
+        )
 
     def approve_domain(data: dict[str, Any]) -> None:
         data["dominios_correo_sinteticos"].append(domain)
@@ -1802,6 +1887,13 @@ def _check_ci_self_approval(lab: Lab) -> None:
             approve_author,
             "correo_personal",
             f"feat: cambio\n\nSigned-off-by: Dev <{M_EMAIL}>",
+        ),
+        (
+            "CLAUDE.md",
+            b"guia\n",
+            approve_history,
+            "ruta_prohibida",
+            "feat: se autoriza a si mismo",
         ),
         (
             "contacto.py",
@@ -1916,6 +2008,7 @@ CHECKS: dict[str, Callable[[Lab], None]] = {
     "T1.6_destino_sustituido": check_destination_substitution,
     "T1.6_aprobacion_de_un_solo_uso": check_single_use_approval,
     "T1.8_procedencia": check_provenance,
+    "T1.8_avisos_aceptados_del_historial": check_accepted_history,
     "T1.8_archivos_propios": check_own_files,
     "T1.5_inventario_y_aislamiento": check_inventory,
     "T1.2_ganchos_y_dos_sesiones": check_hooks,
