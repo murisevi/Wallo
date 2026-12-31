@@ -240,6 +240,8 @@ class Baseline:
     booked: int
     pending: int
     created: int
+    # Pending ones left hidden as "other_text". See _hide_pending.
+    other_text: int
 
 
 @dataclass(frozen=True)
@@ -255,6 +257,8 @@ class Pair:
 
 @dataclass(frozen=True)
 class Hidden:
+    """The reason is cancelled, connection_copy, pending_copy or other_text."""
+
     movement: Movement
     reason: str
     kept: Movement | None = None
@@ -331,44 +335,72 @@ def _check_scope(
             )
 
 
+def _is_cut(a: Row | Movement, b: Row | Movement) -> bool:
+    short, long = sorted((_text(a), _text(b)), key=len)
+    return bool(short) and long.startswith(short)
+
+
+def _hide_pending(
+    m: Movement, booked: list[Movement], covered: bool, doubt: Doubt
+) -> Hidden:
+    """A pending payment without a row, on a day and amount with these booked ones.
+
+    It is a copy if just one of them has its text. Otherwise it only stays hidden
+    if nothing identifies it and every row already has its booked payment, so no
+    payment is missing. The measured count limits how many have another text.
+    """
+    twins = [b for b in booked if _text(b) == _text(m)]
+    if len(twins) == 1:
+        [kept] = twins
+        if m.is_manually_corrected and (
+            not kept.is_manually_corrected or m.category_id != kept.category_id
+        ):
+            raise DoubtError("Un pendiente oculto tiene otra corrección.", doubt)
+        return Hidden(m, "pending_copy", kept)
+    has_reference = bool(m.entry_reference and m.entry_reference.strip())
+    if not covered or has_reference or m.is_manually_corrected:
+        raise DoubtError("No hay fila inequívoca para un movimiento.", doubt)
+    reason = "pending_copy" if twins else "other_text"
+    return Hidden(m, reason, booked[0] if len(booked) == 1 else None)
+
+
 def _assign(
     rows: list[Row], movements: list[Movement], *, visible: bool
 ) -> tuple[list[Pair], list[Row], list[Hidden]]:
     """One day and signed amount. Confirmed payments have first claim."""
     if not movements:
         return [], rows, []
-    if not visible and len(rows) == len(movements) == 1 and movements[0].booked:
-        return [Pair(rows[0], movements[0])], [], []
-
     doubt = Doubt(tuple(r.number for r in rows), tuple(movements))
+    booked = [m for m in movements if m.booked]
+    pending = [m for m in movements if not m.booked]
+    # The only booked payment takes the only row, whatever its text. If there are
+    # pending ones too, the row could be theirs unless its text is just cut.
+    alone = (
+        not visible
+        and len(rows) == len(booked) == 1
+        and (not pending or _is_cut(rows[0], booked[0]))
+    )
     available: dict[str, list[Row]] = defaultdict(list)
     for row in reversed(rows):
-        available[_text(row)].append(row)
+        available[_text(booked[0] if alone else row)].append(row)
     paired: list[Pair] = []
     copies: list[Hidden] = []
-    confirmed: dict[str, list[Movement]] = defaultdict(list)
-    pending = Counter(_text(m) for m in movements if not m.booked)
-    for m in sorted(movements, key=lambda m: not m.booked):
+    waiting = Counter(_text(m) for m in pending)
+    for m in [*booked, *pending]:
         text = _text(m)
-        if not text:
+        if not text and not (alone and m.booked):
             raise DoubtError("Falta el concepto para identificar el movimiento.", doubt)
         if available[text]:
-            if m.booked:
-                confirmed[text].append(m)
-            elif pending[text] > len(available[text]):
-                raise DoubtError("No se distinguen los pendientes.", doubt)
-            else:
-                pending[text] -= 1
+            if not m.booked:
+                if waiting[text] > len(available[text]):
+                    raise DoubtError("No se distinguen los pendientes.", doubt)
+                waiting[text] -= 1
             paired.append(Pair(available[text].pop(), m))
-        elif not visible and not m.booked and len(confirmed[text]) == 1:
-            kept = confirmed[text][0]
-            if m.is_manually_corrected and (
-                not kept.is_manually_corrected or m.category_id != kept.category_id
-            ):
-                raise DoubtError("Un pendiente oculto tiene otra corrección.", doubt)
-            copies.append(Hidden(m, "pending_copy", kept))
-        else:
+        elif visible or m.booked:
             raise DoubtError("No hay fila inequívoca para un movimiento.", doubt)
+        else:
+            covered = 0 < len(booked) == len(rows)
+            copies.append(_hide_pending(m, booked, covered, doubt))
     used = {p.row.number for p in paired}
     return paired, [row for row in rows if row.number not in used], copies
 
@@ -535,6 +567,12 @@ def match_statement(
         baseline.created,
     ):
         raise MeasurementError("No coinciden los recuentos de la medición.")
+    other_text = [h.movement for h in copies if h.reason == "other_text"]
+    if len(other_text) != baseline.other_text:
+        raise MeasurementError(
+            "No coinciden los pendientes ocultos con otro texto.",
+            *(Doubt(movements=(m,)) for m in other_text),
+        )
     later = tuple(m for m in active if m.created_at > baseline.measured_at)
     review = _review(later, active, old)
     # Last, so that nobody reviews payments when something else stops anyway.

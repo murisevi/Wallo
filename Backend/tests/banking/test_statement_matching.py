@@ -60,6 +60,7 @@ BASE = Baseline(
     booked=0,
     pending=0,
     created=0,
+    other_text=0,
 )
 
 
@@ -124,8 +125,68 @@ def test_booked_first_pending_only_kept_hidden_if_it_is_a_copy():
     assert result.hidden == (Hidden(pending, "pending_copy", booked),)
     both = match([row(), row(2)], [pending, booked], booked=1, pending=1)
     assert both.recover == (Pair(row(), booked), Pair(row(2), pending))
-    with pytest.raises(StatementError, match="inequívoca"):
-        match([row()], [booked, replace(pending, description="Otra")], booked=1)
+
+
+def test_pending_with_another_text_stays_hidden_when_every_row_is_booked():
+    pending = payment(status="PDNG", description="Otra", entry_reference=" ")
+    booked = payment(2)
+    result = match([row()], [pending, booked], booked=1, other_text=1)
+    assert result.recover == (Pair(row(), booked),)
+    assert result.hidden == (Hidden(pending, "other_text", booked),)
+
+    book = payment(3, description="Libro")
+    rows = [row(), row(2, "Libro")]
+    result = match(rows, [pending, booked, book], booked=2, other_text=1)
+    assert result.hidden == (Hidden(pending, "other_text"),)
+    # There is a row left, and it could be its own.
+    with pytest.raises(DoubtError, match="inequívoca"):
+        match(rows, [pending, booked], booked=1, created=1, other_text=1)
+
+    for fields in ({"entry_reference": "bank"}, {"is_manually_corrected": True}):
+        with pytest.raises(DoubtError, match="inequívoca") as error:
+            match([row()], [replace(pending, **fields), booked], booked=1, other_text=1)
+        assert error.value.doubts[0].rows == (1,)
+
+
+@pytest.mark.parametrize("expected", [0, 2])
+def test_pending_with_another_text_must_be_as_many_as_measured(expected):
+    pending = payment(status="PDNG", description="Otra")
+    with pytest.raises(StatementError, match="otro texto") as error:
+        match([row()], [pending, payment(2)], booked=1, other_text=expected)
+    assert error.value.code == "baseline"
+    assert error.value.doubts == (Doubt(movements=(pending,)),)
+
+
+@pytest.mark.parametrize("cut, full", [("CAFE", None), (None, "Café Azul Centro")])
+def test_booked_with_cut_text_keeps_its_row_next_to_its_pending_copy(cut, full):
+    source = row(text=full or "Café Azul")
+    booked = payment(2, description=cut or "CAFE AZUL")
+    pending = payment(status="PDNG", description=source.description)
+    result = match([source], [pending, booked], booked=1, other_text=1)
+    assert result.recover == (Pair(source, booked),)
+    assert result.recover[0].different_text
+    assert result.hidden == (Hidden(pending, "other_text", booked),)
+    twin = replace(pending, description=booked.description)
+    result = match([source], [twin, booked], booked=1)
+    assert result.hidden == (Hidden(twin, "pending_copy", booked),)
+
+
+@pytest.mark.parametrize("text", ["Libro", "Azul", None])
+def test_row_with_the_text_of_the_pending_is_not_given_to_another_booked(text):
+    pending = payment(status="PDNG")
+    booked = payment(2, description=text)
+    with pytest.raises(DoubtError, match=r"inequívoca|concepto"):
+        match([row()], [pending, booked], booked=1, other_text=1)
+
+
+def test_pending_copy_of_two_identical_booked_payments():
+    pending = payment(status="PDNG")
+    booked = [payment(2), payment(3)]
+    rows = [row(), row(2)]
+    result = match(rows, [pending, *booked], booked=2)
+    assert result.hidden == (Hidden(pending, "pending_copy"),)
+    with pytest.raises(DoubtError, match="inequívoca"):
+        match(rows, [replace(pending, entry_reference="bank"), *booked], booked=2)
 
 
 @pytest.mark.parametrize(
@@ -156,8 +217,9 @@ def test_manual_correction_of_a_pending_copy_is_never_lost(fields):
 
 @pytest.mark.parametrize("status", ["BOOK", "PDNG"])
 def test_missing_hidden_payment_stops(status):
-    with pytest.raises(StatementError, match="inequívoca"):
-        match(movements=[payment(status=status)])
+    for other_text in (0, 1):
+        with pytest.raises(StatementError, match="inequívoca"):
+            match(movements=[payment(status=status)], other_text=other_text)
 
 
 def test_ambiguous_pending_references_never_assigned_by_order():
@@ -415,9 +477,11 @@ def test_later_arrivals_are_checked_against_one_another_and_counted_once_each():
     )
 
 
-@pytest.mark.parametrize("field", ["originals", "booked", "pending", "created"])
+@pytest.mark.parametrize(
+    "field", ["originals", "booked", "pending", "created", "other_text"]
+)
 def test_every_expected_count_is_checked(field):
-    with pytest.raises(StatementError, match=r"originales|recuentos"):
+    with pytest.raises(StatementError, match=r"originales|recuentos|otro texto"):
         match(**{field: 2})
 
 
