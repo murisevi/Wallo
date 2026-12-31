@@ -10,10 +10,10 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import Subquery, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.banking.models import BankAccount, BankConnection
+from app.accounting import classify
 from app.budgets.models import Budget
 from app.budgets.schemas import (
     BudgetCreate,
@@ -22,15 +22,11 @@ from app.budgets.schemas import (
     BudgetUpdate,
     CopySourceResponse,
 )
-from app.categories.models import Category, is_budgetable, is_special
+from app.categories.models import Category, is_budgetable
 from app.categories.schemas import CategoryResponse
 from app.categories.service import get_user_categories
-from app.exchange_rates.service import converted, currencies_without_rate
+from app.exchange_rates.service import currencies_without_rate
 from app.transactions.models import Transaction
-from app.transfers.service import is_transfer
-
-# Budgets are in euros. Movements in other currencies use the rate of their day.
-_IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date)
 
 # ---------------------------------------------------------------------------
 # Category queries
@@ -54,6 +50,10 @@ def _date_range_for_month(month: int, year: int) -> tuple[date, date]:
     """Return (first_day, last_day) for the given month/year."""
     last_day = calendar.monthrange(year, month)[1]
     return date(year, month, 1), date(year, month, last_day)
+
+
+def _classify_period(user_id: uuid.UUID, start: date, end: date) -> Subquery:
+    return classify(user_id, Transaction.date >= start, Transaction.date <= end)
 
 
 class _CategorySpending(NamedTuple):
@@ -80,25 +80,23 @@ async def _amount_spent_by_category(
         return {}
     start, end = _date_range_for_month(month, year)
 
-    amount = func.abs(_IN_EUROS, type_=Transaction.amount.type)
+    counted = _classify_period(user_id, start, end)
+    spent = -counted.c.euros
     stmt = (
         select(
-            Transaction.category_id,
-            func.sum(amount),
-            func.sum(amount).filter(Transaction.date <= (cutoff or end)),
+            counted.c.category_id,
+            func.sum(spent),
+            func.sum(spent).filter(counted.c.date <= (cutoff or end)),
         )
-        .join(BankAccount, Transaction.account_id == BankAccount.id)
-        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .where(
-            Transaction.user_id == user_id,
-            Transaction.credit_debit_indicator == "DBIT",
-            Transaction.date >= start,
-            Transaction.date <= end,
-            BankConnection.status != "disconnected",
-            ~is_transfer(),
-            Transaction.category_id.in_(category_ids),
+            or_(
+                counted.c.kind == "expense",
+                # They have no budget now, but there may be an old one.
+                and_(counted.c.kind == "investment", counted.c.amount < 0),
+            ),
+            counted.c.category_id.in_(category_ids),
         )
-        .group_by(Transaction.category_id)
+        .group_by(counted.c.category_id)
     )
     rows = (await db.execute(stmt)).all()
     # "or": a zero total keeps the plain "0" the API has always returned.
@@ -131,25 +129,10 @@ async def _total_spent_for_period(
 
     Investments and transfers between accounts of the user are not spending.
     """
-    amount = func.abs(_IN_EUROS, type_=Transaction.amount.type)
-    stmt = (
-        select(func.sum(amount))
-        .select_from(Transaction)
-        .join(BankAccount, Transaction.account_id == BankAccount.id)
-        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-        .outerjoin(Category, Transaction.category_id == Category.id)
-        .where(
-            Transaction.user_id == user_id,
-            Transaction.credit_debit_indicator == "DBIT",
-            Transaction.date >= date_from,
-            Transaction.date <= date_to,
-            BankConnection.status != "disconnected",
-            ~is_transfer(),
-            ~is_special(),
-        )
-    )
+    counted = _classify_period(user_id, date_from, date_to)
+    stmt = select(func.sum(-counted.c.euros)).where(counted.c.kind == "expense")
     if category_ids is not None:
-        stmt = stmt.where(Transaction.category_id.in_(category_ids))
+        stmt = stmt.where(counted.c.category_id.in_(category_ids))
     result = await db.execute(stmt)
     return result.scalar_one() or Decimal("0")
 
