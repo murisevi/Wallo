@@ -65,6 +65,120 @@
       "e864573f5a8a2c5bd79ab295b6ff06d917961dd87c97c40710dee8d804470708"
     ]
   },
+  "avisos_historial_aceptados": [
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "AGENTS.root.md",
+      "sha256": "e2aa118e1a196550696690830ab5b70064cb70a53f5decb1fb456e663fc1bbf9",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "Backend/AGENTS.backend.md",
+      "sha256": "bec682faaaddfd368c96cec88aadedab1e37632d7e60f56ee395e84fd80f12e8",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "extension_o_binario_sin_procedencia",
+      "ruta": "Backend/data/training_data.csv",
+      "sha256": "57279bffc54581fdd6bc034e932ede8e5662c240892ea46fedd47c7479bf9291",
+      "motivo": "Ejemplos de entrenamiento antiguos. Leido entero: sin tarjetas, cuentas ni secretos. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "extension_o_binario_sin_procedencia",
+      "ruta": "Backend/data/training_data.csv",
+      "sha256": "f54137515755a7a7f3b1ad9ad8b1e40c47af0c4815ccd308519f9f645756b44a",
+      "motivo": "Ejemplos de entrenamiento antiguos. Leido entero: sin tarjetas, cuentas ni secretos. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "extension_o_binario_sin_procedencia",
+      "ruta": "Backend/requirements.txt",
+      "sha256": "da7c0a1ff9e7cd93116a641e64be0b683e200dda53b3a01d53874489aad7b545",
+      "motivo": "Lista de dependencias guardada en UTF-16. Leida entera: solo nombres y versiones.",
+      "revisado": true
+    },
+    {
+      "regla": "generic-api-key",
+      "ruta": "Backend/tests/investments/test_connection_api.py",
+      "sha256": "a565f7040eb39e4abf1ae3460be4d0ac848bd10b28ce62f4495b601d79ee7302",
+      "motivo": "Token inventado para las pruebas del cliente de inversiones.",
+      "revisado": true
+    },
+    {
+      "regla": "generic-api-key",
+      "ruta": "Backend/tests/investments/test_connection_api.py",
+      "sha256": "30fbc4edeb5b2140d34341461373163cc66815e408200f3691e6c720edfb2562",
+      "motivo": "Token inventado para las pruebas del cliente de inversiones.",
+      "revisado": true
+    },
+    {
+      "regla": "generic-api-key",
+      "ruta": "Backend/tests/investments/test_flex_client.py",
+      "sha256": "0204732840f8fea630b5cfcad203ccaaedbaae69b977e48fc020667b72e04ab2",
+      "motivo": "Token inventado para las pruebas del cliente de inversiones.",
+      "revisado": true
+    },
+    {
+      "regla": "generic-api-key",
+      "ruta": "Backend/tests/investments/test_flex_client.py",
+      "sha256": "6adfca99b6c935b7f2172acbb64f50057bd7022c5d17b1432b96d6feb12bcc48",
+      "motivo": "Token inventado para las pruebas del cliente de inversiones.",
+      "revisado": true
+    },
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "CLAUDE.md",
+      "sha256": "c548804367ac43db82056f6203b19b2a4b2892faa5d185fad667cc15238e61c8",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "CLAUDE.md",
+      "sha256": "47f78afc172716b0c343b4f3e1ec52619fb7d5525bf6406c6e020a2a6b0c829e",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "CLAUDE.md",
+      "sha256": "d20018503a46821732cb3a304494e63b35634cec0fe87228e152f835ed4962f6",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "PROJECT_STATUS.md",
+      "sha256": "880c9d53fc1403386e01a0d1dc35de0e4743b9d87e1fcb7477af0541485fd719",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "hardcoded_secret_assignment",
+      "ruta": "README.md",
+      "sha256": "93d65e57c6bd67535d0966fc07a3963f23b736501d2be604d1b9b3ed4f15a8fa",
+      "motivo": "Texto de relleno en las instrucciones de instalacion, no un secreto.",
+      "revisado": true
+    },
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "frontend/AGENTS.frontend.md",
+      "sha256": "9c3b99ebb346581f4d0f6e42d32bee26eb7104dd141e0b9de7b9a571c9217190",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    },
+    {
+      "regla": "patron_ruta_privada",
+      "ruta": "frontend/AGENTS.md",
+      "sha256": "e3447d84251880fb34cfae09131cb4c57471529bbfe60976a3245793cf621627",
+      "motivo": "Guia de trabajo antigua, sin secretos ni datos de personas. Ya no esta en el arbol.",
+      "revisado": true
+    }
+  ],
   "dominios_correo_sinteticos": [
     "example.com",
     "example.org",
