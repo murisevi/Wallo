@@ -319,8 +319,10 @@ async def test_large_sync_uses_few_bounded_queries(db: AsyncSession) -> None:
 
     # References, fingerprints, what points to those rows and two about the account:
     # before and after locking them. The second time, only the first two.
-    assert len(statements) == 2 * (3 + 3 + 3 + 2) + 3 + (3 + 3)
-    assert sum(" IN (" not in sql for sql in statements) == 2 * 2
+    # One extra grouped lookup per answer, independent of the number of imports.
+    assert sum("original_account_id IS NOT NULL" in sql for sql in statements) == 3
+    assert len(statements) == 2 * (3 + 3 + 3 + 2) + 3 + (3 + 3) + 3
+    assert sum(" IN (" not in sql for sql in statements) == 2 * 2 + 3
     movements = [sql for sql in statements if "FROM transactions" in sql]
     assert len(movements) == len(statements) - 2 * 3
     assert all("account_id = ?" in sql for sql in movements)

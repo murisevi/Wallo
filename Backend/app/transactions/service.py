@@ -13,7 +13,7 @@ from itertools import batched
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, case, func, or_, select, tuple_, union_all
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, tuple_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -119,6 +119,15 @@ def _transaction_response(
 # ---------------------------------------------------------------------------
 
 
+def _bank_rows(account: BankAccount) -> ColumnElement[bool]:
+    """Only movements kept by sync can be evidence for reconciliation."""
+    return and_(
+        Transaction.account_id == account.id,
+        Transaction.user_id == account.user_id,
+        Transaction.original_account_id.is_(None),
+    )
+
+
 async def _find_by_reference(
     db: AsyncSession, account: BankAccount, references: set[str]
 ) -> dict[str, list[Transaction]]:
@@ -131,8 +140,7 @@ async def _find_by_reference(
         result = await db.execute(
             select(Transaction)
             .where(
-                Transaction.account_id == account.id,
-                Transaction.user_id == account.user_id,
+                _bank_rows(account),
                 Transaction.entry_reference.in_(batch),
             )
             .execution_options(populate_existing=True)
@@ -156,8 +164,7 @@ async def _find_fingerprint_candidates(
         result = await db.execute(
             select(Transaction)
             .where(
-                Transaction.account_id == account.id,
-                Transaction.user_id == account.user_id,
+                _bank_rows(account),
                 tuple_(Transaction.date, Transaction.amount).in_(batch),
             )
             .execution_options(populate_existing=True)
@@ -208,17 +215,14 @@ async def find_stored(
     alike += await _find_fingerprint_candidates(db, account, rivals - fingerprints)
     rows = {row.id: row for row in alike}
     orphans = {row.id for row in rows.values() if row.entry_reference is None}
-    of_account = (
-        Transaction.account_id == account.id,
-        Transaction.user_id == account.user_id,
-    )
+    of_account = _bank_rows(account)
     latest = await db.execute(
         select(Transaction.id, Transaction.updated_at)
-        .where(*of_account)
+        .where(of_account)
         .order_by(Transaction.updated_at.desc())
         .limit(2)
     )
-    count = select(func.count()).select_from(Transaction).where(*of_account)
+    count = select(func.count()).select_from(Transaction).where(of_account)
     return Stored(
         by_reference,
         list(rows.values()),
@@ -346,6 +350,64 @@ class StorageResult:
     conflicts: int = 0
 
 
+async def _separate_imports(
+    db: AsyncSession, account: BankAccount, incoming: Answer
+) -> tuple[Answer, int, int]:
+    """Set aside the statement period once, before either reconciliation pass.
+
+    A reference already represents all its versions. Use its settled day and signed
+    amount. References and descriptions themselves can differ from the statement.
+    """
+    if not incoming.references and not any(fp for _, fp in incoming.loose):
+        return incoming, 0, 0
+
+    rows = await db.execute(
+        select(Transaction.date, Transaction.amount, func.count())
+        .where(
+            Transaction.account_id == account.id,
+            Transaction.user_id == account.user_id,
+            Transaction.original_account_id.is_not(None),
+        )
+        .group_by(Transaction.date, Transaction.amount)
+    )
+    remaining = {(day, amount): count for day, amount, count in rows}
+    if not remaining:
+        return incoming, 0, 0
+
+    first, last = min(remaining)[0], max(remaining)[0]
+    unchanged = conflicts = 0
+
+    def covered(movement: BankMovement | None) -> bool:
+        nonlocal unchanged, conflicts
+        if movement is None or movement.date is None:
+            return False
+        if not first <= movement.date <= last:
+            return False
+        # A cancellation can update a pending row by reference even without an
+        # amount. A loose row without an amount can only count as incomplete.
+        if movement.amount is None:
+            if movement.entry_reference is None:
+                return False
+            conflicts += 1
+            return True
+        key = movement.date, movement.amount
+        if remaining.get(key, 0):
+            remaining[key] -= 1
+            unchanged += 1
+        else:
+            conflicts += 1
+        return True
+
+    outside = Answer({}, [], incoming.invalid)
+    for reference, versions in incoming.references.items():
+        if not covered(versions.insertion):
+            outside.references[reference] = versions
+    for movement, fingerprint in incoming.loose:
+        if not covered(movement):
+            outside.loose.append((movement, fingerprint))
+    return outside, unchanged, conflicts
+
+
 async def store_transactions(
     db: AsyncSession,
     account: BankAccount,
@@ -375,6 +437,7 @@ async def store_transactions(
     # only this account's changes without aborting the caller's transaction or
     # committing half-processed rows.
     async with db.begin_nested():
+        incoming, imported, conflicts = await _separate_imports(db, account, incoming)
         stored = await find_stored(db, account, incoming)
         plan = make_plan(incoming, stored, downloaded_at)
         if plan.updates:
@@ -394,9 +457,9 @@ async def store_transactions(
         inserted=len(new_txns),
         complete=plan.complete,
         updated=len(plan.updates),
-        unchanged=plan.unchanged,
+        unchanged=plan.unchanged + imported,
         incomplete=plan.incomplete,
-        conflicts=plan.conflicts,
+        conflicts=plan.conflicts + conflicts,
     )
     logger.info(
         "Synced transactions account=%s new=%d updated=%d incomplete=%d conflicts=%d "
