@@ -264,6 +264,46 @@ async def test_pending_is_what_the_bank_has_not_confirmed(
     assert {state: bool(pending) for state, pending in rows} == states
 
 
+async def test_the_figures_tell_how_many_payments_are_pending(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    food, clothes = await add_categories(db, "Alimentación", "Ropa")
+    await add_budget(db, account, food)
+    francs = await add_account(db, account.user_id, "Dos", currency="XAF")
+
+    async def pending() -> tuple[int, int]:
+        await db.flush()
+        report = await month_of(db, account.user_id, NOVEMBER)
+        summary = await budgets.get_monthly_summary(db, account.user_id, 11, 2025)
+        return report.pending_count, summary.pending_count
+
+    def add(of: BankAccount, amount: str, days: int = 0, **values: Any) -> Transaction:
+        values = {"category_id": food.id, "status": "PDNG", **values}
+        row = movement(of, amount, days, **values)
+        db.add(row)
+        return row
+
+    # None of these is in the figures of the month, or may still change.
+    add(account, "-10.00", status="BOOK")
+    add(account, "-10.00", status="RJCT")
+    add(account, "0.00")
+    add(francs, "-10.00")
+    add(account, "-10.00", 40)
+    moved = add(account, "-10.00")
+    await db.flush()
+    db.add(Transfer(user_id=account.user_id, reason="own", outflow_id=moved.id))
+    assert await pending() == (0, 0)
+
+    add(account, "-10.00")
+    assert await pending() == (1, 1)
+    add(account, "4.00")  # Given back
+    assert await pending() == (2, 2)
+    # The budgets only tell about what they are for.
+    add(account, "-10.00", category_id=clothes.id)
+    add(account, "900.00", category_id=None)
+    assert await pending() == (4, 2)
+
+
 # ── The rent that is paid again from another bank ─────────────────────────────
 
 

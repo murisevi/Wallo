@@ -107,4 +107,6 @@ export interface ReportsOverviewResponse {
   transfers: TransfersLeftOut;
   /** Left out of the reports: there is no exchange rate for them. */
   unconverted_currencies: string[];
+  /** Among what was spent and earned, how many the bank has not confirmed yet. */
+  pending_count: number;
 }

@@ -212,6 +212,7 @@ class _BucketTotal:
     settled: Decimal | None  # Net amount up to today, in the currency of the account
     first_income: date | None
     first_expense: date | None
+    pending: int  # Of the income and the expenses, those that may still change
 
 
 async def _load_totals(
@@ -239,19 +240,24 @@ async def _load_totals(
     is_income = counted.c.kind == "income"
     is_expense = counted.c.kind.in_(("expense", "refund"))
     has_happened = and_(day <= date.today(), counted.c.kind != "cancelled")
+    # In the order of _BucketTotal
+    columns: list[Any] = [
+        bucket,
+        Category,
+        counted.c.is_unassigned,
+        counted.c.account_id,
+        func.sum(case((is_income, euros))),
+        func.sum(case((is_expense, -euros))),
+        # The balance needs all of them, also the transfers.
+        func.sum(case((has_happened, counted.c.amount))),
+        func.min(case((is_income, day))),
+        func.min(case((is_expense, day))),
+        func.count(
+            case((and_(counted.c.is_pending, is_income | is_expense), euros))
+        ),
+    ]
     stmt = (
-        select(
-            bucket,
-            Category,
-            counted.c.is_unassigned,
-            counted.c.account_id,
-            func.sum(case((is_income, euros))),
-            func.sum(case((is_expense, -euros))),
-            # The balance needs all of them, also the transfers.
-            func.sum(case((has_happened, counted.c.amount))),
-            func.min(case((is_income, day))),
-            func.min(case((is_expense, day))),
-        )
+        select(*columns)
         .select_from(counted)
         .outerjoin(Category, Category.id == counted.c.category_id)
         .group_by(
@@ -545,6 +551,7 @@ async def get_overview(
         balance=balance,
         transfers=await _load_transfers_left_out(db, user_id, start, end),
         unconverted_currencies=unconverted,
+        pending_count=sum(row.pending for row in rows if row.bucket < len(buckets)),
     )
 
 

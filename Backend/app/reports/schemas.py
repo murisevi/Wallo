@@ -100,6 +100,8 @@ class ReportsOverviewResponse(BaseModel):
     transfers: TransfersLeftOut
     # Without an exchange rate, so their amounts are missing from the reports.
     unconverted_currencies: list[str]
+    # Among what was spent and earned, how many the bank has not confirmed yet.
+    pending_count: int
 
 
 class CashflowItem(BaseModel):

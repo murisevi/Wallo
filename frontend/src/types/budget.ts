@@ -36,6 +36,8 @@ export interface BudgetSummary {
   comparison_message: string;
   /** Left out of the spending: there is no exchange rate for them. */
   unconverted_currencies: string[];
+  /** Among what was spent, how many the bank has not confirmed yet. */
+  pending_count: number;
 }
 
 export interface BudgetCreate {

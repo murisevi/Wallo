@@ -338,6 +338,7 @@ async def test_overview_endpoint_cost_and_isolation(
         "balance",
         "transfers",
         "unconverted_currencies",
+        "pending_count",
     }
 
     async with TestSessionLocal() as db:

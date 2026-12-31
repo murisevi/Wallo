@@ -7,6 +7,7 @@ import { Amount } from '@/components/features/amounts';
 import PeriodSelector from '@/components/features/PeriodSelector';
 import DateNavigator from '@/components/features/DateNavigator';
 import ExportCSVButton from '@/components/features/ExportCSVButton';
+import { PendingNotice } from '@/components/features/PendingNotice';
 import { TransfersNotice } from '@/components/features/transfers/TransfersNotice';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
@@ -282,10 +283,13 @@ export default function ReportsClient() {
       </div>
 
       {reports && (
-        <TransfersNotice
-          transfers={reports.transfers}
-          href={transactionsHref({ categoryId: TRANSFERS_FILTER, ...getDateRange(...period) })}
-        />
+        <div className="space-y-1 empty:hidden">
+          <PendingNotice count={reports.pending_count} />
+          <TransfersNotice
+            transfers={reports.transfers}
+            href={transactionsHref({ categoryId: TRANSFERS_FILTER, ...getDateRange(...period) })}
+          />
+        </div>
       )}
 
       {/* ── Two-column grid: Spending donut + Income donut ───────────── */}

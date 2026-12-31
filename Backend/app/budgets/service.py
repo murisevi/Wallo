@@ -63,6 +63,7 @@ _SPENDING = ("expense", "refund")
 class _CategorySpending(NamedTuple):
     month: Decimal = Decimal("0")
     through_cutoff: Decimal = Decimal("0")
+    pending: int = 0
 
 
 async def _amount_spent_by_category(
@@ -90,6 +91,7 @@ async def _amount_spent_by_category(
             counted.c.category_id,
             func.sum(spent),
             func.sum(spent).filter(counted.c.date <= (cutoff or end)),
+            func.count(spent).filter(counted.c.is_pending),
         )
         .where(
             or_(
@@ -104,8 +106,10 @@ async def _amount_spent_by_category(
     rows = (await db.execute(stmt)).all()
     # "or": a zero total keeps the plain "0" the API has always returned.
     return {
-        category_id: _CategorySpending(spent or Decimal("0"), pace or Decimal("0"))
-        for category_id, spent, pace in rows
+        category_id: _CategorySpending(
+            spent or Decimal("0"), pace or Decimal("0"), pending
+        )
+        for category_id, spent, pace, pending in rows
     }
 
 
@@ -269,6 +273,7 @@ async def get_monthly_summary(
         budgets=budget_responses,
         comparison_message=comparison,
         unconverted_currencies=await currencies_without_rate(db, user_id),
+        pending_count=sum(spending.pending for spending in spent_by_category.values()),
     )
 
 
