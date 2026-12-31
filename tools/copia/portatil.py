@@ -46,6 +46,22 @@ EMPTY = {
     "bank_oauth_states",
     "bank_session_closures",
 }
+# De un movimiento en estado final Wallo solo cambia esto: la categoría, lo que
+# decide el usuario y lo que se calcula. Cualquier otra columna se vigila, también
+# las que se añadan después.
+EDITABLE = {
+    "category",
+    "category_id",
+    "categorization_method",
+    "confidence_score",
+    "is_manually_corrected",
+    "suggested_category_id",
+    "suggested_confidence_score",
+    "suggested_categorization_method",
+    "merchant_key",
+    "updated_at",
+}
+FINAL = {"BOOK", "RJCT", "CNCL"}
 # Hash bcrypt generado una vez con 256 bits al azar, descartados.
 DISABLED = "$2b$12$WYHjmULtme1uEpBisW62WuxoZ5hD7J7IQyhVGLInEF440/Id6pjLe"
 MESSAGE = "Copia restaurada. Actualiza el token de Interactive Brokers."
@@ -537,6 +553,17 @@ def last_good(copies):
     return next((c for c in copies if not c[2].get("historial_cambiado")), None)
 
 
+def read_movements(path):
+    """Los datos vigilados de cada movimiento, por identificador."""
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.row_factory = sqlite3.Row
+        return {
+            row["id"]: {k: row[k] for k in row.keys() if k not in EDITABLE}
+            for row in db.execute("SELECT * FROM transactions")
+        }
+
+
 def changed_history(old, work):
     """Compara con la última copia sin marcar, no con la de ayer.
 
@@ -553,26 +580,19 @@ def changed_history(old, work):
     path = work / "anterior.sqlite"
     with zipfile.ZipFile(good[0]) as archive:
         path.write_bytes(archive.read("wallo.sqlite"))
-    fields = [
-        "account_id",
-        "amount",
-        "currency",
-        "date",
-        "status",
-        "description",
-        "creditor_name",
-        "debtor_name",
-    ]
-    new, before = (", ".join(f"{t}.{f}" for f in fields) for t in ("new", "before"))
-    with closing(sqlite3.connect(work / "wallo.sqlite")) as db:
-        db.execute("PRAGMA trusted_schema=OFF")
-        db.execute("ATTACH DATABASE ? AS previous", (str(path),))
-        count = db.execute(
-            f"""SELECT count(*) FROM previous.transactions before
-            LEFT JOIN transactions new USING (id)
-            WHERE before.status IN ('BOOK','RJCT','CNCL')
-              AND ({new}) IS NOT ({before})"""
-        ).fetchone()[0]
+    current = read_movements(work / "wallo.sqlite")
+    # Un dato que estaba vacío se puede completar, pero lo que había no cambia. El
+    # estado se lee como en la aplicación, que guarda algunos escritos de otra forma.
+    count = sum(
+        movement["status"].strip().upper() in FINAL
+        and any(
+            value is not None
+            and str(value).strip()
+            and current.get(key, {}).get(column) != value
+            for column, value in movement.items()
+        )
+        for key, movement in read_movements(path).items()
+    )
     if count:
         print(
             f"Aviso: {count} movimientos ya cerrados faltan o no son como en "

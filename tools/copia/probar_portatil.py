@@ -236,39 +236,74 @@ class Backup(unittest.TestCase):
             self.assertFalse(abandoned.exists())
             self.assertTrue((directory / "otra").exists())
 
+    def compare(self, statement, before="SELECT 1", marked=()):
+        """Avisos al aplicar una orden sobre una copia anterior preparada con otra."""
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            path = work / "wallo.sqlite"
+            with zipfile.ZipFile(self.good) as z:
+                path.write_bytes(z.read("wallo.sqlite"))
+            previous = work / "wallo-20250101-000000.zip"
+            for order in (before, statement):
+                if order == statement:
+                    with zipfile.ZipFile(previous, "w") as z:
+                        z.write(path, "wallo.sqlite")
+                with closing(sqlite3.connect(path)) as db:
+                    db.executescript(order)
+                    db.commit()
+            manifest = {"referencias": list(marked)}
+            with patch("sys.stderr", new_callable=io.StringIO) as log:
+                changed = p.changed_history([(previous, "", manifest)], work)
+            self.assertEqual(bool(changed), "Aviso" in log.getvalue())
+            return bool(changed)
+
     def test_changed_fields(self):
-        cases = {
-            "SELECT 1": False,
-            "UPDATE categories SET name='Otra'": False,
-            "UPDATE transactions SET category_id='otra'": False,
-            "UPDATE transactions SET amount='0.00'": True,
-            "UPDATE transactions SET date='2000-01-01'": True,
-            "UPDATE transactions SET description=NULL": True,
-            "UPDATE transactions SET creditor_name='Otro'": True,
-            "UPDATE transactions SET account_id='otra'": True,
-            # Los mismos recuentos y sumas, pero son otros movimientos.
-            "UPDATE transactions SET id='x'||id": True,
-        }
-        good = read_zip(self.good)[2]
-        marked = dict(good, historial_cambiado=True)
-        copies = [(self.good, "", marked), (self.good, "", good)]
-        with zipfile.ZipFile(self.good) as z:
-            data = z.read("wallo.sqlite")
-        with patch("sys.stderr", new_callable=io.StringIO) as log:
-            for statement, expected in cases.items():
-                with self.subTest(statement), TemporaryDirectory() as tmp:
-                    path = Path(tmp) / "wallo.sqlite"
-                    path.write_bytes(data)
-                    with closing(sqlite3.connect(path)) as db:
-                        db.execute(statement)
-                        db.commit()
-                    changed = p.changed_history(copies, Path(tmp))
-                    self.assertEqual(changed, expected)
-                    self.assertEqual("ya cerrados" in log.getvalue(), expected)
-                    log.seek(0)
-                    log.truncate()
-            # Sin ninguna buena no hay con qué desmentir la marca.
-            self.assertTrue(p.changed_history(copies[:1], self.folder))
+        with zipfile.ZipFile(self.good) as z, TemporaryDirectory() as tmp:
+            path = Path(z.extract("wallo.sqlite", tmp))
+            with closing(sqlite3.connect(path)) as db:
+                columns = [
+                    row[1] for row in db.execute("PRAGMA table_info(transactions)")
+                ]
+        self.assertLessEqual(p.EDITABLE, set(columns))
+        watched = set(columns) - p.EDITABLE
+        for column in ("user_id", "value_date", "entry_reference"):
+            self.assertIn(column, watched)
+        # Una columna futura se vigila sin tocar la herramienta.
+        add = "ALTER TABLE transactions ADD COLUMN futura TEXT;"
+        for column in sorted(watched | {"futura"}):
+            full = f"{add} UPDATE transactions SET {column}='BOOK'||rowid"
+            if column == "status":
+                full = add
+            for value, expected in (("NULL", True), ("'Otro'", True), (column, False)):
+                with self.subTest(column, value=value):
+                    order = f"UPDATE transactions SET {column}={value}"
+                    self.assertEqual(self.compare(order, full), expected)
+        for column in sorted(watched - {"id", "status"}):
+            for empty in ("NULL", "' '"):
+                with self.subTest(column, before=empty):
+                    before = f"UPDATE transactions SET {column}={empty}"
+                    order = f"UPDATE transactions SET {column}='Nuevo'"
+                    self.assertFalse(self.compare(order, before))
+        for column in sorted(p.EDITABLE):
+            with self.subTest(column):
+                order = f"UPDATE transactions SET {column}='otra'"
+                self.assertFalse(self.compare(order))
+        self.assertFalse(self.compare("UPDATE categories SET name='Otra'"))
+        self.assertTrue(self.compare("DELETE FROM transactions WHERE rowid=1"))
+        self.assertTrue(self.compare("ALTER TABLE transactions DROP COLUMN user_id"))
+
+    def test_status_as_in_wallo(self):
+        for status, expected in {
+            " book ": True,
+            "rjct": True,
+            "Cncl\t": True,
+            "PDNG": False,
+            "HOLD": False,
+        }.items():
+            with self.subTest(status):
+                before = f"UPDATE transactions SET status='{status}'"
+                order = "UPDATE transactions SET amount='0.00'"
+                self.assertEqual(self.compare(order, before), expected)
 
     def test_changed_history(self):
         def create(*args):

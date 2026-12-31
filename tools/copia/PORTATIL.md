@@ -113,10 +113,14 @@ acuse y apertura en Excel. El ensayo del contenedor no ejecuta PowerShell.
 
 ## Aviso de historial cambiado
 
-Wallo no cambia nunca la cuenta, el importe, la moneda, la fecha, el estado ni
-los textos de un movimiento en estado final (`BOOK`, `RJCT` o `CNCL`). Si alguno
-falta o es distinto, la copia se publica con un aviso y con `historial_cambiado`
-en su manifiesto. Los pagos pendientes no cuentan, porque se liquidan con otro
+De un movimiento en estado final (`BOOK`, `RJCT` o `CNCL`, sin distinguir
+mayúsculas ni espacios alrededor, como en la aplicación) Wallo solo cambia la
+categoría, lo que decide el usuario y lo que se calcula. Esas columnas están en
+`EDITABLE`, en `portatil.py`. Todas las demás se vigilan, también las que se añadan
+después: si una nueva la edita el usuario o la calcula Wallo, hay que añadirla ahí.
+Si un movimiento falta, o un dato que tenía desaparece o es otro, la copia se publica
+con un aviso y con `historial_cambiado` en su manifiesto. Que se complete un dato
+vacío no es un daño. Los pagos pendientes no cuentan, porque se liquidan con otro
 importe. Las copias siguientes se comparan con la última sin marcar. Por eso el
 aviso se repite cada día y esa última copia buena no se borra del servidor,
 aunque haya ya siete posteriores. Si el cambio es legítimo, repetir la creación
