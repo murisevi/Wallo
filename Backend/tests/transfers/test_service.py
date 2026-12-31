@@ -99,6 +99,7 @@ async def test_syncing_again_and_disconnecting_keep_the_link(db: AsyncSession) -
                 "amount": Decimal("75.00"),
                 "booking_date": DAY.isoformat(),
                 "credit_debit_indicator": indicator,
+                "status": "BOOK",
                 name: account.name,
             }
             await store_transactions(db, account, [row])

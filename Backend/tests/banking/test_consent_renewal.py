@@ -56,6 +56,7 @@ def bank() -> Any:
             "amount": Decimal("5.00"),
             "booking_date": "2026-03-04",
             "credit_debit_indicator": "DBIT",
+            "status": "BOOK",
             "remittance_information": "Cafe",
         }
     ]

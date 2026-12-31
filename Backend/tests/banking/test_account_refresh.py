@@ -51,6 +51,7 @@ def movement(ref: str, day: str = "2026-03-04") -> dict[str, Any]:
         "amount": Decimal("12.96"),
         "booking_date": day,
         "credit_debit_indicator": "DBIT",
+        "status": "BOOK",
         "remittance_information": "Cafe",
     }
 
@@ -205,10 +206,12 @@ async def test_a_failing_account_does_not_affect_the_others(
 
     bank.get_account_balances.side_effect = get_balances
     bank.get_all_transactions.side_effect = get_movements
-    await BankingService(db, bank).sync_all(user_id)
+    failures = await BankingService(db, bank).sync_all(user_id)
     await db.commit()
 
-    assert await stored_references(db) == {no_balance, good}
+    # An unreadable amount leaves a gap, but the other movement is usable.
+    assert list(failures.values()) == ["failed"]
+    assert await stored_references(db) == {no_balance, bad_movements, good}
     accounts = await accounts_by_uid(db)
     assert accounts[no_balance].balance_amount is None
     assert accounts[no_movements].balance_amount == Decimal("10.00")

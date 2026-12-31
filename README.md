@@ -176,6 +176,40 @@ The backend downloads the rates when it starts and checks for new ones every six
 hours. If the ECB does not answer, it goes on with the stored ones. Money in a
 currency without a rate is left out of the totals, and the app says so.
 
+## Pending movements
+
+When the bank confirms a pending movement, Wallo corrects the one that it has: its
+amount, its date and its state. The movement keeps its category if you chose it, and its
+links. The same goes for the ones that the bank rejects or cancels.
+
+The only proof that both are the same movement is the reference that the bank gives it in
+that account. Without one, or with one that is repeated or contradictory, Wallo does not
+guess: it leaves what it has. So a payment without a reference may still count twice, and
+reports and budgets still add up the pending and the cancelled ones.
+
+A movement stored without a reference may get one later, if it is the same in everything.
+If you chose its category or it is linked to a transfer or a recurring charge, it only
+gets the one of a payment that no other could be. Otherwise it stays as it is, and the
+log counts it as contradictory each time.
+
+If the bank leaves out the state, the direction, the date or the amount of a movement,
+Wallo stores the others and says that it could not update everything. It asks for the
+whole history again until nothing is missing. After two tries in a row it only does so
+once a day, and meanwhile it keeps asking for the recent movements. The log has the
+counts of incomplete (`banking_incomplete_history`) and contradictory movements
+(`banking_transaction_conflicts`) of each account, without any of their data.
+
+To see how much this affects a user, without changing anything or asking the bank:
+
+```bash
+cd Backend
+python -m scripts.diagnose_reconciliation \
+  --user 00000000-0000-4000-8000-000000000001 --from 2026-03-01 --to 2026-04-30
+```
+
+It prints counts and totals by account, month and currency. With `--account` and
+`--answer`, it also says what a synthetic answer of the bank would change.
+
 ## Transfers between Own Accounts
 
 Money that you move between your own accounts is neither an expense nor an income, so

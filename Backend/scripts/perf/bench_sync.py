@@ -73,6 +73,7 @@ class FakeBank:
                     "amount": Decimal(rng.randint(100, 20000)).scaleb(-2),
                     "booking_date": day.isoformat(),
                     "credit_debit_indicator": "CRDT" if "NOMINA" in text else "DBIT",
+                    "status": "BOOK",
                     "remittance_information": [text],
                 }
             )

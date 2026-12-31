@@ -68,6 +68,7 @@ def movement(reference: str, day: str = "2026-03-04") -> dict[str, Any]:
         "amount": Decimal("12.50"),
         "booking_date": day,
         "credit_debit_indicator": "DBIT",
+        "status": "BOOK",
         "remittance_information": f"Compra {reference}",
     }
 

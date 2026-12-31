@@ -373,6 +373,7 @@ async def test_disconnecting_hides_it_and_renewing_brings_it_back(
             "amount": Decimal("600.00"),
             "booking_date": YESTERDAY.isoformat(),
             "credit_debit_indicator": "DBIT",
+            "status": "BOOK",
             "remittance_information": "To Cuenta\u00a0Remunerada",
             "description": "To Cuenta\u00a0Remunerada",
             "bank_transaction_code": "TRANSFER",
