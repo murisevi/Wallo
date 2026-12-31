@@ -7,6 +7,7 @@ import { Calendar, ChevronLeft, Repeat, Search, SlidersHorizontal } from 'lucide
 import { useQueryClient } from '@tanstack/react-query';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
 import { scopeOf } from '@/lib/category-scope';
@@ -29,6 +30,7 @@ import { AccountHeader } from '@/components/features/AccountHeader';
 import { AccountTabs } from '@/components/features/AccountTabs';
 import { CategoryDialog, type CategoryTarget } from '@/components/features/categories/CategoryDialog';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
+import { MovementList } from '@/components/features/transactions/MovementList';
 import { TransactionTable } from '@/components/features/transactions/TransactionTable';
 import { UnconfirmedMerchants } from '@/components/features/UnconfirmedMerchants';
 import { Toast } from '@/components/features/Toast';
@@ -85,6 +87,7 @@ function draftOf(filters: TransactionFilters) {
 export default function TransactionsPage() {
   const { user } = useAuth();
   const { shop } = useAmountText();
+  const isPhone = useIsPhone();
   const searchParams = useSearchParams();
 
   // URL-safe filters come from the address; free-text search and per-entry selection
@@ -293,6 +296,10 @@ export default function TransactionsPage() {
     const next = expandedTxnId === txnId ? null : txnId;
     setExpandedTxnId(next);
     viewHistory.patchCurrent(window, { expandedTxnId: next });
+  }
+
+  function handleReset() {
+    navigateKeepingShop({ ...filters, accountId: account?.id, page: 1 });
   }
 
   function handleDone(message: string) {
@@ -524,22 +531,32 @@ export default function TransactionsPage() {
         )}
 
         {/* ── Movements ───────────────────────────────────────────────────── */}
-        <TransactionTable
-          filters={filters}
-          isAccountGone={isAccountGone}
-          expandedTxnId={expandedTxnId}
-          onToggleExpanded={handleToggleExpanded}
-          onEdit={(txn) => setEditing(targetOf(txn))}
-          onDone={handleDone}
-          onPage={(next) =>
-            navigateKeepingShop(
-              { ...filters, page: next },
-              next === 1 ? (merchantOf ?? null) : null,
-            )
-          }
-          onPageIntent={(next) => prefetchView({ ...filters, page: next })}
-          onReset={() => navigateKeepingShop({ ...filters, accountId: account?.id, page: 1 })}
-        />
+        {isPhone ? (
+          <MovementList
+            filters={filters}
+            isAccountGone={isAccountGone}
+            onOpen={setExpandedTxnId}
+            onMore={(next) => navigateKeepingShop({ ...filters, page: next })}
+            onReset={handleReset}
+          />
+        ) : (
+          <TransactionTable
+            filters={filters}
+            isAccountGone={isAccountGone}
+            expandedTxnId={expandedTxnId}
+            onToggleExpanded={handleToggleExpanded}
+            onEdit={(txn) => setEditing(targetOf(txn))}
+            onDone={handleDone}
+            onPage={(next) =>
+              navigateKeepingShop(
+                { ...filters, page: next },
+                next === 1 ? (merchantOf ?? null) : null,
+              )
+            }
+            onPageIntent={(next) => prefetchView({ ...filters, page: next })}
+            onReset={handleReset}
+          />
+        )}
 
         {/* ── Footer ──────────────────────────────────────────────────────── */}
         <footer className="border-t border-[#f3f4f3] pt-6 pb-2 movil:hidden">
