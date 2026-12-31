@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useIsSyncingInvestments } from '@/hooks/useInvestments';
 import { AccountCard } from '@/components/features/AccountCard';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankNotices } from '@/components/features/banking/BankNotices';
@@ -72,6 +73,7 @@ function SkeletonRow() {
 export default function DashboardPage() {
   const { user } = useAuth();
   const { data, isLoading, isError, refetch } = useDashboard();
+  const isSyncingInvestments = useIsSyncingInvestments();
 
   const firstName = user?.name?.split(' ')[0] ?? '';
   const accountCount = data?.accounts.length ?? 0;
@@ -126,8 +128,8 @@ export default function DashboardPage() {
   return (
     <div className="space-y-8">
       {/* Greeting */}
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 wrap-anywhere">
           <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
             Hola, {firstName}
           </h1>
@@ -194,6 +196,7 @@ export default function DashboardPage() {
                 <p className="text-base font-bold text-[#303333]">Inversiones</p>
                 <p className="text-xs text-[#5d605f]">
                   Datos a cierre de {formatDayMonth(investments.report_date)}
+                  {isSyncingInvestments && ' · Actualizando…'}
                 </p>
               </div>
             </div>

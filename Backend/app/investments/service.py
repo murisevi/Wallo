@@ -30,6 +30,7 @@ from app.investments.schemas import (
 )
 from app.investments.sync import (
     RequestedStatement,
+    claim_expired,
     claim_sync,
     latest_window,
     needs_sync,
@@ -130,10 +131,28 @@ async def _check_credentials(
     return RequestedStatement(start, end, reference)
 
 
+async def _lock_sync_state(
+    db: AsyncSession, connection_id: uuid.UUID
+) -> BrokerConnection | None:
+    """Recheck under the lock: a manual retry may have renewed the claim."""
+    conn = await db.get(
+        BrokerConnection, connection_id, populate_existing=True, with_for_update=True
+    )
+    if conn and conn.status == "error" and claim_expired(conn, _now()):
+        # A manual retry was interrupted. Stop polling but keep the rejection:
+        # only the user may ask IBKR to try these credentials again.
+        conn.sync_status = "idle"
+        conn.sync_claim_id = None
+        await db.flush()
+    return conn
+
+
 async def get_connection(
     db: AsyncSession, user_id: uuid.UUID
 ) -> InvestmentConnectionResponse | None:
     conn = await _find(db, user_id)
+    if conn and conn.status == "error" and claim_expired(conn, _now()):
+        conn = await _lock_sync_state(db, conn.id)
     return _to_response(conn) if conn else None
 
 
@@ -238,6 +257,33 @@ async def start_sync(
             status_code=status.HTTP_409_CONFLICT,
             detail="Ya se están actualizando tus inversiones.",
         )
+    await db.refresh(conn)
+    await db.commit()
+    return _to_response(conn), claim_id
+
+
+async def start_automatic_sync(
+    db: AsyncSession, user_id: uuid.UUID
+) -> tuple[InvestmentConnectionResponse | None, uuid.UUID | None]:
+    """Claim the connection for a sync, only if it is time to. Commits if it does.
+
+    Without a broker, or with nothing to do, it is not an error: there is no claim.
+    """
+    conn = await _find(db, user_id)
+    if conn is None:
+        return None, None
+    now = _now()
+    if not needs_sync(conn, now) and not claim_expired(conn, now):
+        return _to_response(conn), None
+    # Another sync may have ended since then, and asking again after IBKR has rejected
+    # the credentials makes it block the user. So decide and claim under one lock.
+    locked = await _lock_sync_state(db, conn.id)
+    if locked is None:
+        return None, None
+    now = _now()
+    claim_id = await claim_sync(db, conn.id, now) if needs_sync(locked, now) else None
+    if claim_id is None:
+        return _to_response(locked), None
     await db.refresh(conn)
     await db.commit()
     return _to_response(conn), claim_id

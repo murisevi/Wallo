@@ -1,0 +1,58 @@
+/**
+ * After npm run build, with Playwright and its Firefox installed:
+ *   node tests/sync/mobile.mjs
+ * Only local build files and synthetic answers. No app server or bank required.
+ */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+
+const { firefox } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const browser = await firefox.launch();
+try {
+  const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
+  await page.addInitScript(() => localStorage.setItem('access_token', 'test-session'));
+  const dashboard = {
+    currency: 'EUR', total_balance: '1', available_balance: '1', net_worth: '1',
+    reserved_for_goals: '0', savings: [], recent_transactions: [], upcoming_charges: [],
+    accounts: [{ id: 'a', bank_name: 'Demo', currency: 'EUR', balance: '1', iban: null }],
+  };
+  let fail = true;
+  await page.route('**/*', (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (pathname === '/dashboard') return route.fulfill({ path: '.next/server/app/dashboard.html' });
+    if (pathname.startsWith('/_next/static/')) {
+      return route.fulfill({ path: join('.next', pathname.slice('/_next/'.length)) });
+    }
+    const headers = { 'Access-Control-Allow-Origin': '*' };
+    if (route.request().method() === 'OPTIONS') {
+      return route.fulfill({ headers: { ...headers, 'Access-Control-Allow-Headers': 'authorization' } });
+    }
+    const json = (body) => route.fulfill({ headers, json: body });
+    switch (pathname.replace(/^\/api\/v1/, '')) {
+      case '/auth/me': return json({ id: 'user', name: 'Maximiliano', currency: 'EUR' });
+      case '/dashboard/': return json(dashboard);
+      case '/banking/connections': return json([{ status: 'active', last_synced_at: new Date().toISOString() }]);
+      case '/banking/sync/automatic': return json({ updated: false });
+      case '/investments/sync/automatic': return json(null);
+      case '/banking/sync': return route.fulfill({ headers, status: fail ? 503 : 204 });
+      default: return route.abort();
+    }
+  });
+
+  await page.goto('http://localhost:8000/dashboard');
+  const update = page.getByRole('button', { name: 'Actualizar', exact: true });
+  await update.click();
+  const alert = page.getByRole('alert').filter({ hasText: 'actualizar tus bancos' });
+  await alert.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const greeting = page.getByRole('heading', { name: 'Hola, Maximiliano' });
+  const row = greeting.locator('../..');
+  assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  const box = await alert.boundingBox();
+  assert.ok(box && box.x >= 0 && box.x + box.width <= 320);
+  fail = false;
+  await update.click();
+  await alert.waitFor({ state: 'hidden' });
+} finally {
+  await browser.close();
+}

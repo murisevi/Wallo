@@ -312,6 +312,11 @@ export const bankingApi = {
     return api.post<void>('/banking/sync');
   },
 
+  /** Only right after signing in: the bank is told that they are present here too. */
+  syncOnLogin(): Promise<{ updated: boolean }> {
+    return api.post<{ updated: boolean }>('/banking/sync/login');
+  },
+
   /** Ask the banks for new data if it is time to. The server decides. */
   syncAutomatically(): Promise<{ updated: boolean }> {
     return api.post<{ updated: boolean }>('/banking/sync/automatic');
@@ -568,6 +573,11 @@ export const investmentsApi = {
 
   sync(): Promise<InvestmentConnectionResponse> {
     return api.post<InvestmentConnectionResponse>('/investments/sync');
+  },
+
+  /** Start an update if it is time to. The server decides. Null without a broker. */
+  syncAutomatically(): Promise<InvestmentConnectionResponse | null> {
+    return api.post<InvestmentConnectionResponse | null>('/investments/sync/automatic');
   },
 
   getOverview(period: InvestmentPeriod = '1y', options?: GetOptions): Promise<OverviewResponse> {

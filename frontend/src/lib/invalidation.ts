@@ -1,5 +1,7 @@
 import type { Query, QueryClient } from '@tanstack/react-query';
+import { getSessionMark } from '@/lib/auth';
 import { queries } from '@/lib/queries';
+import { tellOtherTabs } from '@/lib/tabs';
 import type { BankConnection } from '@/types/settings';
 import type { InvestmentConnectionResponse } from '@/types/investments';
 
@@ -99,6 +101,49 @@ const isDashboard = startsWith(['dashboard']);
 const isInvestmentData: Filter = (query) =>
   isInvestment(query) && query.queryKey[1] !== 'connection';
 
+function reportChanged(a: InvestmentConnectionResponse, b: InvestmentConnectionResponse) {
+  return (
+    a.last_synced_at !== b.last_synced_at ||
+    a.last_report_date !== b.last_report_date ||
+    a.history_from !== b.history_from ||
+    a.history_complete !== b.history_complete
+  );
+}
+
+/**
+ * Follow accepted writes, including GETs that finish before a visit's POST. React can
+ * batch both into one render, hiding the previous broker or the end of a sync.
+ */
+export function watchInvestmentConnection(client: QueryClient): void {
+  const { queryKey } = queries.investmentConnection();
+  let previous = client.getQueryData(queryKey);
+  client.getQueryCache().subscribe((event) => {
+    if (!isInvestment(event.query) || event.query.queryKey[1] !== 'connection') return;
+    if (event.type !== 'updated' && event.type !== 'removed') return;
+    const before = previous;
+    const current = client.getQueryData(queryKey);
+    previous = current;
+    if (event.type !== 'updated' || event.action.type !== 'success') return;
+    if (!current) {
+      if (before || event.action.manual) {
+        client.removeQueries({ predicate: isInvestmentData });
+        void forget(client, isDashboard);
+      }
+      return;
+    }
+    if (before && before.id !== current.id) {
+      void forget(client, (query) => isInvestmentData(query) || isDashboard(query));
+      return;
+    }
+    if (current.sync_status !== 'idle' || before === undefined) return;
+    const finished = before?.sync_status === 'running';
+    if (finished || !before || reportChanged(before, current)) {
+      void invalidateInvestments(client);
+      if (finished) tellOtherTabs('investments-synced');
+    }
+  });
+}
+
 /** Publish a mutation to the existing observer before an older GET can win. */
 export function setInvestmentConnection(
   queryClient: QueryClient,
@@ -109,10 +154,6 @@ export function setInvestmentConnection(
   // the same turn so a logout cannot clear the cache between them.
   void queryClient.cancelQueries({ queryKey, exact: true });
   queryClient.setQueryData(queryKey, connection);
-  if (connection === null) {
-    queryClient.removeQueries({ predicate: isInvestmentData });
-    void forget(queryClient, isDashboard); // Its net worth included them.
-  }
 }
 
 /** How many changes of the connection have been requested, and the first still valid. */
@@ -135,14 +176,53 @@ function brokerChangesOf(queryClient: QueryClient) {
  */
 export function startBrokerChange(
   queryClient: QueryClient,
+  source: 'manual' | 'automatic' = 'manual',
 ): (connection: InvestmentConnectionResponse | null) => boolean {
   const changes = brokerChangesOf(queryClient);
   const turn = ++changes.requested;
+  const mark = getSessionMark();
+  const firstValid = changes.firstValid;
+  const { queryKey } = queries.investmentConnection();
+  const before = queryClient.getQueryData(queryKey);
   return (connection) => {
+    if (getSessionMark() !== mark) return false;
+    const current = queryClient.getQueryData(queryKey);
+    if (source === 'automatic') {
+      // A visit observes a possible disconnection. It must never supersede
+      // a later request or an explicit change published in the meantime. But it may
+      // have started a sync that the other answer does not know about: ask again.
+      if (turn !== changes.requested || firstValid !== changes.firstValid) {
+        void queryClient.invalidateQueries({ queryKey });
+        return false;
+      }
+      // A GET may have already observed a replacement or a more recent report.
+      // If the answers conflict, keep the newer observation and recheck it.
+      if (current !== before && current !== undefined) {
+        const conflictingReport =
+          current && connection && reportChanged(current, connection) &&
+          (current.last_synced_at ?? '') >= (connection.last_synced_at ?? '');
+        if (current?.id !== connection?.id || conflictingReport) {
+          void queryClient.invalidateQueries({ queryKey });
+          return false;
+        }
+      }
+      // No broker on first load is ordinary: keep the dashboard intact.
+      if (!connection && !current) return false;
+      changes.firstValid = turn;
+      setInvestmentConnection(queryClient, connection);
+      return true;
+    }
     if (turn < changes.firstValid) {
-      void queryClient.invalidateQueries({ queryKey: queries.investmentConnection().queryKey });
+      // A disconnection is never too old: what it deleted may still be on screen.
+      if (connection === null) void forgetBrokerData(queryClient);
+      else void queryClient.invalidateQueries({ queryKey });
       return false;
     }
+    // A GET or a visit may have already seen this broker disappear elsewhere.
+    if (
+      connection && before?.id === connection.id &&
+      current !== undefined && current?.id !== connection.id
+    ) return false;
     changes.firstValid = connection ? turn : changes.requested + 1;
     setInvestmentConnection(queryClient, connection);
     return true;

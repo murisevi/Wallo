@@ -3,7 +3,12 @@
  * the server again. It uses the storage events, like the session does, so both arrive in
  * order and a tab never hears itself.
  */
-const TAB_NEWS = ['bank-disconnected', 'broker-disconnected'] as const;
+const TAB_NEWS = [
+  'bank-disconnected',
+  'broker-disconnected',
+  'bank-synced',
+  'investments-synced',
+] as const;
 export type TabNews = (typeof TAB_NEWS)[number];
 
 const NEWS_KEY = 'wallo:news';

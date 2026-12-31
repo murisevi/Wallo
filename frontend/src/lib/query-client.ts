@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { mayHaveHappened } from '@/lib/api';
+import { watchInvestmentConnection } from '@/lib/invalidation';
 
 const MINUTE_MS = 60_000;
 
@@ -9,7 +10,7 @@ export function shouldRetry(failureCount: number, error: Error): boolean {
 }
 
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 2 * MINUTE_MS,
@@ -19,4 +20,6 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+  watchInvestmentConnection(client);
+  return client;
 }

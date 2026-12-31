@@ -163,6 +163,31 @@ async def sync_endpoint(
     return connection
 
 
+@router.post("/sync/automatic", response_model=InvestmentConnectionResponse | None)
+async def sync_automatically_endpoint(
+    current_user: CurrentUser,
+    db: DbSession,
+    client: FlexClientDep,
+    benchmark: BenchmarkDep,
+    redis: RedisClient,
+    session_factory: SessionFactoryDep,
+    background_tasks: BackgroundTasks,
+) -> InvestmentConnectionResponse | None:
+    """Start a sync if it is time to. For the app to call when it is opened."""
+    connection, claim_id = await service.start_automatic_sync(db, current_user.id)
+    if connection is not None and claim_id is not None:
+        background_tasks.add_task(
+            run_sync,
+            session_factory,
+            client,
+            connection.id,
+            claim_id=claim_id,
+            redis=redis,
+            benchmark=benchmark,
+        )
+    return connection
+
+
 @router.get("/overview", response_model=OverviewResponse)
 async def overview_endpoint(
     current_user: CurrentUser, db: DbSession, period: Period = "1y"

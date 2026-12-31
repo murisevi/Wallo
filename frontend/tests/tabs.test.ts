@@ -210,3 +210,44 @@ describe('disconnecting, in two tabs', () => {
     assert.equal(second.client.getQueryCache().findAll({ queryKey: ['investments'] }).length, 0);
   });
 });
+
+describe('new data, in two tabs', () => {
+  it('from the banks: the other one asks again for what it shows', async () => {
+    const accounts = new QueryObserver(second.client, queries.accounts());
+    const stop = accounts.subscribe(() => undefined);
+    requests[0].answer(200, [{ id: 'old' }]);
+    await settle();
+    second.client.setQueryData<unknown>(queries.goals().queryKey, []);
+
+    tellOtherTabs('bank-synced');
+    deliverStorageEvents();
+    await settle();
+
+    assert.deepEqual(requests.map(({ path }) => path), ['/banking/accounts', '/banking/accounts']);
+    // What was there stays on screen meanwhile.
+    assert.deepEqual(accounts.getCurrentResult().data, [{ id: 'old' }]);
+    assert.equal(second.client.getQueryState(queries.goals().queryKey)?.isInvalidated, false);
+    assert.deepEqual(second.seen, []);
+    stop();
+  });
+
+  it('from the broker: the investments, the net worth and their date', () => {
+    const affected = [
+      queries.dashboard().queryKey,
+      queries.investmentPortfolio().queryKey,
+      queries.investmentConnection().queryKey,
+    ];
+    const others = [queries.accounts().queryKey, queries.goals().queryKey];
+    for (const key of [...affected, ...others]) second.client.setQueryData<unknown>(key, {});
+
+    tellOtherTabs('investments-synced');
+    deliverStorageEvents();
+
+    const invalidated = (key: readonly unknown[]) =>
+      second.client.getQueryState(key)?.isInvalidated;
+    assert.deepEqual(affected.map(invalidated), [true, true, true]);
+    assert.deepEqual(others.map(invalidated), [false, false]);
+    // Nothing is on screen, so nothing is asked for.
+    assert.equal(requests.length, 0);
+  });
+});

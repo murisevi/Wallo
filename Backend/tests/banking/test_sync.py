@@ -98,26 +98,35 @@ def ago(**delta: float) -> datetime:
 @pytest.mark.parametrize(
     ("attempts", "due"),
     [
-        ([], {Trigger.USER, Trigger.VISIT, Trigger.DAILY}),
+        ([], set(Trigger)),
+        # Somebody has just signed in, or the button has just been pressed.
+        ([attempt(ago(minutes=2))], {Trigger.USER}),
+        ([attempt(ago(minutes=2), attended=True)], {Trigger.USER}),
+        ([attempt(ago(minutes=3), attended=True)], {Trigger.USER, Trigger.LOGIN}),
         # Recent data, wherever it came from.
-        ([attempt(ago(hours=1))], {Trigger.USER}),
-        ([attempt(ago(hours=1), attended=True)], {Trigger.USER}),
+        ([attempt(ago(hours=4.9))], {Trigger.USER, Trigger.LOGIN}),
+        ([attempt(ago(hours=4.9), attended=True)], {Trigger.USER, Trigger.LOGIN}),
+        # Any other error does not keep the user waiting longer.
+        ([attempt(ago(minutes=3), error="failed")], {Trigger.USER, Trigger.LOGIN}),
         # Today's daily sync is done, but the data is no longer recent.
-        ([attempt(ago(hours=3))], {Trigger.USER, Trigger.VISIT}),
+        ([attempt(ago(hours=5))], {Trigger.USER, Trigger.LOGIN, Trigger.VISIT}),
         # The last one was yesterday, or before 4:00 UTC today.
-        ([attempt(ago(hours=9))], {Trigger.USER, Trigger.VISIT, Trigger.DAILY}),
+        ([attempt(ago(hours=9))], set(Trigger)),
         # The bank asked for a break.
-        ([attempt(ago(hours=5), error="rate_limited")], {Trigger.USER}),
+        ([attempt(ago(hours=5.9), error="rate_limited")], {Trigger.USER}),
         (
-            [attempt(ago(hours=7), error="rate_limited")],
-            {Trigger.USER, Trigger.VISIT},
+            [attempt(ago(hours=6), error="rate_limited")],
+            {Trigger.USER, Trigger.LOGIN, Trigger.VISIT},
         ),
         # The four of the day are spent.
-        ([attempt(ago(hours=h)) for h in (23, 18, 14, 9)], {Trigger.USER}),
+        (
+            [attempt(ago(hours=h)) for h in (23, 18, 14, 9)],
+            {Trigger.USER, Trigger.LOGIN},
+        ),
         # Those that the user asked for do not count.
         (
             [attempt(ago(hours=h), attended=True) for h in (23, 18, 14, 9)],
-            {Trigger.USER, Trigger.VISIT, Trigger.DAILY},
+            set(Trigger),
         ),
     ],
 )
@@ -159,11 +168,11 @@ async def test_the_daily_sync_happens_once_even_if_the_app_is_never_opened(
         clock.advance(minutes=15)
 
     # The first one catches up with the day before.
-    assert done == ["10 03:00", "10 05:00", "11 04:00"]
+    assert done == ["10 03:00", "10 08:00", "11 04:00"]
 
 
 @pytest.mark.parametrize("trigger", list(Trigger))
-async def test_only_the_user_counts_as_present(
+async def test_only_the_button_and_signing_in_count_as_present(
     db: AsyncSession, bank: Any, trigger: Trigger
 ) -> None:
     connection = await make_connection(db)
@@ -171,11 +180,27 @@ async def test_only_the_user_counts_as_present(
     assert await sync_user(db, bank, connection.user_id, trigger, **PSU)
 
     sent = bank.get_account_balances.await_args.kwargs
-    is_user = trigger is Trigger.USER
+    is_user = trigger in (Trigger.USER, Trigger.LOGIN)
     assert sent == (PSU if is_user else dict.fromkeys(PSU))
     (logged,) = (await db.scalars(select(BankSyncAttempt))).all()
     assert (logged.is_attended, logged.error) == (is_user, None)
     assert logged.finished_at is not None
+
+
+async def test_signing_in_does_not_spend_the_limit_of_the_day(
+    db: AsyncSession, bank: Any, clock: Any
+) -> None:
+    connection = await make_connection(db)
+    user_id = connection.user_id
+    for _ in range(6):
+        assert await sync_user(db, bank, user_id, Trigger.LOGIN, **PSU)
+        clock.advance(minutes=2)
+        assert not await sync_user(db, bank, user_id, Trigger.LOGIN, **PSU)
+        clock.advance(minutes=1)
+
+    assert bank.get_account_balances.await_count == 6
+    clock.advance(hours=5)
+    assert await sync_user(db, bank, user_id, Trigger.VISIT)
 
 
 async def test_simultaneous_visits_share_one_sync(bank: Any) -> None:
@@ -266,25 +291,32 @@ async def test_one_failing_user_does_not_stop_the_others(
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-async def test_automatic_endpoint(
+@pytest.mark.parametrize("path", ["automatic", "login"])
+async def test_automatic_endpoints(
     client: AsyncClient,
     db: AsyncSession,
     bank: Any,
     monkeypatch: pytest.MonkeyPatch,
     enabled: bool,
+    path: str,
 ) -> None:
     monkeypatch.setitem(app.dependency_overrides, get_eb_client, lambda: bank)
     monkeypatch.setattr(settings, "banking_auto_sync", enabled)
     connection = await make_connection(db)
     token, _ = await create_user_session(db, connection.user_id, label="test")
     await db.commit()
-    url = "/api/v1/banking/sync/automatic"
-    headers = {"Authorization": f"Bearer {token}"}
+    url = f"/api/v1/banking/sync/{path}"
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": "browser"}
 
     answers = [(await client.post(url, headers=headers)).json() for _ in range(2)]
 
     assert answers == [{"updated": enabled}, {"updated": False}]
     assert bank.get_account_balances.await_count == enabled
+    if enabled:
+        sent = bank.get_account_balances.await_args.kwargs
+        is_login = path == "login"
+        assert sent["psu_user_agent"] == ("browser" if is_login else None)
+        assert bool(sent["psu_ip"]) == is_login
     assert (await client.post(url)).status_code == 401
 
 

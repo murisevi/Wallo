@@ -1,10 +1,13 @@
 // frontend/src/hooks/useInvestments.ts
 'use client';
 
-import { useEffect, useRef } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { investmentsApi, mayHaveHappened } from '@/lib/api';
+import { useCallback, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useVisits, type Visit } from '@/hooks/useVisits';
+import { investmentsApi, mayHaveHappened, NetworkError } from '@/lib/api';
+import { getSessionMark } from '@/lib/auth';
 import { forgetBrokerData, invalidateInvestments, startBrokerChange } from '@/lib/invalidation';
+import { retryInitialSync } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
 import { tellOtherTabs } from '@/lib/tabs';
 import type {
@@ -13,32 +16,70 @@ import type {
   InvestmentPeriod,
 } from '@/types/investments';
 
-const SYNC_POLL_MS = 3_000;
-/** The user has nothing else to look at until the first report arrives. */
-const FIRST_SYNC_POLL_MS = 1_500;
-
+/** The layout follows its updates, whatever started them: see useAutomaticInvestmentSync. */
 export function useInvestmentConnection() {
-  const queryClient = useQueryClient();
+  return useQuery(queries.investmentConnection());
+}
 
-  const query = useQuery({
-    ...queries.investmentConnection(),
-    refetchInterval: ({ state: { data } }) => {
-      if (data?.sync_status !== 'running') return false;
-      return data.last_report_date ? SYNC_POLL_MS : FIRST_SYNC_POLL_MS;
+/** Whether the investments are being updated, as far as this tab knows. It asks nothing. */
+export function useIsSyncingInvestments(): boolean {
+  const { data } = useQuery({ ...queries.investmentConnection(), enabled: false });
+  return data?.sync_status === 'running';
+}
+
+const pendingVisits = new WeakMap<QueryClient, { mark: string; request: Promise<void> }>();
+
+/** The page, layout and recovery can all notice the same interrupted sync. */
+export function syncInvestmentsWhenDue(client: QueryClient, mark = getSessionMark()): Promise<void> {
+  // An offline mutation can resume after the session that requested it ended.
+  if (!mark || mark !== getSessionMark()) return Promise.resolve();
+  const pending = pendingVisits.get(client);
+  if (pending?.mark === mark) return pending.request;
+
+  const publish = startBrokerChange(client, 'automatic');
+  const request = investmentsApi
+    .syncAutomatically()
+    .then((connection) => {
+      publish(connection);
+    })
+    .finally(() => {
+      if (pendingVisits.get(client)?.request === request) pendingVisits.delete(client);
+    });
+  pendingVisits.set(client, { mark, request });
+  return request;
+}
+
+export function useSyncInvestmentsWhenDue() {
+  const queryClient = useQueryClient();
+  const { mutate } = useMutation({
+    mutationFn: ({ mark }: { mark: string | null; visit: Visit }) =>
+      syncInvestmentsWhenDue(queryClient, mark),
+    onError: (error, { mark, visit }) => {
+      if (visit !== 'return' && mark === getSessionMark() && error instanceof NetworkError) {
+        retryInitialSync('investments');
+      }
     },
   });
+  return useCallback((visit: Visit) => mutate({ visit, mark: getSessionMark() }), [mutate]);
+}
 
-  const prevSyncStatus = useRef<string | undefined>(undefined);
+/**
+ * Keep the investments recent from any section, like the bank data. It is also the only
+ * one that waits for an update to end, to show what it brought.
+ */
+export function useAutomaticInvestmentSync() {
+  const queryClient = useQueryClient();
+  const syncWhenDue = useSyncInvestmentsWhenDue();
+  useVisits('investments', syncWhenDue);
 
+  const { data } = useQuery(queries.runningInvestmentSync());
+  // Interrupted, by a restart of the server for example. It is asked for once each time.
+  const isInterrupted = data?.sync_status === 'running' && data.needs_sync;
   useEffect(() => {
-    const current = query.data?.sync_status;
-    if (prevSyncStatus.current === 'running' && current === 'idle') {
-      void invalidateInvestments(queryClient);
-    }
-    prevSyncStatus.current = current;
-  }, [query.data?.sync_status, queryClient]);
-
-  return query;
+    if (!isInterrupted) return;
+    const latest = queryClient.getQueryData(queries.investmentConnection().queryKey);
+    if (latest?.sync_status === 'running' && latest.needs_sync) syncWhenDue('return');
+  }, [isInterrupted, syncWhenDue, queryClient]);
 }
 
 export function useConnectBroker() {

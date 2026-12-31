@@ -504,11 +504,14 @@ docker compose -p wallo-prod -f docker-compose.prod.yml exec backend python -m a
 
 - The server downloads new data early every day (04:00 UTC). If it was off at that
   time, it does so when it starts.
-- Opening the app, or coming back to its tab, asks for new data when what is stored is
-  more than 2 hours old. The stored figures stay on screen meanwhile.
+- Signing in asks the banks for new data, unless they were asked in the last 3 minutes.
+- Opening the app with the session already open, or coming back to its tab, does so when
+  what is stored is more than 5 hours old. The stored figures stay on screen meanwhile.
 - Banks serve at most 4 downloads a day without the user asking for them (PSD2, RTS
-  art. 36). Both of the above share that limit.
-- The "Actualizar" button always asks the bank, as the user is present.
+  art. 36). The daily download and opening the app share that limit.
+- The "Actualizar" button always asks the bank. Neither it nor signing in spends that
+  limit, as the user is present.
+- The investments are also updated from any section, when there is a newer report.
 - Banks give access for a limited time, 180 days at most. The dashboard warns 14 days
   before it ends, and "Renovar" gives access again and keeps the accounts, movements and
   categories.
@@ -720,7 +723,7 @@ so run `make lint-backend` and `make format-check` locally on modified files.
 | `ENABLE_BANKING_PRIVATE_KEY_PATH` | Path to the `.pem` key, relative to `Backend/`. |
 | `ENABLE_BANKING_ENVIRONMENT` | Usually `sandbox` during development, `demo` in isolated demo. |
 | `ENABLE_BANKING_REDIRECT_URL` | Authorized URL where Enable Banking returns the `code`. |
-| `BANKING_AUTO_SYNC` | Download new bank data early every day (default `true`). |
+| `BANKING_AUTO_SYNC` | Download new bank data without pressing "Actualizar": every day, when signing in and when opening the app (default `true`). |
 | `MERCHANT_MODEL_API_KEY` | Optional Anthropic API key, to find out what the unknown shops sell. Use one of its own, with a low spending limit. |
 | `CATEGORY_HOUSING_SPLIT` | Shows "Vivienda" as "Alquiler e hipoteca" (default `false`). Turn it on when no furniture is left in it. |
 | `NEXT_PUBLIC_API_URL` | Public backend URL used by the frontend outside Docker. Docker sets it to `/api/v1`. |

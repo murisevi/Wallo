@@ -2,7 +2,14 @@ import type { QueryClient } from '@tanstack/react-query';
 import { authApi, UNAUTHORIZED_EVENT } from '@/lib/api';
 import { changesToken, clearToken, getSessionMark, getToken, setToken } from '@/lib/auth';
 import { clearPendingBankStates } from '@/lib/banking-state';
-import { forgetBankData, forgetBrokerData } from '@/lib/invalidation';
+import {
+  forgetBankData,
+  forgetBrokerData,
+  invalidateAfter,
+  invalidateInvestments,
+} from '@/lib/invalidation';
+import { clearLoginSyncState } from '@/lib/login-sync';
+import { queries } from '@/lib/queries';
 import { newsFromTab } from '@/lib/tabs';
 
 /** Only the most recent authentication attempt may update this provider. */
@@ -54,6 +61,7 @@ export function rotateSession(queryClient: QueryClient, token: string): void {
 /** The session is over, whoever ended it. */
 export function endSession(queryClient: QueryClient): void {
   clearPendingBankStates();
+  clearLoginSyncState();
   clearToken();
   queryClient.clear();
 }
@@ -96,6 +104,12 @@ export function watchSession(
     const news = newsFromTab(event);
     if (news === 'bank-disconnected') void forgetBankData(queryClient);
     if (news === 'broker-disconnected') void forgetBrokerData(queryClient);
+    if (news === 'bank-synced') void invalidateAfter(queryClient, 'bankData');
+    if (news === 'investments-synced') {
+      void invalidateInvestments(queryClient);
+      // It says until which day there is data, and only the other tab was following it.
+      void queryClient.invalidateQueries({ queryKey: queries.investmentConnection().queryKey });
+    }
   }
   // A page kept by the browser to go back to it (from the bank, for example) hears
   // nothing of what the other tabs do meanwhile.
