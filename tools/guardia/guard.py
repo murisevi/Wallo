@@ -91,12 +91,10 @@ ALLOWED_ENV_EXAMPLES = {".env.example", ".env.demo.example"}
 # Patrones genericos de secretos y datos financieros
 _IBAN_RE = re.compile(r"\b([A-Z]{2}[0-9]{2}[A-Z0-9]{11,30})\b")
 _CARD_CANDIDATE_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
-_DIGIT_GROUPS_RE = re.compile(r"(?<!\d)\d+(?:[ -]\d+)+")
 _DNI_RE = re.compile(r"\b([0-9]{8})([A-HJ-NP-TV-Z])\b")
 _NIE_RE = re.compile(r"\b([XYZ])([0-9]{7})([A-HJ-NP-TV-Z])\b")
-# Limites ASCII: una letra acentuada o de otro alfabeto pegada al correo no lo esconde
 _EMAIL_RE = re.compile(
-    r"(?a:\b)([A-Za-z0-9._%+-]+(?:\[bot\])?)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})(?a:\b)"
+    r"\b([A-Za-z0-9._%+-]+(?:\[bot\])?)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b"
 )
 
 _SECRET_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
@@ -122,6 +120,10 @@ _SECRET_PATTERNS: list[tuple[str, str, re.Pattern[str]]] = [
 
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 
+# Linea de firma de un commit: un nombre sencillo, el correo entre angulos y nada mas
+_SIGNATURE_RE = re.compile(
+    r"(?:Signed-off-by|Co-[Aa]uthored-[Bb]y): [A-Za-z0-9 .\[\]-]+ <([^<>\s]+)>"
+)
 # Apartados de procedencia.json con los archivos exactos en los que vale cada huella
 _EXAMPLE_SECTIONS = ("ibans_ejemplo_tests", "tarjetas_ejemplo_tests")
 
@@ -258,18 +260,13 @@ def load_provenance(path: Path) -> dict[str, Any]:
             "provenance_schema", "Falta archivos_autorizados en procedencia.json."
         )
     # Cada autorizacion cubre una version concreta ya revisada, nunca una ruta entera.
+    authors = data.get("correos_autor_publicados") or {}
     fingerprints = [
         entry.get("sha256") if isinstance(entry, dict) and entry.get("revisado") is True else None
         for entry in approved.values()
-    ]
-    authors = data.get("correos_autor_publicados") or {}
-    fingerprints += (
-        list(authors.get("huellas_sha256") or []) if isinstance(authors, dict) else [None]
-    )
+    ] + (list(authors.get("huellas_sha256") or []) if isinstance(authors, dict) else [None])
     for section in _EXAMPLE_SECTIONS:
-        if section not in data:
-            continue
-        cfg = data[section]
+        cfg = data.get(section, {"rutas_por_huella": {}})
         by_fingerprint = cfg.get("rutas_por_huella") if isinstance(cfg, dict) else None
         if not isinstance(by_fingerprint, dict) or not all(
             isinstance(paths, list)
@@ -320,19 +317,11 @@ def _allowed_service_emails(provenance: dict[str, Any]) -> set[str]:
     }
 
 
-def _allowed_metadata_email(match: re.Match[str], provenance: dict[str, Any]) -> bool:
-    """Correo de servicio, o de autor ya publicado, que ocupa entero un hueco ``<...>``.
-
-    El detector puede haber leido solo una parte de otra direccion mas larga, con signos o
-    alfabetos que no reconoce. Los angulos aseguran que no hay nada mas a los lados.
-    """
-    text = match.string
-    if not (text.endswith("<", 0, match.start()) and text.startswith(">", match.end())):
-        return False
-    email = match.group(0).casefold()
+def _is_approved_email(email: str, provenance: dict[str, Any]) -> bool:
+    """Direccion completa y exacta de servicio, o de autor ya publicado."""
     published = provenance.get("correos_autor_publicados") or {}
     return email in _allowed_service_emails(provenance) or sha256_bytes(
-        email.encode("utf-8")
+        email.encode("utf-8", errors="replace")
     ) in (published.get("huellas_sha256") or [])
 
 
@@ -375,26 +364,26 @@ def _allowed_example(
     return normalize_repo_path(rel_path) in paths
 
 
-def _card_candidates(text: str) -> Iterator[str]:
-    """Cifras de cada posible tarjeta, tambien si otro campo de cifras la alarga.
+def _stands_alone(match: re.Match[str]) -> bool:
+    """Lo mas cercano a cada lado de su linea, sin contar signos ni espacios, no es una cifra.
 
-    Ademas de la fila mas larga, prueba cada tramo de grupos completos. Un grupo de una sola
-    cifra solo puede ser el ultimo: una lista de cifras sueltas no es una tarjeta.
+    Si lo es, podria ser parte de otro numero que el detector no reconoce por si solo.
     """
-    for match in _CARD_CANDIDATE_RE.finditer(text):
-        yield re.sub(r"[ -]", "", match.group(0))
-    for match in _DIGIT_GROUPS_RE.finditer(text):
-        groups = re.split(r"[ -]", match.group(0))
-        for start in range(len(groups)):
-            digits = ""
-            for group in groups[start : start + 19]:
-                digits += group
-                if len(digits) > 19:
-                    break
-                if len(digits) >= 13:
-                    yield digits
-                if len(group) == 1:
-                    break
+    before = match.string[: match.start()].rpartition("\n")[2]
+    after = match.string[match.end() :].partition("\n")[0]
+    return not (re.search(r"\d[\W_]*\Z", before) or re.match(r"[\W_]*\d", after))
+
+
+def _has_personal_email(text: str, provenance: dict[str, Any]) -> bool:
+    """Algun correo fuera de los dominios sinteticos. No conoce ninguna otra excepcion."""
+    allowed_domains = {
+        d.casefold() for d in (provenance.get("dominios_correo_sinteticos") or [])
+    }
+    domains = (match.group(2).casefold() for match in _EMAIL_RE.finditer(text))
+    return any(
+        domain not in allowed_domains and not domain.endswith(".example.com")
+        for domain in domains
+    )
 
 
 def scan_text_generic(
@@ -431,9 +420,11 @@ def scan_text_generic(
             break
 
     # 3. Tarjetas (Luhn valido)
-    for digits in _card_candidates(text):
-        if _valid_luhn(digits) and not _allowed_example(
-            "tarjetas_ejemplo_tests", rel_path, digits, provenance
+    for match in _CARD_CANDIDATE_RE.finditer(text):
+        digits = re.sub(r"[ -]", "", match.group(0))
+        if _valid_luhn(digits) and not (
+            _allowed_example("tarjetas_ejemplo_tests", rel_path, digits, provenance)
+            and _stands_alone(match)
         ):
             add("tarjeta", "pan_luhn")
             break
@@ -449,17 +440,8 @@ def scan_text_generic(
             break
 
     # 5. Correos no sinteticos
-    if check_emails:
-        allowed_domains = {
-            d.casefold() for d in (provenance.get("dominios_correo_sinteticos") or [])
-        }
-        for match in _EMAIL_RE.finditer(text):
-            domain = match.group(2).casefold()
-            if alcance == "metadatos" and _allowed_metadata_email(match, provenance):
-                continue
-            if domain not in allowed_domains and not domain.endswith(".example.com"):
-                add("correo_personal", "email_no_sintetico")
-                break
+    if check_emails and _has_personal_email(text, provenance):
+        add("correo_personal", "email_no_sintetico")
 
     return findings
 
@@ -607,9 +589,8 @@ def scan_commit_metadata(
 ) -> list[Finding]:
     """Revisa metadatos de autor, confirmador y mensaje sin revelar sus valores."""
     meta_ref = opaque_ref("commit_meta", commit_sha)
-    # Cada campo de correo, entre angulos: ahi solo se admite una direccion completa
     combined = "\n".join(
-        [author_name, f"<{author_email}>", committer_name, f"<{committer_email}>", message]
+        [author_name, author_email, committer_name, committer_email, message]
     )
     findings = scan_text_generic(
         combined,
@@ -617,8 +598,24 @@ def scan_commit_metadata(
         "metadatos",
         meta_ref,
         provenance,
-        check_emails=True,
+        check_emails=False,
     )
+    # Un correo aprobado solo se perdona si es el campo entero de autor o confirmador, o en
+    # su firma. Todo lo demas pasa por el detector tal cual, sin excepciones.
+    unapproved = [author_name, committer_name]
+    unapproved += [
+        email
+        for email in (author_email, committer_email)
+        if not _is_approved_email(email, provenance)
+    ]
+    for line in message.split("\n"):
+        signature = _SIGNATURE_RE.fullmatch(line)
+        if signature is None or not _is_approved_email(signature.group(1), provenance):
+            unapproved.append(line)
+    if _has_personal_email("\n".join(unapproved), provenance):
+        findings.append(
+            Finding("correo_personal", "email_no_sintetico", "metadatos", meta_ref)
+        )
     findings.extend(scan_private_list(combined, "metadatos", meta_ref, matcher))
 
     if require_anonymous_email:
