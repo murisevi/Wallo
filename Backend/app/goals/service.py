@@ -14,6 +14,7 @@ from sqlalchemy.orm import aliased
 
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
+from app.core.formatting import format_money
 from app.core.validation import MAX_MONEY
 from app.exchange_rates.service import converted_balance
 from app.goals.models import GoalContribution, SavingsGoal
@@ -414,7 +415,7 @@ async def add_contribution(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
                     "No hay suficiente dinero disponible para reservar "
-                    f"{data.amount:.2f} €"
+                    f"{format_money(data.amount, user_currency)}"
                 ),
             )
 

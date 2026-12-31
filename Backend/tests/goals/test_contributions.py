@@ -215,11 +215,12 @@ async def test_deposit_above_available_balance_rejected():
                 db=db,
                 goal_id=goal.id,
                 user_id=user_id,
-                data=ContributionCreate(amount=Decimal("101")),
+                data=ContributionCreate(amount=Decimal("12345.50")),
             )
 
     assert exc_info.value.status_code == 400
     assert "disponible" in exc_info.value.detail
+    assert "12.345,50 €" in exc_info.value.detail
 
 
 @pytest.mark.asyncio

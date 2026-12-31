@@ -138,7 +138,7 @@ async def test_summary_groups_spending_in_one_query(db: AsyncSession) -> None:
         (date(2026, 1, 15), date(2025, 12, 15), "-100", "-100", "gastado lo mismo"),
         (date(2026, 1, 15), date(2025, 12, 15), "-100", "-80", "gastando un 20% menos"),
         (date(2024, 3, 31), date(2024, 2, 29), "-100", "-125", "gastando un 25% más"),
-        (date(2024, 3, 31), date(2024, 2, 29), "0", "-125", "175.00 € este mes"),
+        (date(2024, 3, 31), date(2024, 2, 29), "0", "-125", "175,00 € este mes"),
     ],
 )
 async def test_comparison_uses_same_budgeted_expenses_and_days(

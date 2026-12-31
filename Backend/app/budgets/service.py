@@ -26,6 +26,7 @@ from app.budgets.schemas import (
 from app.categories.models import Category, is_budgetable, is_special
 from app.categories.schemas import CategoryResponse
 from app.categories.service import get_user_categories
+from app.core.formatting import format_money
 from app.exchange_rates.service import converted, currencies_without_rate
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
@@ -165,7 +166,7 @@ def _build_comparison_message(
         days_in_month = calendar.monthrange(today.year, today.month)[1]
         projected = total_spent / today.day * days_in_month
         return (
-            f"A este ritmo proyectarás gastar {projected:,.2f} € este mes "
+            f"A este ritmo proyectarás gastar {format_money(projected)} este mes "
             f"({today.day}/{days_in_month} días transcurridos)."
         )
 
