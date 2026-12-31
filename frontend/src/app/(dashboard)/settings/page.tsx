@@ -459,7 +459,7 @@ export default function SettingsPage() {
             ) : (
               (connections ?? []).map((conn) => {
                 const expired = conn.status === 'expired';
-                const synced = !expired && isSynced(conn.last_synced_at);
+                const synced = !expired && !conn.sync_error && isSynced(conn.last_success_at);
                 const initial = conn.bank_name.charAt(0).toUpperCase();
                 return (
                   <div
@@ -510,7 +510,7 @@ export default function SettingsPage() {
                           ? 'Permiso caducado'
                           : synced
                             ? 'Sincronizado'
-                            : `Última vez: ${relativeTime(conn.last_synced_at)}`}
+                            : `Última vez: ${relativeTime(conn.last_success_at)}`}
                       </span>
 
                       <div className="flex shrink-0 gap-3">

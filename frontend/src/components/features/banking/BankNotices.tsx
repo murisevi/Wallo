@@ -2,12 +2,14 @@
 
 import { AlertTriangle } from 'lucide-react';
 import { useConnections, useRenewConsent } from '@/hooks/useConnections';
+import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { bankNotice } from '@/lib/bank-status';
 
 /** What needs the user's attention: consents that end and banks that do not answer. */
 export function BankNotices() {
   const { data: connections = [] } = useConnections();
   const renew = useRenewConsent('/dashboard');
+  useMinuteTick();
   const notices = connections.flatMap((connection) => bankNotice(connection) ?? []);
   if (notices.length === 0) return null;
 

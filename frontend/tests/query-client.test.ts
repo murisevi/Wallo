@@ -143,7 +143,8 @@ it('asks again for a section that was loading for the first time during a change
 
 const bank = (id: string): BankConnection => ({
   id, bank_name: `Banco ${id}`, bank_country: 'ES', bank_logo: null, status: 'active',
-  accounts_count: 1, last_synced_at: null, session_valid_until: null, sync_error: null,
+  accounts_count: 1, last_synced_at: null, last_success_at: null, is_syncing: false,
+  session_valid_until: null, sync_error: null,
   created_at: '2026-01-01T00:00:00Z',
 });
 
