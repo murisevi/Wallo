@@ -32,7 +32,7 @@ import {
   transactionsHref,
   type TransactionFilters,
 } from '@/lib/transaction-filters';
-import { activeRefund, isReturned, refundLabel } from '@/lib/refunds';
+import { activeRefund, refundLabel, usesCategory } from '@/lib/refunds';
 import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
 import { useAuth } from '@/providers/auth-provider';
 import { AccountHeader } from '@/components/features/AccountHeader';
@@ -176,10 +176,10 @@ function TableRow({
   const { hidden, sentence } = useAmountText();
   // A transfer does not use its category, but gets it back if it is undone.
   const transfer = activeTransfer(txn);
-  // Neither does what was sent back. A refund uses the one of its charge.
+  // Neither does what was sent back or cancelled. A refund uses the one of its charge.
   const refund = activeRefund(txn);
   const isMarked = txn.is_cancelled || refund !== null;
-  const canEdit = !transfer && !isReturned(txn);
+  const canEdit = !transfer && usesCategory(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
   const label = sentence(
     txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',

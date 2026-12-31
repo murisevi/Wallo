@@ -34,9 +34,9 @@ export function activeRefund({ is_cancelled, refund }: Transaction): Refund | nu
   return !is_cancelled && refund && refund.kind !== 'rejected' ? refund : null;
 }
 
-/** A bill sent back, or its money: neither counts, so the category does not matter. */
-export function isReturned(transaction: Transaction): boolean {
-  return activeRefund(transaction)?.kind === 'returned';
+/** Neither what was cancelled counts, nor a bill sent back and its money. */
+export function usesCategory(transaction: Transaction): boolean {
+  return !transaction.is_cancelled && activeRefund(transaction)?.kind !== 'returned';
 }
 
 /** Takes the place of the category in the lists, e.g. "Devolución: Ropa". */

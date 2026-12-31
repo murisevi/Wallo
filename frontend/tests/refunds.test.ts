@@ -8,10 +8,10 @@ import {
   barPercentage,
   drawable,
   isMoreGivenBack,
-  isReturned,
   refundLabel,
   refundReason,
   refundsNotDrawn,
+  usesCategory,
 } from '@/lib/refunds';
 import type { Category, Refund, Transaction } from '@/types';
 import type { CategorySpending } from '@/types/reports';
@@ -78,10 +78,12 @@ it('shows as any other movement what the user said that is not a refund', () => 
   assert.equal(activeRefund(movement({ refund: refund(), is_cancelled: true })), null);
 });
 
-it('only what was sent back does without a category', () => {
-  assert.equal(isReturned(movement({ refund: refund({ kind: 'returned' }) })), true);
-  assert.equal(isReturned(movement({ refund: refund() })), false);
-  assert.equal(isReturned(movement({})), false);
+it('does not ask for the category of what counts nowhere', () => {
+  assert.equal(usesCategory(movement({ refund: refund({ kind: 'returned' }) })), false);
+  assert.equal(usesCategory(movement({ is_cancelled: true })), false);
+  assert.equal(usesCategory(movement({ refund: refund() })), true);
+  assert.equal(usesCategory(movement({ refund: refund({ kind: 'rejected' }) })), true);
+  assert.equal(usesCategory(movement({})), true);
 });
 
 it('says of which category it is', () => {
