@@ -329,10 +329,7 @@ export default function InvestmentsPage() {
     setSyncError(null);
     syncInvestments.mutate(undefined, {
       onError: (err) => {
-        if (err instanceof ApiError && err.status === 409) {
-          void refetch();
-          return;
-        }
+        if (err instanceof ApiError && err.status === 409) return;
         setSyncError(
           err instanceof Error
             ? err.message

@@ -4,7 +4,7 @@
 import { useCallback, useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useVisits, type Visit } from '@/hooks/useVisits';
-import { investmentsApi, mayHaveHappened, NetworkError } from '@/lib/api';
+import { ApiError, investmentsApi, mayHaveHappened, NetworkError } from '@/lib/api';
 import { getSessionMark } from '@/lib/auth';
 import { forgetBrokerData, invalidateInvestments, startBrokerChange } from '@/lib/invalidation';
 import { retryInitialSync } from '@/lib/login-sync';
@@ -132,6 +132,12 @@ export function useSyncInvestments() {
     onMutate: () => startBrokerChange(queryClient),
     onSuccess: (connection, _data, publish) => {
       publish(connection);
+    },
+    onError: (error) => {
+      // The page may already be gone when we learn that a sync was started elsewhere.
+      if ((error instanceof ApiError && error.status === 409) || mayHaveHappened(error)) {
+        void queryClient.invalidateQueries({ queryKey: queries.investmentConnection().queryKey });
+      }
     },
   });
 }
