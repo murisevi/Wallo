@@ -9,7 +9,10 @@ import subprocess
 import tempfile
 import time
 import unittest
+from decimal import Decimal
 from pathlib import Path
+
+from Backend.app.banking.statement import StatementError, read_statement
 
 SCRIPT = Path(__file__).with_name("santander.sh").resolve()
 PRIVATE = "Secreto, inventado"
@@ -121,6 +124,10 @@ cp statement.xls statement.fods
         self.assertEqual(self.check_exit(self.start(), 0), "created 1\n")
         data = (self.root / "received").read_text()
         self.assertEqual(list(csv.reader(io.StringIO(data))), [HEADERS, VALUES])
+        parsed = read_statement(
+            io.StringIO(data), currency="EUR", expected_rows=1, closing=Decimal("15.80")
+        )
+        self.assertEqual(parsed.opening, Decimal("20.90"))
         args = (self.root / "args").read_text().splitlines()
         self.assertEqual(
             args[-4:],
@@ -133,6 +140,28 @@ cp statement.xls statement.fods
         )
         self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.output.read_text(), PRIVATE)
+
+    def test_numeric_cell_preserves_its_currency_for_validation(self):
+        xml = sheet(HEADERS, VALUES).replace(
+            'office:value-type="string"><text:p>-5,10',
+            'office:value-type="currency" office:currency="GBP" '
+            'office:value="-5.10"><text:p>-5,10',
+        )
+        self.source.write_text(xml)
+        self.check_exit(self.start(), 0)
+        data = (self.root / "received").read_text()
+        with self.assertRaises(StatementError):
+            read_statement(
+                io.StringIO(data),
+                currency="EUR",
+                expected_rows=1,
+                closing=Decimal("15.80"),
+            )
+
+    def test_unavailable_destination_stops_before_backend(self):
+        self.output = self.root / "absent" / "report.html"
+        self.check_exit(self.start())
+        self.assertFalse((self.root / "received").exists())
 
     def test_no_overwrite(self):
         self.output.write_text("before")
@@ -179,3 +208,18 @@ exec sleep 30
             self.check_exit(process, 130)
             self.assertTrue((self.root / "profile").exists())
             self.assertFalse((self.root / "received").exists())
+
+    def test_interrupt_while_waiting_for_report(self):
+        self.program("docker", "cat >/dev/null\ntouch ready\nexec sleep 20\n")
+        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+            before = set(self.root.iterdir())
+            ready = self.root / "ready"
+            with self.start() as process:
+                for _ in range(200):
+                    if ready.exists():
+                        break
+                    time.sleep(0.02)
+                process.send_signal(sig)
+                self.check_exit(process, 130)
+            ready.unlink()
+            self.assertEqual(set(self.root.iterdir()), before | {self.root / "profile"})

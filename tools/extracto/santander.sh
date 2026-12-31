@@ -26,8 +26,12 @@ TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 HEADINGS = ("FECHA OPERACION", "FECHA VALOR", "CONCEPTO", "IMPORTE", "SALDO")
 
 
+class Interrupted(BaseException):
+    """Unlike InterruptedError, this isn't retried by pipe polling."""
+
+
 def interrupt(*_):
-    raise InterruptedError
+    raise Interrupted
 
 
 def run(command, data=None, **kwargs):
@@ -49,9 +53,12 @@ def run(command, data=None, **kwargs):
 def value(cell):
     if TABLE + "formula" in cell.attrib:
         raise ValueError
-    for attr in ("date-value", "value"):
-        if OFFICE + attr in cell.attrib:
-            return cell.attrib[OFFICE + attr]
+    if OFFICE + "date-value" in cell.attrib:
+        return cell.attrib[OFFICE + "date-value"]
+    if OFFICE + "value" in cell.attrib:
+        number = cell.attrib[OFFICE + "value"]
+        currency = cell.get(OFFICE + "currency")
+        return f"{number} {currency}" if currency else number
     for spaces in cell.iter(TEXT + "s"):
         spaces.text = " " * int(spaces.get(TEXT + "c", 1))
     return "\n".join("".join(p.itertext()) for p in cell.findall(TEXT + "p")).strip()
@@ -129,7 +136,7 @@ def convert(source, digest):
         return extract(root / "statement.fods")
 
 
-def save(report, destination):
+def save(report, output, destination):
     counts = report["counts"]
     code = report.get("code")
     allowed = {"originals", "booked", "pending", "created", "hidden", "later", "review", "shops"}
@@ -139,10 +146,9 @@ def save(report, destination):
     if code is not None and not re.fullmatch("[0-9a-f]{64}", code):
         raise ValueError
     # Link only a complete private file. Never follow or overwrite an existing name.
-    with tempfile.NamedTemporaryFile(dir=destination.parent) as output:
-        output.write(report["html"].encode("utf-8"))
-        output.flush()
-        os.link(output.name, destination)
+    output.write(report["html"].encode("utf-8"))
+    output.flush()
+    os.link(output.name, destination)
     for key, n in counts.items():
         print(key, n)
     if code:
@@ -158,17 +164,19 @@ def main():
             or os.path.lexists(destination)):
         raise ValueError
     data = convert(Path(source), digest)
-    response = run(["docker", "exec", "-i", container, "python", "-m",
-                    "app.banking.recovery", action, "--sha256", digest, *options],
-                   data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-    save(json.loads(response), destination)
+    # Check that the private report can be created before invoking apply or undo.
+    with tempfile.NamedTemporaryFile(dir=destination.parent) as report:
+        response = run(["docker", "exec", "-i", container, "python", "-m",
+                        "app.banking.recovery", action, "--sha256", digest, *options],
+                       data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        save(json.loads(response), report, destination)
 
 
 for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
     signal.signal(sig, interrupt)
 try:
     main()
-except InterruptedError:
+except Interrupted:
     print("Interrumpido.", flush=True)
     sys.exit(130)
 except Exception:

@@ -8,8 +8,10 @@ import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date as Date
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
 
 class StatementError(ValueError):
@@ -20,8 +22,8 @@ class StatementError(ValueError):
 class Row:
     # One-based data record in the original CSV, independent of balance order.
     number: int
-    date: date
-    value_date: date
+    date: Date
+    value_date: Date
     description: str
     amount: Decimal
     balance: Decimal
@@ -55,13 +57,13 @@ def _check_header(header: list[str], currency: str) -> None:
         raise StatementError("Columnas o moneda incorrectas.")
 
 
-def _date(value: str) -> date:
+def _date(value: str) -> Date:
     if re.fullmatch(r"\d{4}-\d\d-\d\d(?:T\d\d:\d\d:\d\d(?:\.\d+)?)?", value):
         return datetime.fromisoformat(value).date()
     if match := re.fullmatch(r"(\d{1,2})([/-])(\d{1,2})\2(\d{4})", value):
-        return date(int(match[4]), int(match[3]), int(match[1]))
+        return Date(int(match[4]), int(match[3]), int(match[1]))
     if re.fullmatch(r"4\d{4}(?:\.\d+)?", value):
-        return date(1899, 12, 30) + timedelta(days=int(value[:5]))
+        return Date(1899, 12, 30) + timedelta(days=int(value[:5]))
     raise ValueError
 
 
@@ -135,7 +137,7 @@ def _starts(rows: list[Row]) -> set[Decimal]:
 
 
 def _balances(rows: tuple[Row, ...]) -> tuple[Decimal, Decimal]:
-    days: dict[date, list[Row]] = defaultdict(list)
+    days: dict[Date, list[Row]] = defaultdict(list)
     dates = [row.date for row in rows]
     if dates != sorted(dates) and dates != sorted(dates, reverse=True):
         raise StatementError("Las fechas del extracto están desordenadas.")
@@ -169,3 +171,308 @@ def read_statement(
     if end != closing:
         raise StatementError("El saldo final no coincide.")
     return Statement(currency, rows, opening, end)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Movement:
+    id: UUID
+    account_id: UUID
+    currency: str
+    date: Date
+    amount: Decimal
+    description: str | None
+    status: str
+    created_at: datetime
+    entry_reference: str | None = None
+    is_manually_corrected: bool = False
+    corrected_at: datetime | None = None
+    category_id: UUID | None = None
+
+    @property
+    def booked(self) -> bool:
+        return self.status.strip().upper() == "BOOK"
+
+    @property
+    def cancelled(self) -> bool:
+        return self.status.strip().upper() in {"RJCT", "CNCL"}
+
+
+@dataclass(frozen=True, kw_only=True)
+class Baseline:
+    """Independent inputs from the measurement, never inferred from today's rows."""
+
+    active_account_id: UUID
+    hidden_account_ids: frozenset[UUID]
+    visible_from: Date
+    measured_at: datetime
+    original_ids: frozenset[UUID]
+    originals: int
+    booked: int
+    pending: int
+    created: int
+
+
+@dataclass(frozen=True)
+class Pair:
+    row: Row
+    movement: Movement
+
+
+@dataclass(frozen=True)
+class Hidden:
+    movement: Movement
+    reason: str
+    kept: Movement | None = None
+
+    @property
+    def category_conflict(self) -> bool:
+        return (
+            self.kept is not None
+            and self.kept.is_manually_corrected
+            and self.movement.is_manually_corrected
+            and self.movement.category_id != self.kept.category_id
+        )
+
+
+@dataclass(frozen=True)
+class Review:
+    later: Movement
+    possible_matches: tuple[Movement, ...]
+
+
+class ReviewRequired(StatementError):
+    """The details are for the private report only. Count later IDs, not pairs."""
+
+    def __init__(self, review: tuple[Review, ...]):
+        super().__init__("Hay que revisar las altas posteriores a la medición.")
+        self.review = review
+
+
+@dataclass(frozen=True)
+class Matching:
+    originals: tuple[Pair, ...]
+    recover: tuple[Pair, ...]
+    create: tuple[Row, ...]
+    hidden: tuple[Hidden, ...]
+    later: tuple[Movement, ...]
+    review: tuple[Review, ...]
+
+
+def _text(item: Row | Movement) -> str:
+    return "".join(c for c in _plain(item.description or "") if c.isalnum())
+
+
+def _key(item: Row | Movement) -> tuple[Date, Decimal]:
+    return item.date, item.amount
+
+
+def _check_scope(
+    statement: Statement, movements: list[Movement], baseline: Baseline
+) -> None:
+    if (
+        baseline.active_account_id in baseline.hidden_account_ids
+        or not baseline.hidden_account_ids
+        or baseline.measured_at.utcoffset() is None
+        or len({m.id for m in movements}) != len(movements)
+        or len({r.number for r in statement.rows}) != len(statement.rows)
+    ):
+        raise StatementError("Medición o identificadores no válidos.")
+    for m in movements:
+        if (
+            m.currency != statement.currency
+            or m.created_at.utcoffset() is None
+            or not m.status.strip()
+            or (
+                m.account_id != baseline.active_account_id
+                and m.account_id not in baseline.hidden_account_ids
+            )
+        ):
+            raise StatementError("Movimiento fuera del ámbito de la medición.")
+
+
+def _assign(
+    rows: list[Row], movements: list[Movement], *, visible: bool
+) -> tuple[list[Pair], list[Row], list[Hidden]]:
+    """One day and signed amount. Confirmed payments have first claim."""
+    if not movements:
+        return [], rows, []
+    if not visible and len(rows) == len(movements) == 1 and movements[0].booked:
+        return [Pair(rows[0], movements[0])], [], []
+
+    available: dict[str, list[Row]] = defaultdict(list)
+    for row in reversed(rows):
+        available[_text(row)].append(row)
+    paired: list[Pair] = []
+    copies: list[Hidden] = []
+    confirmed: dict[str, list[Movement]] = defaultdict(list)
+    pending = Counter(_text(m) for m in movements if not m.booked)
+    for m in sorted(movements, key=lambda m: not m.booked):
+        text = _text(m)
+        if not text:
+            raise StatementError("Falta el concepto para identificar el movimiento.")
+        if available[text]:
+            if m.booked:
+                confirmed[text].append(m)
+            elif pending[text] > len(available[text]):
+                raise StatementError("No se distinguen los pendientes.")
+            else:
+                pending[text] -= 1
+            paired.append(Pair(available[text].pop(), m))
+        elif not visible and not m.booked and len(confirmed[text]) == 1:
+            copies.append(Hidden(m, "pending_copy", confirmed[text][0]))
+        else:
+            raise StatementError("No hay fila inequívoca para un movimiento.")
+    used = {p.row.number for p in paired}
+    return paired, [row for row in rows if row.number not in used], copies
+
+
+def _pair_groups(
+    rows: list[Row], movements: list[Movement], *, visible: bool
+) -> tuple[list[Pair], list[Row], list[Hidden]]:
+    by_row: dict[tuple[Date, Decimal], list[Row]] = defaultdict(list)
+    by_movement: dict[tuple[Date, Decimal], list[Movement]] = defaultdict(list)
+    for row in rows:
+        by_row[_key(row)].append(row)
+    for movement in movements:
+        by_movement[_key(movement)].append(movement)
+    pairs: list[Pair] = []
+    free: list[Row] = []
+    copies: list[Hidden] = []
+    for key in sorted(by_row.keys() | by_movement.keys()):
+        assigned, unused, remaining = _assign(
+            by_row[key], by_movement[key], visible=visible
+        )
+        pairs.extend(assigned)
+        free.extend(unused)
+        copies.extend(remaining)
+    return pairs, free, copies
+
+
+def _possible_copy(a: Row | Movement, b: Movement) -> bool:
+    if a.amount == b.amount:
+        return abs((a.date - b.date).days) <= 5
+    return a.date == b.date and bool(_text(a)) and _text(a) == _text(b)
+
+
+def _near_hidden(row: Row, movement: Movement) -> bool:
+    """The measurement's looser text check can veto creation, never assign a row."""
+    if row.amount == movement.amount or row.date != movement.date:
+        return _possible_copy(row, movement)
+    a, b = _text(row), _text(movement)
+    if not a or not b:
+        raise StatementError("Falta el concepto para descartar una copia.")
+    if a in b or b in a:
+        return True
+    left = set(re.findall(r"[^\W_]+", _plain(row.description)))
+    right = set(re.findall(r"[^\W_]+", _plain(movement.description or "")))
+    return 2 * len(left & right) >= min(len(left), len(right))
+
+
+def _visible(
+    rows: list[Row], active: list[Movement], baseline: Baseline, reviewed: int
+) -> tuple[list[Pair], tuple[Movement, ...], tuple[Review, ...]]:
+    originals = [m for m in active if m.created_at <= baseline.measured_at]
+    if (
+        len(originals) != baseline.originals
+        or {m.id for m in originals} != baseline.original_ids
+        or any(m.cancelled for m in originals)
+        or any(m.date < baseline.visible_from for m in active)
+    ):
+        raise StatementError("Han cambiado los originales o su periodo.")
+    pairs, extra, _ = _pair_groups(rows, originals, visible=True)
+    if extra:
+        raise StatementError("Sobran filas en el periodo visible.")
+
+    later = tuple(m for m in active if m.created_at > baseline.measured_at)
+    review = tuple(
+        Review(m, others)
+        for m in later
+        if (others := tuple(n for n in active if n.id != m.id and _possible_copy(m, n)))
+    )
+    if reviewed != len(review):
+        raise ReviewRequired(review)
+    return pairs, later, review
+
+
+def _winner(group: list[Movement]) -> Movement:
+    corrected = [m for m in group if m.is_manually_corrected]
+    if not corrected:
+        # Same bank identity and no manual decision. Stable across query orders.
+        return group[0]
+    if len(corrected) == 1:
+        return corrected[0]
+    times = [m.corrected_at for m in corrected if m.corrected_at is not None]
+    if len(times) != len(corrected) or any(t.utcoffset() is None for t in times):
+        raise StatementError("Falta la fecha de una corrección.")
+    latest = max(times)
+    if times.count(latest) != 1:
+        raise StatementError("No se distingue la última corrección.")
+    return next(m for m in corrected if m.corrected_at == latest)
+
+
+def _deduplicate(movements: list[Movement]) -> tuple[list[Movement], list[Hidden]]:
+    # A reference is neither required nor unique within one connection.
+    groups: dict[tuple[str, Date, Decimal, str, bool], list[Movement]] = defaultdict(
+        list
+    )
+    unique: list[Movement] = []
+    hidden: list[Hidden] = []
+    for m in movements:
+        if m.cancelled:
+            hidden.append(Hidden(m, "cancelled"))
+        elif m.entry_reference and m.entry_reference.strip():
+            groups[m.entry_reference, m.date, m.amount, _text(m), m.booked].append(m)
+        else:
+            unique.append(m)
+    for group in groups.values():
+        accounts = {m.account_id for m in group}
+        if len(accounts) == 1:
+            unique.extend(group)
+            continue
+        if len(accounts) != len(group) or not _text(group[0]):
+            raise StatementError("Referencia repetida ambigua entre conexiones.")
+        winner = _winner(group)
+        unique.append(winner)
+        hidden.extend(
+            Hidden(m, "connection_copy", winner) for m in group if m != winner
+        )
+    return unique, hidden
+
+
+def match_statement(
+    statement: Statement,
+    movements: Iterable[Movement],
+    baseline: Baseline,
+    *,
+    reviewed: int = 0,
+) -> Matching:
+    """Match one account group. Exclude prior synthetic creations before calling.
+
+    Never let a later arrival replace a missing original. All results retain
+    the IDs and categories of the source movements, including rejected copies.
+    """
+    ordered = sorted(movements, key=lambda m: m.id)
+    _check_scope(statement, ordered, baseline)
+    active = [m for m in ordered if m.account_id == baseline.active_account_id]
+    recent = [r for r in statement.rows if r.date >= baseline.visible_from]
+    originals, later, review = _visible(recent, active, baseline, reviewed)
+
+    old = [r for r in statement.rows if r.date < baseline.visible_from]
+    candidates, hidden = _deduplicate(
+        [m for m in ordered if m.account_id in baseline.hidden_account_ids]
+    )
+    recover, create, copies = _pair_groups(old, candidates, visible=False)
+    hidden.extend(copies)
+    for row in create:
+        if any(_near_hidden(row, m) for m in candidates):
+            raise StatementError("Una fila libre podría duplicar un oculto.")
+    booked = sum(p.movement.booked for p in recover)
+    if (booked, len(recover) - booked, len(create)) != (
+        baseline.booked,
+        baseline.pending,
+        baseline.created,
+    ):
+        raise StatementError("No coinciden los recuentos de la medición.")
+    return Matching(
+        tuple(originals), tuple(recover), tuple(create), tuple(hidden), later, review
+    )
