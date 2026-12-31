@@ -45,7 +45,6 @@ KEYWORD_RULES: dict[str, str] = {
     "MESÓN": "Restaurantes y Bares",
     "MESON": "Restaurantes y Bares",
     "CHIRINGUITO": "Restaurantes y Bares",
-
     # ── Alimentación ─────────────────────────────────────────────────────────
     "SUPERMERCADOS": "Alimentación",
     "SUPERMERCADO": "Alimentación",
@@ -55,7 +54,6 @@ KEYWORD_RULES: dict[str, str] = {
     "MARKET": "Alimentación",
     "CARNICERIA": "Alimentación",
     "CARNES": "Alimentación",
-
     # ── Salud ─────────────────────────────────────────────────────────────────
     "PARAFARMACIA": "Salud",
     "FISIOTERAPIA": "Salud",
@@ -71,7 +69,6 @@ KEYWORD_RULES: dict[str, str] = {
     "OPTICA": "Salud",
     "CLINICA": "Salud",
     "HOSPITAL": "Salud",
-
     # ── Transporte ────────────────────────────────────────────────────────────
     "GASOLINERA": "Transporte",
     "AUTOPISTA": "Transporte",
@@ -79,10 +76,8 @@ KEYWORD_RULES: dict[str, str] = {
     "AUTOLAVADO": "Transporte",
     "PARKING": "Transporte",
     "PEAJE": "Transporte",
-
     # ── Vivienda ──────────────────────────────────────────────────────────────
-    "COMUNIDAD": "Vivienda",    # "CUOTA COMUNIDAD VECINOS"
-
+    "COMUNIDAD": "Vivienda",  # "CUOTA COMUNIDAD VECINOS"
     # ── Muebles y hogar ───────────────────────────────────────────────────────
     "FERRETERIA": "Muebles y hogar",
     "FONTANERO": "Muebles y hogar",
@@ -93,9 +88,8 @@ KEYWORD_RULES: dict[str, str] = {
     "CERRAJERO": "Muebles y hogar",
     "ELECTRODOMESTICOS": "Muebles y hogar",
     "MUEBLES": "Muebles y hogar",
-
     # ── Cuidado personal ──────────────────────────────────────────────────────
-    "PELUQUERIA": "Cuidado personal",    # "PELUQUERIA CANINA" is longer, so it wins
+    "PELUQUERIA": "Cuidado personal",  # "PELUQUERIA CANINA" is longer, so it wins
     "PERFUMERIA": "Cuidado personal",
     "BARBERSHOP": "Cuidado personal",
     "BARBERIA": "Cuidado personal",
@@ -103,24 +97,20 @@ KEYWORD_RULES: dict[str, str] = {
     "COIFFEUR": "Cuidado personal",
     "FRISEUR": "Cuidado personal",
     "FRISOR": "Cuidado personal",
-
     # ── Seguros ───────────────────────────────────────────────────────────────
     "ASEGURADORA": "Seguros",
     "SEGUROS": "Seguros",
     "POLIZA": "Seguros",
-
     # ── Educación ─────────────────────────────────────────────────────────────
     "AUTOESCUELA": "Educación",
     "ACADEMIA": "Educación",
     "UNIVERSIDAD": "Educación",
     "PAPELERIA": "Educación",
     "LIBRERIA": "Educación",
-
     # ── Mascotas ──────────────────────────────────────────────────────────────
     "VETERINARIO": "Mascotas",
     "VETERINARIA": "Mascotas",
     "PELUQUERIA CANINA": "Mascotas",
-
     # ── Ocio ──────────────────────────────────────────────────────────────────
     "POLIDEPORTIVO": "Ocio",
     "ESPECTACULO": "Ocio",
@@ -138,7 +128,7 @@ KEYWORD_RULES: dict[str, str] = {
 SUGGESTION_KEYWORD_RULES: dict[str, str] = {
     "EVENTOS": "Ocio",
     "CASETA": "Ocio",
-    "DISCOTECA": "Ocio",    # Or what was drunk there
+    "DISCOTECA": "Ocio",  # Or what was drunk there
     "VIVEROS": "Muebles y hogar",
     "VIVERO": "Muebles y hogar",
     "BAR": "Restaurantes y Bares",

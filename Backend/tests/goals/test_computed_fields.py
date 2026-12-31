@@ -100,7 +100,10 @@ def test_pace_status_at_risk():
 
 
 def test_pace_status_no_deadline():
-    assert _compute_pace_status(Decimal("0"), Decimal("1000"), Decimal("100"), None) is None
+    assert (
+        _compute_pace_status(Decimal("0"), Decimal("1000"), Decimal("100"), None)
+        is None
+    )
 
 
 def test_pace_status_no_monthly():

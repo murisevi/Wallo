@@ -80,8 +80,18 @@ KIND_LABELS: dict[Kind, str] = {
 }
 
 MONTH_ABBR_ES = [
-    "ENE", "FEB", "MAR", "ABR", "MAY", "JUN",
-    "JUL", "AGO", "SEP", "OCT", "NOV", "DIC",
+    "ENE",
+    "FEB",
+    "MAR",
+    "ABR",
+    "MAY",
+    "JUN",
+    "JUL",
+    "AGO",
+    "SEP",
+    "OCT",
+    "NOV",
+    "DIC",
 ]
 
 DAY_ABBR_ES = ["LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB", "DOM"]
@@ -253,17 +263,13 @@ async def _load_totals(
         func.sum(case((has_happened, counted.c.amount))),
         func.min(case((is_income, day))),
         func.min(case((is_expense, day))),
-        func.count(
-            case((and_(counted.c.is_pending, is_income | is_expense), euros))
-        ),
+        func.count(case((and_(counted.c.is_pending, is_income | is_expense), euros))),
     ]
     stmt = (
         select(*columns)
         .select_from(counted)
         .outerjoin(Category, Category.id == counted.c.category_id)
-        .group_by(
-            "bucket", Category.id, counted.c.is_unassigned, counted.c.account_id
-        )
+        .group_by("bucket", Category.id, counted.c.is_unassigned, counted.c.account_id)
     )
     return [_BucketTotal(*row) for row in (await db.execute(stmt)).all()]
 
@@ -309,9 +315,7 @@ def _category_shares(totals: dict[Category | None, Decimal]) -> list[CategorySpe
             percentage=round(float(amount / total * 100) if amount > 0 else 0.0, 1),
             color=_color(category),
         )
-        for category, amount in sorted(
-            totals.items(), key=lambda x: x[1], reverse=True
-        )
+        for category, amount in sorted(totals.items(), key=lambda x: x[1], reverse=True)
     ]
 
 

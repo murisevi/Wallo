@@ -1,4 +1,5 @@
 """Tests for copy_previous_month service function."""
+
 from __future__ import annotations
 
 import uuid

@@ -11,7 +11,6 @@ from app.categories.merchant_name import clean_name
 
 
 class TestMatchKnownMerchant:
-
     # ── Positive matches ──────────────────────────────────────────────────────
 
     def test_mercadona_alimentacion(self) -> None:

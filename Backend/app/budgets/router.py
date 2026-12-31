@@ -115,7 +115,9 @@ async def update_budget_endpoint(
     )
 
 
-@router.delete("/{budget_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
+@router.delete(
+    "/{budget_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None
+)
 async def delete_budget_endpoint(
     current_user: CurrentUser,
     db: DbSession,
