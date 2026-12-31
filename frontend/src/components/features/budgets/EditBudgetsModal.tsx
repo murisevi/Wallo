@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
 import { useModalDialog } from '@/hooks/useModalDialog';
@@ -15,8 +15,25 @@ interface EditBudgetsModalProps {
 
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const deleteButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const pendingFocusRef = useRef<{ deletedId: string; fallbackIds: string[] } | null>(null);
   const updateMutation = useUpdateBudgets();
   const deleteMutation = useDeleteBudget();
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending || budgets.some((b) => b.id === pending.deletedId)) return;
+    pendingFocusRef.current = null;
+    for (const targetId of pending.fallbackIds) {
+      const button = deleteButtonRefs.current.get(targetId);
+      if (button) {
+        button.focus();
+        return;
+      }
+    }
+    titleRef.current?.focus();
+  }, [budgets]);
 
   const [limits, setLimits] = useState<Record<string, string>>(
     Object.fromEntries(budgets.map((b) => [b.id, parseFloat(b.amount_limit).toFixed(2)])),
@@ -42,9 +59,19 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   }
 
   async function handleDelete(id: string) {
+    const index = budgets.findIndex((b) => b.id === id);
+    const fallbackIds =
+      index === -1
+        ? []
+        : [
+            ...budgets.slice(index + 1).map((b) => b.id),
+            ...budgets.slice(0, index).reverse().map((b) => b.id),
+          ];
+    pendingFocusRef.current = { deletedId: id, fallbackIds };
     try {
       await deleteMutation.mutateAsync(id);
     } catch {
+      pendingFocusRef.current = null;
       // ignore individual delete errors silently
     }
   }
@@ -66,7 +93,14 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
         className="p-4 sm:p-6"
       >
         <div className="mb-5 flex items-center justify-between">
-          <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">Editar Presupuestos</h2>
+          <h2
+            id={titleId}
+            ref={titleRef}
+            tabIndex={-1}
+            className="text-lg font-extrabold text-[#303333] outline-none"
+          >
+            Editar Presupuestos
+          </h2>
           <button
             type="button"
             aria-label="Cerrar"
@@ -107,6 +141,10 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
                 />
                 <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
                 <button
+                  ref={(el) => {
+                    if (el) deleteButtonRefs.current.set(b.id, el);
+                    else deleteButtonRefs.current.delete(b.id);
+                  }}
                   type="button"
                   onClick={() => handleDelete(b.id)}
                   disabled={isPending}
