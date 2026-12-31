@@ -113,7 +113,7 @@ export default function SpendingDonutChart({
       </div>
 
       {/* Legend grid */}
-      <div className="grid w-full grid-cols-2 gap-x-4 gap-y-2">
+      <div className="grid w-full grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
         {categories.map((c) => (
           <button
             key={c.category_id ?? 'none'}
@@ -140,7 +140,7 @@ export default function SpendingDonutChart({
         {unassigned > 0 && (
           <p
             title="Dinero devuelto sin saber de qué gasto"
-            className="col-span-2 mt-1 flex items-center gap-2 border-t border-gray-100 px-1 pt-3"
+            className="mt-1 flex items-center gap-2 border-t border-gray-100 px-1 pt-3 sm:col-span-2"
           >
             <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full border-2 border-gray-300" />
             <span className="truncate text-sm text-gray-600">Devoluciones sin asignar</span>

@@ -11,7 +11,7 @@ export function PendingNotice({ count }: PendingNoticeProps) {
   if (!label) return null;
   return (
     <p role="status" className="flex items-start gap-2 px-1 text-sm text-gray-500">
-      <Clock size={14} className="mt-[3px] shrink-0" />
+      <Clock size={14} className="mt-[3px] shrink-0" aria-hidden="true" />
       {label}
     </p>
   );

@@ -17,7 +17,7 @@ export function MovementMark({ transaction, onEdit }: MovementMarkProps) {
   if (transaction.is_cancelled) {
     return (
       <span title="El banco no lo completó: no cuenta" className={`${PILL} ${PLAIN}`}>
-        <Ban size={12} className="shrink-0" />
+        <Ban size={12} className="shrink-0" aria-hidden="true" />
         Cancelado
       </span>
     );
@@ -31,14 +31,17 @@ export function MovementMark({ transaction, onEdit }: MovementMarkProps) {
   const Tag = isButton ? 'button' : 'span';
   return (
     <Tag
+      type={isButton ? 'button' : undefined}
       title={label}
       onClick={isButton ? onEdit : undefined}
       className={`${PILL} ${color ? '' : PLAIN} ${
-        isButton ? 'cursor-pointer transition-opacity hover:opacity-75' : ''
+        isButton
+          ? 'cursor-pointer outline-none transition-opacity hover:opacity-75 focus-visible:ring-2 focus-visible:ring-[#0060ad]/40'
+          : ''
       }`}
       style={color ? { backgroundColor: `${color}20`, color } : undefined}
     >
-      <Undo2 size={12} className="shrink-0" />
+      <Undo2 size={12} className="shrink-0" aria-hidden="true" />
       <span className="truncate">{label}</span>
     </Tag>
   );
