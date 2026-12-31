@@ -44,3 +44,59 @@ python3 -m tools.copia.probar_portatil
 También se puede definir `WALLO_TEST_IMAGE` con una imagen local que ya
 contenga las dependencias del backend. Aplica las migraciones del árbol
 actual en un contenedor nuevo, sin red exterior ni base del equipo.
+
+## Recogida automática
+
+El director prepara un único instalador privado con los ajustes del servidor.
+En el servidor se instala la clave pública que devuelve el portátil. La cuenta
+`wallo-copia` queda sin contraseña utilizable, sin grupos adicionales y sin
+permiso para modificar las copias ni su clave. El usuario de Wallo genera el ZIP
+diario a las 07:30 locales, con prioridad baja. Los ZIP son privados para ese
+usuario y el grupo de entrega. La carpeta tiene el bit setgid para que los ZIP
+nuevos hereden el grupo.
+
+En un JSON privado fuera de Git se indican `servidor` y `portatil` (IPv4 de
+Tailscale), `clave_servidor` y `clave_portatil` (líneas públicas Ed25519),
+`usuario` (quien puede ejecutar Docker) y `contenedor` (PostgreSQL).
+La preparación solo requiere los dos campos del servidor. Comprobar la clave
+del servidor desde el propio servidor, nunca aceptarla de la red al conectar.
+
+```sh
+python3 -m tools.copia.windows.preparar "$AJUSTES" "$PRIVADO/instalar.ps1"
+# Tras ejecutar el instalador en Windows y añadir la clave pública al JSON
+sudo python3 -I tools/copia/servidor/instalar.py --ajustes "$AJUSTES"
+# Para revocar el acceso y retirar las unidades, conservando el usuario y los ZIP
+sudo python3 -I tools/copia/servidor/instalar.py --quitar
+```
+
+En Windows PowerShell 5.1, desde la carpeta donde se guardó el instalador,
+usar `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\instalar.ps1`.
+Añadir `-Quitar` para retirar la tarea sin borrar las copias ni la clave.
+La carpeta es `%USERPROFILE%\WalloCopias`. La clave privada permanece en
+`%USERPROFILE%\.wallo-ssh`. Si se pierde el equipo, revocar el acceso en el
+servidor. Quien pueda usar esa clave desde la dirección autorizada puede leer
+las copias publicadas y confirmar su recepción.
+
+La tarea consulta cada hora durante la sesión y al entrar. `ultima -` descubre
+la copia más reciente. `ultima SHA256` también confirma una copia publicada.
+Si el servidor ya la ha retirado devuelve 3 y se repite sin acuse.
+`dame NOMBRE` solo entrega un ZIP publicado e íntegro. El estado se escribe
+en `/var/lib/wallo-copia/estado/recibida.json` con `fecha` UTC del ZIP y
+`sha256`. Comprobarlo cada semana hasta que exista el aviso en Wallo.
+Tras una descarga válida se conservan las 30 últimas copias válidas y la
+primera disponible de cada mes. Una interrupción deja como máximo un archivo
+`.parcial` que no cuenta como copia.
+
+## Prueba aislada del servidor y del empaquetado
+
+```sh
+docker build -t wcpr-ssh - < tools/copia/servidor/Dockerfile.prueba
+docker run --name wcpr-ssh-$$ --rm --network none -e WCPR_TEST=1 \
+  -v "$PWD/tools/copia:/src/tools/copia:ro" -w /src wcpr-ssh \
+  python -B -m tools.copia.servidor.probar_ssh
+```
+
+El servidor SSH, sus claves efímeras y el cliente de prueba viven en el
+contenedor. En el portátil falta comprobar OpenSSH, el puerto 22, la tarea
+sin privilegios ni ventana, batería, suspensión, corte de conexión, reintento,
+acuse y apertura en Excel. El ensayo del contenedor no ejecuta PowerShell.
