@@ -9,17 +9,17 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.budgets.models  # noqa: F401 — ensure Budget + Category metadata is registered
-from app.budgets.service import copy_previous_month, create_budget
-from app.budgets.schemas import BudgetCreate
-from app.budgets.models import Category
 from app.auth.models import User
+from app.budgets.models import Category
+from app.budgets.schemas import BudgetCreate
+from app.budgets.service import copy_previous_month, create_budget
 
 
 async def _seed_user_and_category(db: AsyncSession) -> tuple[uuid.UUID, uuid.UUID]:
     """Create a test user and a test category, return (user_id, category_id)."""
     user = User(
         email=f"test_{uuid.uuid4().hex[:8]}@test.com",
-        hashed_password="hashed",
+        hashed_password=uuid.uuid4().hex,
         name="Test User",
     )
     db.add(user)
@@ -69,7 +69,9 @@ async def test_copy_previous_month_creates_budgets():
 
 @pytest.mark.asyncio
 async def test_copy_previous_month_skips_duplicates():
-    """copy_previous_month must not fail if some budgets already exist for the target month."""
+    """copy_previous_month must not fail if some budgets already exist for the
+    target month.
+    """
     from tests.conftest import TestSessionLocal
 
     async with TestSessionLocal() as db:

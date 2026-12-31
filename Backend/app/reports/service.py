@@ -123,7 +123,7 @@ def _get_date_range(period: PeriodEnum, ref: date | None) -> tuple[date, date]:
         end = today.replace(day=last_day_of_month)
 
     elif period == PeriodEnum.quarter:
-        q = (today.month - 1) // 3  # 0-indexed quarter (0–3)
+        q = (today.month - 1) // 3  # 0-indexed quarter (0-3)
         start_month = q * 3 + 1
         end_month = start_month + 2
         start = date(today.year, start_month, 1)
