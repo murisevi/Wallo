@@ -6,7 +6,7 @@ import string
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
@@ -19,6 +19,22 @@ from app.transfers.service import is_transfer
 _LIMIT = 100
 # A new shop usually gets its category in a few minutes, without asking the user.
 _WAIT_FOR_PROFILE = timedelta(days=1)
+
+# Same tie-break as the transaction list: latest date, then latest creation, then id.
+MOVEMENT_ORDER = (
+    Transaction.date.desc(),
+    Transaction.created_at.desc(),
+    Transaction.id,
+)
+
+
+def waiting_for_confirmation() -> tuple[ColumnElement[bool], ...]:
+    """Movements of a shop waiting to be confirmed (not cleared or transfers)."""
+    return (
+        Transaction.category_id.is_(None),
+        Transaction.is_manually_corrected.is_(False),
+        ~is_transfer(),
+    )
 
 
 async def list_unconfirmed(
@@ -37,7 +53,7 @@ async def list_unconfirmed(
             func.row_number()
             .over(
                 partition_by=Transaction.merchant_key,
-                order_by=(Transaction.date.desc(), Transaction.id),
+                order_by=MOVEMENT_ORDER,
             )
             .label("position"),
         )
@@ -55,9 +71,7 @@ async def list_unconfirmed(
         .where(
             Transaction.user_id == user_id,
             Transaction.merchant_key.is_not(None),
-            Transaction.category_id.is_(None),
-            Transaction.is_manually_corrected.is_(False),
-            ~is_transfer(),
+            *waiting_for_confirmation(),
             BankConnection.status != "disconnected",
             # The user gave it several categories, so one would not settle the rest.
             func.coalesce(LearnedCategory.is_ambiguous, False).is_(False),

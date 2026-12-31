@@ -442,6 +442,156 @@ async def test_shops_to_confirm(
     ]
 
 
+async def test_a_shop_to_confirm_opens_its_movements(
+    db: AsyncSession, account: BankAccount, owner: AsyncClient
+) -> None:
+    other_bank = await add_account(db, account.user_id, "Otro", currency="DKK")
+    gone = await add_account(db, account.user_id, "Banco", status="disconnected")
+    stranger = await add_account(db, await add_user(db), "Banco")
+    waiting = await pay(db, account, "Kiosk Zurbax", "Kiosk Zurbax")
+    waiting += await pay(db, other_bank, "KIOSK ZURBAX")
+    [decided, linked, _] = await pay(
+        db, account, "Kiosk Zurbax", "Kiosk Zurbax", "Tiendex"
+    )
+    await pay(db, gone, "Kiosk Zurbax")
+    [foreign] = await pay(db, stranger, "Kiosk Zurbax")
+    await update_transaction_category(
+        db,
+        account.user_id,
+        decided.id,
+        TransactionCategoryUpdate(category_id=await category(db, "Ocio")),
+    )
+    db.add(Transfer(user_id=account.user_id, outflow_id=linked.id, reason="manual"))
+    unnamed = movement(account, "To Ana Inventada GmbH", code="TRANSFER")
+    unnamed.merchant_key = None
+    db.add(unnamed)
+    await db.commit()
+
+    async def opened(of: uuid.UUID, **filters: str) -> set[str]:
+        params = {"merchant_of": str(of), **filters}
+        listed = await owner.get("/api/v1/transactions/", params=params)
+        searched = await owner.post("/api/v1/transactions/search", json=params)
+        assert listed.status_code == searched.status_code == 200, listed.text
+        assert listed.json() == searched.json()
+        return {each["id"] for each in listed.json()["transactions"]}
+
+    [shop] = [
+        each
+        for each in (await owner.get("/api/v1/categories/unconfirmed")).json()
+        if each["name"] == "Kiosk Zurbax"
+    ]
+    of_the_shop = await opened(
+        uuid.UUID(shop["transaction_id"]), category_id="uncategorized"
+    )
+    assert of_the_shop == {str(each.id) for each in waiting}
+    assert len(of_the_shop) == shop["movements"]
+    assert shop["transaction_id"] in of_the_shop
+    # Without the category, also those that have one.
+    assert str(decided.id) in await opened(waiting[0].id)
+    # A movement of another user, without a merchant or that does not exist.
+    for nothing in (foreign.id, unnamed.id, uuid.uuid4()):
+        assert await opened(nothing) == set()
+
+
+async def test_shop_waiting_list_excludes_manual_gaps_while_uncategorized_keeps_them(
+    db: AsyncSession, account: BankAccount, owner: AsyncClient
+) -> None:
+    [pending, cleared] = await pay(db, account, "Kiosk Zurbax", "Kiosk Zurbax")
+    pending.date = pending.date - timedelta(days=2)
+    await update_transaction_category(
+        db,
+        account.user_id,
+        cleared.id,
+        TransactionCategoryUpdate(category_id=None),
+    )
+    await db.commit()
+
+    [shop] = (await owner.get("/api/v1/categories/unconfirmed")).json()
+    assert shop["movements"] == 1
+    assert shop["transaction_id"] == str(pending.id)
+
+    params = {"merchant_of": shop["transaction_id"], "category_id": "uncategorized"}
+    listed = (await owner.get("/api/v1/transactions/", params=params)).json()
+    searched = (await owner.post("/api/v1/transactions/search", json=params)).json()
+    assert listed == searched
+    assert listed["total"] == 1
+    assert [each["id"] for each in listed["transactions"]] == [str(pending.id)]
+
+    # Plain "uncategorized" (used by Reports) still shows manual gaps too.
+    all_uncategorized = (
+        await owner.get(
+            "/api/v1/transactions/", params={"category_id": "uncategorized"}
+        )
+    ).json()
+    assert {each["id"] for each in all_uncategorized["transactions"]} == {
+        str(pending.id),
+        str(cleared.id),
+    }
+
+    # Once the pending movement is categorized, the shop view is empty too.
+    await update_transaction_category(
+        db,
+        account.user_id,
+        pending.id,
+        TransactionCategoryUpdate(category_id=await category(db, "Ocio")),
+    )
+    await db.commit()
+    assert (await owner.get("/api/v1/categories/unconfirmed")).json() == []
+    after = (await owner.get("/api/v1/transactions/", params=params)).json()
+    assert after["total"] == 0
+    assert after["transactions"] == []
+
+
+async def test_announced_movement_lands_on_first_page_without_repeating(
+    db: AsyncSession, account: BankAccount, owner: AsyncClient
+) -> None:
+    same_day = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    purchases = [movement(account, "Glovo", code="CARD_PAYMENT") for _ in range(21)]
+    for i, txn in enumerate(purchases):
+        txn.id = uuid.UUID(int=i + 1)
+        txn.date = same_day.date()
+        txn.created_at = same_day + timedelta(seconds=i)
+    await categorize_batch(db, purchases, account.user_id)
+    db.add_all(purchases)
+    await db.commit()
+
+    [shop] = (await owner.get("/api/v1/categories/unconfirmed")).json()
+    assert shop["movements"] == 21
+    announced_id = shop["transaction_id"]
+    all_ids = {str(txn.id) for txn in purchases}
+
+    for ref_id in (announced_id, str(purchases[0].id)):
+        p1 = (
+            await owner.get(
+                "/api/v1/transactions/",
+                params={
+                    "merchant_of": ref_id,
+                    "category_id": "uncategorized",
+                    "page": 1,
+                    "page_size": 20,
+                },
+            )
+        ).json()
+        p2 = (
+            await owner.get(
+                "/api/v1/transactions/",
+                params={
+                    "merchant_of": ref_id,
+                    "category_id": "uncategorized",
+                    "page": 2,
+                    "page_size": 20,
+                },
+            )
+        ).json()
+        ids1 = [each["id"] for each in p1["transactions"]]
+        ids2 = [each["id"] for each in p2["transactions"]]
+        assert p1["total"] == p2["total"] == 21
+        assert ids1[0] == ref_id
+        assert len(ids1) == 20 and len(ids2) == 1
+        assert set(ids1).isdisjoint(ids2)
+        assert set(ids1) | set(ids2) == all_ids
+
+
 async def confirm(owner: AsyncClient, *shops: dict[str, Any]) -> dict[str, int]:
     """As the web does, with the suggestions that it shows."""
     response = await owner.post(

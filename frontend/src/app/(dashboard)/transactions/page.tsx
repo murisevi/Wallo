@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -29,9 +29,16 @@ import { queries } from '@/lib/queries';
 import { accountLabel, formatDate as formatWith, maskIban } from '@/lib/format';
 import {
   readTransactionFilters,
-  transactionsHref,
+  unconfirmedOf,
   type TransactionFilters,
 } from '@/lib/transaction-filters';
+import {
+  applyTransactionFilters,
+  emptyTransactionsMessage,
+  restoreReturnFocus,
+  transactionsViewHistory as viewHistory,
+  type ViewMemory,
+} from '@/lib/transactions-view';
 import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
 import { useAuth } from '@/providers/auth-provider';
 import { AccountHeader } from '@/components/features/AccountHeader';
@@ -122,6 +129,7 @@ function targetOf(txn: Transaction): CategoryTarget {
     scope: scopeOf(txn),
     categoryId: txn.category_id,
     suggestedId: txn.category_id ? null : txn.suggested_category_id,
+    movement: { date: txn.date, amount: txn.amount, currency: txn.currency },
   };
 }
 
@@ -144,6 +152,7 @@ function targetOfShop(merchant: UnconfirmedMerchant): CategoryTarget {
 interface TableRowProps {
   txn: Transaction;
   onEdit: (txn: Transaction) => void;
+  updating: boolean;
   isExpanded: boolean;
   onToggleExpanded: (txnId: string) => void;
   onTransferChanged: (message: string) => void;
@@ -165,6 +174,7 @@ function DetailItem({ label, value }: { label: string; value: React.ReactNode })
 function TableRow({
   txn,
   onEdit,
+  updating,
   isExpanded,
   onToggleExpanded,
   onTransferChanged,
@@ -253,7 +263,7 @@ function TableRow({
                 name={categoryLabel(txn.category)}
                 color={txn.category.color}
                 method={txn.categorization_method}
-                onClick={() => onEdit(txn)}
+                onClick={updating ? undefined : () => onEdit(txn)}
               />
             </span>
           ) : categoryName ? (
@@ -267,26 +277,30 @@ function TableRow({
                 name={`Sugerida: ${categoryLabel(txn.suggested_category)}`}
                 color={txn.suggested_category.color}
                 method={txn.suggested_categorization_method}
-                onClick={() => onEdit(txn)}
+                onClick={updating ? undefined : () => onEdit(txn)}
               />
             </span>
           ) : suggestedName ? (
             <button
+              type="button"
+              disabled={updating}
               onClick={(event) => {
                 event.stopPropagation();
                 onEdit(txn);
               }}
-              className="inline-block rounded-full border border-dashed border-[#0060ad]/40 bg-[#e8f0f8] px-3 py-1 text-xs font-semibold text-[#0060ad]"
+              className="inline-block rounded-full border border-dashed border-[#0060ad]/40 bg-[#e8f0f8] px-3 py-1 text-xs font-semibold text-[#0060ad] disabled:opacity-60"
             >
               Sugerida: {suggestedName}
             </button>
           ) : (
             <button
+              type="button"
+              disabled={updating}
               onClick={(event) => {
                 event.stopPropagation();
                 onEdit(txn);
               }}
-              className="text-xs text-[#5d605f] hover:text-[#0060ad] transition-colors"
+              className="text-xs text-[#5d605f] hover:text-[#0060ad] transition-colors disabled:opacity-60"
             >
               + Categorizar
             </button>
@@ -312,12 +326,14 @@ function TableRow({
           <div className="flex justify-end gap-2">
             {!transfer && (
               <button
+                type="button"
+                disabled={updating}
                 onClick={(event) => {
                   event.stopPropagation();
                   onEdit(txn);
                 }}
                 title="Editar categoría"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f4f3] px-3 py-1.5 text-xs font-medium text-[#5d605f] opacity-0 group-hover:opacity-100 hover:bg-[#edeeed] hover:text-[#303333] transition-all"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f4f3] px-3 py-1.5 text-xs font-medium text-[#5d605f] opacity-0 group-hover:opacity-100 hover:bg-[#edeeed] hover:text-[#303333] transition-all disabled:opacity-40"
               >
                 <Pencil size={12} />
                 Editar
@@ -349,8 +365,41 @@ function TableRow({
                 <p className="break-words text-base font-bold text-[#303333]">
                   {label}
                 </p>
+                {/* On a phone, the column of the amount is out of sight. */}
+                <div
+                  className={`mt-1 text-sm font-bold tabular-nums md:hidden ${
+                    isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
+                  }`}
+                >
+                  <MovementAmount transaction={txn} />
+                </div>
                 {/* The table is wider than a phone: this part fits in what is seen. */}
                 <div className="mt-3 max-w-[min(32rem,calc(100vw-8.5rem))] space-y-3">
+                  {!transfer && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <button
+                        type="button"
+                        disabled={updating}
+                        onClick={() => onEdit(txn)}
+                        className={
+                          txn.category
+                            ? 'rounded-lg bg-[#f3f4f3] px-4 py-2 text-xs font-bold text-[#303333] outline-none transition-colors hover:bg-[#edeeed] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60'
+                            : 'rounded-lg bg-[#0060ad] px-4 py-2 text-xs font-bold text-white outline-none transition-all hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60'
+                        }
+                      >
+                        {txn.category ? 'Cambiar categoría' : 'Elegir categoría'}
+                      </button>
+                      {txn.category ? (
+                        <span className="text-xs text-[#5d605f] md:hidden">
+                          {categoryLabel(txn.category)}
+                        </span>
+                      ) : txn.suggested_category ? (
+                        <span className="text-xs text-[#5d605f]">
+                          Sugerida: {categoryLabel(txn.suggested_category)}
+                        </span>
+                      ) : null}
+                    </div>
+                  )}
                   <TransferDetails transaction={txn} onDone={onTransferChanged} />
                   <TransactionRecurringAction
                     transaction={txn}
@@ -545,26 +594,29 @@ function draftOf(filters: TransactionFilters) {
   };
 }
 
-/**
- * Opens a view of the movements. Every one has its own address, so that going back,
- * reloading and links from other pages work. Unlike router.push, it asks the server
- * for nothing.
- */
-function openView(filters: TransactionFilters) {
-  const href = transactionsHref(filters);
-  const { pathname, search } = window.location;
-  if (href !== pathname + search) window.history.pushState(null, '', href);
-}
-
 export default function TransactionsPage() {
   const { user } = useAuth();
+  const { shop } = useAmountText();
   const searchParams = useSearchParams();
 
-  // URL-safe filters come from the address; free-text search stays in memory (T3.2)
-  // so private queries never appear in browser history or server access logs.
+  // URL-safe filters come from the address; free-text search and per-entry selection
+  // stay in JS memory (T3.2) keyed by an opaque per-load id in history.state.
   const urlFilters = readTransactionFilters(searchParams);
-  const { page, accountId } = urlFilters;
-  const [appliedSearch, setAppliedSearch] = useState('');
+  const { page, accountId, merchantOf } = urlFilters;
+  const urlKey = searchParams.toString();
+  const historyState = typeof window !== 'undefined' ? window.history.state : null;
+  const entry = viewHistory.resolve(historyState, merchantOf);
+  const navKey = `${entry.key ?? ''}|${urlKey}`;
+
+  const [lastNavKey, setLastNavKey] = useState(navKey);
+  const [appliedSearch, setAppliedSearch] = useState(entry.search);
+  const [expandedTxnId, setExpandedTxnId] = useState<string | null>(entry.expandedTxnId);
+  if (lastNavKey !== navKey) {
+    setLastNavKey(navKey);
+    setAppliedSearch(entry.search);
+    setExpandedTxnId(entry.expandedTxnId);
+  }
+
   const filters: TransactionFilters & { page: number } = appliedSearch
     ? { ...urlFilters, search: appliedSearch }
     : urlFilters;
@@ -582,7 +634,89 @@ export default function TransactionsPage() {
 
   // ── Editing modal ──────────────────────────────────────────────────────────
   const [editing, setEditing] = useState<CategoryTarget | null>(null);
-  const [expandedTxnId, setExpandedTxnId] = useState<string | null>(null);
+
+  // ── Scroll & focus across shop views ───────────────────────────────────────
+  const pageHeading = useRef<HTMLHeadingElement>(null);
+  const shopBar = useRef<HTMLDivElement>(null);
+  const shopHeading = useRef<HTMLHeadingElement>(null);
+  const shownNav = useRef({ navKey, merchantOf });
+  const pendingReturnFocus = useRef<string | undefined>(undefined);
+
+  const handleUnconfirmedReady = useCallback(() => {
+    if (pendingReturnFocus.current === undefined) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== pageHeading.current) {
+      pendingReturnFocus.current = undefined;
+      return;
+    }
+    restoreReturnFocus({
+      root: document,
+      shopId: pendingReturnFocus.current || undefined,
+      fallbackHeading: pageHeading.current,
+    });
+    pendingReturnFocus.current = undefined;
+  }, []);
+
+  // Opening a shop scrolls to its bar and focuses its heading; returning restores
+  // the scroll position and focuses the origin shop (or the section heading).
+  useEffect(() => {
+    const prev = shownNav.current;
+    if (prev.navKey === navKey) return;
+    shownNav.current = { navKey, merchantOf };
+
+    if (merchantOf && prev.merchantOf !== merchantOf) {
+      pendingReturnFocus.current = undefined;
+      shopBar.current?.scrollIntoView({ block: 'start' });
+      shopHeading.current?.focus({ preventScroll: true });
+    } else if (!merchantOf && prev.merchantOf) {
+      if (entry.scrollY !== undefined) window.scrollTo({ top: entry.scrollY });
+      const focusShopId = entry.focusShopId ?? prev.merchantOf;
+      const focused = restoreReturnFocus({
+        root: document,
+        shopId: focusShopId,
+        fallbackHeading: pageHeading.current,
+      });
+      pendingReturnFocus.current =
+        focused === 'shop' || focused === 'page' ? focusShopId : undefined;
+    }
+  }, [navKey, merchantOf, entry.scrollY, entry.focusShopId]);
+
+  function navigateKeepingShop(
+    nextFilters: TransactionFilters,
+    nextExpanded: string | null = expandedTxnId,
+  ) {
+    const keepShop = Boolean(nextFilters.merchantOf);
+    viewHistory.navigate(window, { ...nextFilters, search: undefined }, {
+      search: appliedSearch || undefined,
+      expandedTxnId: keepShop ? nextExpanded : null,
+      ...(keepShop
+        ? {
+            shopName: entry.shopName,
+            returnScrollY: entry.returnScrollY,
+            returnShopId: entry.returnShopId,
+          }
+        : {}),
+    });
+  }
+
+  function handleOpenShop(merchant: UnconfirmedMerchant) {
+    const y = window.scrollY;
+    viewHistory.navigate(
+      window,
+      unconfirmedOf(merchant.transaction_id),
+      {
+        expandedTxnId: merchant.transaction_id,
+        shopName: merchant.name,
+        returnScrollY: y,
+        returnShopId: merchant.transaction_id,
+      },
+      {
+        scrollY: y,
+        focusShopId: merchant.transaction_id,
+        expandedTxnId,
+      },
+    );
+  }
 
   // ── Toast ──────────────────────────────────────────────────────────────────
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -613,25 +747,54 @@ export default function TransactionsPage() {
 
   function handleApply(e: React.FormEvent) {
     e.preventDefault();
-    setAppliedSearch(draft.search.trim());
-    openView({ ...draft, search: undefined, accountId, page: 1 });
+    const next = applyTransactionFilters(urlFilters, draft);
+    const nextSearch = next.search ?? '';
+    const keepShop = Boolean(next.merchantOf);
+    const nextMemory: ViewMemory = {
+      search: nextSearch || undefined,
+      expandedTxnId: keepShop ? expandedTxnId : null,
+      ...(keepShop
+        ? {
+            shopName: entry.shopName,
+            returnScrollY: entry.returnScrollY,
+            returnShopId: entry.returnShopId,
+          }
+        : {}),
+    };
+    const { pushed } = viewHistory.navigate(window, { ...next, search: undefined }, nextMemory);
+    if (!pushed) setAppliedSearch(nextSearch);
   }
 
   function handleClearFilters() {
-    setAppliedSearch('');
     setDraft(draftOf({}));
-    openView({ accountId });
+    const { pushed } = viewHistory.navigate(window, { accountId }, { expandedTxnId: null });
+    if (!pushed) {
+      setAppliedSearch('');
+      setExpandedTxnId(null);
+    }
+  }
+
+  function handleBackToAll() {
+    setDraft(draftOf({}));
+    const { pushed } = viewHistory.navigate(
+      window,
+      {},
+      {
+        expandedTxnId: null,
+        scrollY: entry.returnScrollY,
+        focusShopId: entry.returnShopId ?? merchantOf,
+      },
+    );
+    if (!pushed) {
+      setAppliedSearch('');
+      setExpandedTxnId(null);
+    }
   }
 
   const hasActiveFilters = Object.values(applied).some(Boolean);
-
-  function emptyMessage(): string {
-    if (accountGone) return 'Esta cuenta ya no está conectada.';
-    if (pageGone) return 'Esta página ya no tiene movimientos.';
-    if (hasActiveFilters) return 'No se encontraron transacciones con los filtros actuales.';
-    if (accountId) return 'Esta cuenta aún no tiene movimientos.';
-    return 'Aún no hay transacciones. Conecta un banco para empezar.';
-  }
+  const openedShopLabel = entry.shopName
+    ? shop(entry.shopName, 'este comercio')
+    : 'este comercio';
 
   function handleCategorySaved(changed: number) {
     setToast({
@@ -642,7 +805,14 @@ export default function TransactionsPage() {
   }
 
   function handleToggleExpanded(txnId: string) {
-    setExpandedTxnId((current) => (current === txnId ? null : txnId));
+    const next = expandedTxnId === txnId ? null : txnId;
+    setExpandedTxnId(next);
+    viewHistory.patchCurrent(window, { expandedTxnId: next });
+  }
+
+  function handleEditTransaction(txn: Transaction) {
+    if (isPlaceholderData) return;
+    setEditing(targetOf(txn));
   }
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -671,7 +841,11 @@ export default function TransactionsPage() {
               <div className="h-[4.25rem] w-64 animate-pulse rounded-2xl bg-[#f3f4f3]" />
             ) : (
               <div>
-                <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
+                <h1
+                  ref={pageHeading}
+                  tabIndex={-1}
+                  className="rounded text-3xl font-extrabold tracking-tight text-[#303333] outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
+                >
                   Historial de Transacciones
                 </h1>
                 <p className="mt-1 text-sm text-[#5d605f]">
@@ -694,7 +868,7 @@ export default function TransactionsPage() {
           <AccountTabs
             accounts={accounts}
             selectedId={accountId}
-            onSelect={(id) => openView({ ...filters, accountId: id, page: 1 })}
+            onSelect={(id) => navigateKeepingShop({ ...filters, accountId: id, page: 1 })}
             onIntent={(id) => prefetchView({ ...filters, accountId: id, page: 1 })}
           />
         )}
@@ -717,10 +891,12 @@ export default function TransactionsPage() {
         {/* ── To confirm ─────────────────────────────────────────────────── */}
         {/* About every account, so only in the first view of all of them. */}
         <UnconfirmedMerchants
-          visible={!accountId && page === 1 && !hasActiveFilters}
+          visible={!accountId && page === 1 && !hasActiveFilters && !merchantOf}
+          onOpen={handleOpenShop}
           onChoose={(merchant) => setEditing(targetOfShop(merchant))}
           onDone={(message) => setToast({ message, type: 'success' })}
           onFailed={(message) => setToast({ message, type: 'error' })}
+          onListReady={handleUnconfirmedReady}
         />
 
         {/* ── Filter bar ─────────────────────────────────────────────────── */}
@@ -826,6 +1002,34 @@ export default function TransactionsPage() {
           </div>
         </form>
 
+        {/* ── Shop opened from "Por confirmar" ────────────────────────────── */}
+        {merchantOf && (
+          <div
+            ref={shopBar}
+            role="region"
+            aria-labelledby="opened-shop-title"
+            className="flex scroll-mt-24 flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#e8f0f8] px-5 py-3"
+          >
+            <h2
+              id="opened-shop-title"
+              ref={shopHeading}
+              tabIndex={-1}
+              className="min-w-0 break-words rounded text-sm font-normal text-[#303333] outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
+            >
+              Movimientos sin categoría de{' '}
+              <strong className="font-bold">{openedShopLabel}</strong>
+            </h2>
+            <button
+              type="button"
+              onClick={handleBackToAll}
+              className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#0060ad] hover:underline"
+            >
+              <ChevronLeft size={14} />
+              Volver a todos
+            </button>
+          </div>
+        )}
+
         {/* ── Error state ─────────────────────────────────────────────────── */}
         {isError && (
           <div className="rounded-2xl bg-white px-6 py-8 text-center shadow-card-md">
@@ -884,12 +1088,14 @@ export default function TransactionsPage() {
                     <tr>
                       <td colSpan={6} className="py-14 text-center">
                         <p className="text-sm text-[#5d605f]">
-                          {emptyMessage()}
+                          {emptyTransactionsMessage({ accountGone, pageGone, filters })}
                         </p>
                         {(accountGone || pageGone) && (
                           <button
                             type="button"
-                            onClick={() => openView({ ...filters, accountId: account?.id, page: 1 })}
+                            onClick={() =>
+                              navigateKeepingShop({ ...filters, accountId: account?.id, page: 1 })
+                            }
                             className="mt-3 text-sm font-semibold text-[#0060ad] hover:underline"
                           >
                             {accountGone ? 'Ver todas las cuentas' : 'Ir a la primera página'}
@@ -902,7 +1108,8 @@ export default function TransactionsPage() {
                       <TableRow
                         key={txn.id}
                         txn={txn}
-                        onEdit={(edited) => setEditing(targetOf(edited))}
+                        onEdit={handleEditTransaction}
+                        updating={isPlaceholderData}
                         isExpanded={expandedTxnId === txn.id}
                         onToggleExpanded={handleToggleExpanded}
                         onTransferChanged={(message) => setToast({ message, type: 'success' })}
@@ -920,7 +1127,12 @@ export default function TransactionsPage() {
                 totalPages={totalPages}
                 total={data.total}
                 pageSize={PAGE_SIZE}
-                onPage={(next) => openView({ ...filters, page: next })}
+                onPage={(next) =>
+                  navigateKeepingShop(
+                    { ...filters, page: next },
+                    next === 1 ? (merchantOf ?? null) : null,
+                  )
+                }
                 onIntent={(next) => prefetchView({ ...filters, page: next })}
               />
             )}
