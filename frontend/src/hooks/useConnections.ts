@@ -1,17 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { bankingApi, mayHaveHappened, SessionChangedError } from '@/lib/api';
+import { useVisits, type Visit } from '@/hooks/useVisits';
+import { bankingApi, mayHaveHappened, NetworkError, SessionChangedError } from '@/lib/api';
 import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
 import { forgetBankData, invalidateAfter } from '@/lib/invalidation';
+import { retryInitialSync } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
 import { tellOtherTabs } from '@/lib/tabs';
 import type { BankConnection } from '@/types/settings';
 
 const BANK_SYNC = ['bank-sync'];
-/** Coming back to the tab sooner than this changes nothing. */
-const RECHECK_MS = 5 * 60_000;
 /** Most checks find recent data and end sooner than this: do not flash a message. */
 const SHOW_SYNC_AFTER_MS = 400;
 
@@ -61,41 +61,41 @@ export function useSyncBanks() {
     onSettled: (_answer, error) => {
       if (error instanceof SessionChangedError) return;
       void invalidateAfter(queryClient, 'bankData');
+      if (!error) tellOtherTabs('bank-synced');
     },
   });
 }
 
 /**
- * Keep the bank data recent without the user doing anything: when the app is opened, and
- * when they come back to a tab they had left open. What was stored stays on screen
+ * Keep the bank data recent without the user doing anything: when they sign in or open the
+ * app, and when they come back to a tab they had left open. What was stored stays on screen
  * meanwhile. A failure is not announced here: each connection keeps its own.
  */
 export function useAutomaticBankSync() {
   const queryClient = useQueryClient();
   const { mutate } = useMutation({
     mutationKey: BANK_SYNC,
-    mutationFn: () => bankingApi.syncAutomatically(),
+    mutationFn: (visit: Visit) =>
+      visit === 'login' ? bankingApi.syncOnLogin() : bankingApi.syncAutomatically(),
     onSuccess: ({ updated }) => {
-      if (updated) void invalidateAfter(queryClient, 'bankData');
+      if (!updated) return;
+      void invalidateAfter(queryClient, 'bankData');
+      tellOtherTabs('bank-synced');
+    },
+    onError: (error, visit) => {
+      if (visit !== 'return' && error instanceof NetworkError) retryInitialSync('banking');
     },
   });
 
-  useEffect(() => {
-    let lastCheck: number | null = null;
-    function check() {
-      if (document.hidden) return;
-      if (lastCheck !== null) {
-        if (Date.now() - lastCheck < RECHECK_MS) return;
-        // The server also syncs on its own, so there may be newer data already.
-        void invalidateAfter(queryClient, 'bankData');
-      }
-      lastCheck = Date.now();
-      mutate();
-    }
-    check();
-    document.addEventListener('visibilitychange', check);
-    return () => document.removeEventListener('visibilitychange', check);
-  }, [mutate, queryClient]);
+  const sync = useCallback(
+    (visit: Visit) => {
+      // The server also syncs on its own, so there may be newer data already.
+      if (visit === 'return') void invalidateAfter(queryClient, 'bankData');
+      mutate(visit);
+    },
+    [mutate, queryClient],
+  );
+  useVisits('banking', sync);
 }
 
 /** Whether new data is on its way from the banks, for any reason. */

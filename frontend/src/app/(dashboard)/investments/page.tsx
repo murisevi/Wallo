@@ -15,6 +15,7 @@ import {
   useDisconnectBroker,
   useInvestmentConnection,
   useSyncInvestments,
+  useSyncInvestmentsWhenDue,
   useUpdateConnection,
 } from '@/hooks/useInvestments';
 import { ApiError } from '@/lib/api';
@@ -283,6 +284,7 @@ export default function InvestmentsPage() {
     refetch,
   } = useInvestmentConnection();
   const syncInvestments = useSyncInvestments();
+  const syncWhenDue = useSyncInvestmentsWhenDue();
 
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<InvestmentsTab>('overview');
@@ -290,7 +292,8 @@ export default function InvestmentsPage() {
   const [showManageDialog, setShowManageDialog] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  // Trigger automatic sync at most once per visit when needs_sync is true.
+  // The layout has already asked when the app was opened. This is for a tab left open
+  // since then. At most once per visit.
   const autoSyncedRef = useRef(false);
   const needsSync = Boolean(
     connection?.last_report_date &&
@@ -301,9 +304,9 @@ export default function InvestmentsPage() {
   useEffect(() => {
     if (needsSync && !autoSyncedRef.current) {
       autoSyncedRef.current = true;
-      syncInvestments.mutate();
+      syncWhenDue('return');
     }
-  }, [needsSync, syncInvestments]);
+  }, [needsSync, syncWhenDue]);
 
   const hasData = Boolean(connection?.last_report_date);
   useEffect(() => {
@@ -424,7 +427,7 @@ export default function InvestmentsPage() {
 
   // 4. Connected with data (active or error-with-data) → tabs
   return (
-    <div className="space-y-6 pb-16">
+    <div key={connection.id} className="space-y-6 pb-16">
       <ConnectionStatus
         connection={connection}
         onSync={handleManualSync}

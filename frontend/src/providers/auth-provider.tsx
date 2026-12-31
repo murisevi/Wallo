@@ -15,6 +15,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { authApi, SessionChangedError, ApiError } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { clearPendingBankStates } from '@/lib/banking-state';
+import { markExternalSessionChange, markLoginSyncPending } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
 import {
   createAuthAttempts,
@@ -104,6 +105,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         router.replace('/login');
       },
       onChanged() {
+        markExternalSessionChange();
         setSessionKey((key) => key + 1);
         void verify();
       },
@@ -128,6 +130,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     (email: string, password: string) =>
       attempts.run(() => authApi.login(email, password), ({ access_token, user }) => {
         enter(access_token, user);
+        markLoginSyncPending();
       }),
     [attempts, enter],
   );

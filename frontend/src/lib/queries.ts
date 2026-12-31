@@ -33,6 +33,10 @@ function transactionParams(filters: TransactionFilters): string {
   return params.toString();
 }
 
+const SYNC_POLL_MS = 3_000;
+/** The user has nothing else to look at until the first report arrives. */
+const FIRST_SYNC_POLL_MS = 1_500;
+
 export const queries = {
   // ─── Accounts and transactions ─────────────────────────────────────────────
 
@@ -244,6 +248,18 @@ export const queries = {
     queryOptions({
       queryKey: ['investments', 'connection'],
       queryFn: ({ signal }) => investmentsApi.getConnection({ signal }),
+    }),
+
+  /**
+   * The same, but asked for only while an update is running, to know when it ends. If the
+   * server says that it needs another one meanwhile, it was interrupted and never will.
+   */
+  runningInvestmentSync: () =>
+    queryOptions({
+      ...queries.investmentConnection(),
+      enabled: ({ state: { data } }) => data?.sync_status === 'running' && !data.needs_sync,
+      refetchInterval: ({ state: { data } }) =>
+        data?.last_report_date ? SYNC_POLL_MS : FIRST_SYNC_POLL_MS,
     }),
 
   investmentOverview: (period: InvestmentPeriod) =>

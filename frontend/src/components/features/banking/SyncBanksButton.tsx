@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useConnections, useIsSyncingBanks, useSyncBanks } from '@/hooks/useConnections';
+import { SessionChangedError } from '@/lib/api';
 import { lastBankUpdate } from '@/lib/bank-status';
 import { relativeTime } from '@/lib/format';
 
@@ -12,6 +13,7 @@ export function SyncBanksButton() {
   const syncBanks = useSyncBanks();
   const isSyncing = useIsSyncingBanks();
   const lastUpdate = lastBankUpdate(connections);
+  const hasFailed = syncBanks.isError && !(syncBanks.error instanceof SessionChangedError);
 
   // "Hace 5 min" stops being true by itself.
   const [, setTick] = useState(0);
@@ -21,7 +23,7 @@ export function SyncBanksButton() {
   }, []);
 
   return (
-    <div className="mt-1 flex shrink-0 flex-col items-end">
+    <div className="mt-1 ml-auto flex max-w-full flex-col items-end">
       <button
         onClick={() => syncBanks.mutate()}
         disabled={syncBanks.isPending || isSyncing}
@@ -34,6 +36,11 @@ export function SyncBanksButton() {
       {lastUpdate && (
         <p className="px-3 text-[11px] text-[#5d605f]">
           Actualizado {relativeTime(lastUpdate).toLowerCase()}
+        </p>
+      )}
+      {hasFailed && (
+        <p role="alert" className="max-w-40 px-3 text-right text-[11px] text-red-600">
+          No se pudieron actualizar tus bancos. Inténtalo de nuevo.
         </p>
       )}
     </div>

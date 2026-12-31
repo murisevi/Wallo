@@ -5,6 +5,7 @@ import { QueryObserver } from '@tanstack/react-query';
 import { api, ApiError, authApi, bankingApi, NetworkError, SessionChangedError, UNAUTHORIZED_EVENT } from '@/lib/api';
 import { changesToken, getToken } from '@/lib/auth';
 import { consumePendingBankState, savePendingBankState } from '@/lib/banking-state';
+import { markLoginSyncPending, takeInitialSyncMode } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
 import { createAuthAttempts, endSession, rotateSession, signOut, startSession } from '@/lib/session';
@@ -308,6 +309,14 @@ describe('bank OAuth state and disconnect security (T3.4, T3.5)', () => {
 });
 
 describe('signing out', () => {
+  it('forgets that somebody had just signed in', () => {
+    startSession(client, 'token-ana');
+    markLoginSyncPending();
+    endSession(client);
+    startSession(client, 'token-bruno'); // Without signing in: a new account.
+    assert.equal(takeInitialSyncMode('banking'), 'automatic');
+  });
+
   it('forgets the credential at once and revokes it with the last request', async () => {
     startSession(client, 'token-ana');
     const confirmed = signOut(client);

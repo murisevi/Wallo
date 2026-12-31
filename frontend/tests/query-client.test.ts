@@ -239,3 +239,200 @@ it('publishes the changes of the broker in the order they were requested', () =>
   assert.equal(client.getQueryData(queryKey)?.query_id, '43');
   client.clear();
 });
+
+it('forgets the investments although an automatic update answered before the disconnection', async () => {
+  installBrowser();
+  const client = createQueryClient();
+  const portfolio = queries.investmentPortfolio().queryKey;
+  for (const key of [portfolio, queries.dashboard().queryKey]) client.setQueryData<unknown>(key, {});
+  const observer = new QueryObserver(client, queries.investmentConnection());
+  const stop = observer.subscribe(() => undefined);
+  const disconnect = startBrokerChange(client);
+  const automatic = startBrokerChange(client, 'automatic');
+
+  assert.equal(automatic(connection), true);
+  assert.equal(disconnect(null), false);
+
+  assert.equal(client.getQueryState(portfolio), undefined);
+  assert.equal(client.getQueryState(queries.dashboard().queryKey), undefined);
+  assert.equal(observer.getCurrentResult().data, undefined);
+  const check = requests.at(-1);
+  assert.equal(check?.path, '/investments/connection');
+  check?.answer(200, null);
+  await settle();
+  assert.equal(observer.getCurrentResult().data, null);
+  stop();
+  client.clear();
+});
+
+for (const replacement of [null, { ...connection, id: 'other' }]) {
+  const change = replacement ? 'replacement' : 'disconnection';
+  for (const source of ['visit', 'GET'] as const) {
+    it(`forgets the old portfolio and net worth after external ${change} seen on ${source}`, async () => {
+      installBrowser();
+      const client = createQueryClient();
+      const options = queries.investmentConnection();
+      const keys = [queries.investmentPortfolio().queryKey, queries.dashboard().queryKey];
+      client.setQueryData(options.queryKey, connection);
+      for (const key of keys) client.setQueryData<unknown>(key, { old: true });
+      const late = client.prefetchQuery(queries.investmentActivity(1, 20));
+      if (source === 'visit') {
+        startBrokerChange(client, 'automatic')(replacement);
+      } else {
+        const get = client.fetchQuery({ ...options, staleTime: 0 });
+        requests[1].answer(200, replacement);
+        await get;
+      }
+      assert.equal(requests[0].signal?.aborted, true);
+      await late;
+      assert.deepEqual(client.getQueryData(options.queryKey), replacement);
+      for (const key of keys) assert.equal(client.getQueryState(key), undefined);
+      client.clear();
+    });
+  }
+}
+
+it('leaves the dashboard alone on a visit without a broker', () => {
+  installBrowser();
+  const client = createQueryClient();
+  const dashboard = queries.dashboard().queryKey;
+  client.setQueryData<unknown>(dashboard, { bank: true });
+  startBrokerChange(client, 'automatic')(null);
+  assert.deepEqual(client.getQueryData(dashboard), { bank: true });
+  assert.equal(client.getQueryState(dashboard)?.isInvalidated, false);
+  assert.equal(requests.length, 0);
+  client.clear();
+});
+
+for (const report of [
+  { last_report_date: '2026-12-25' },
+  { last_synced_at: '2026-12-26T14:00:00Z' },
+  { history_complete: true },
+]) {
+  it(`refreshes a changed ${Object.keys(report)[0]} without observing running`, () => {
+    installBrowser();
+    const client = createQueryClient();
+    const { queryKey } = queries.investmentConnection();
+    const keys = [queries.investmentOverview('1y').queryKey, queries.dashboard().queryKey];
+    client.setQueryData(queryKey, connection);
+    for (const key of keys) client.setQueryData<unknown>(key, {});
+    startBrokerChange(client, 'automatic')(connection);
+    for (const key of keys) assert.equal(client.getQueryState(key)?.isInvalidated, false);
+    startBrokerChange(client, 'automatic')({ ...connection, ...report });
+    for (const key of keys) assert.equal(client.getQueryState(key)?.isInvalidated, true);
+    assert.equal(client.getQueryState(queryKey)?.isInvalidated, false);
+    client.clear();
+  });
+}
+
+it('never treats an old automatic null as a confirmed manual disconnection', () => {
+  installBrowser();
+  const client = createQueryClient();
+  const { queryKey } = queries.investmentConnection();
+  const dashboard = queries.dashboard().queryKey;
+  for (const manualFirst of [true, false]) {
+    const first = startBrokerChange(client, manualFirst ? 'manual' : 'automatic');
+    const second = startBrokerChange(client, manualFirst ? 'automatic' : 'manual');
+    const [manual, visit] = manualFirst ? [first, second] : [second, first];
+    assert.equal(manual(connection), true);
+    client.setQueryData<unknown>(dashboard, { fresh: true });
+    assert.equal(visit(null), false);
+    assert.deepEqual(client.getQueryData(queryKey), connection);
+    assert.deepEqual(client.getQueryData(dashboard), { fresh: true });
+  }
+  client.clear();
+});
+
+it('does not replace a more recent report received by GET with a late visit', async () => {
+  installBrowser();
+  const client = createQueryClient();
+  const options = queries.investmentConnection();
+  client.setQueryData(options.queryKey, connection);
+  const visit = startBrokerChange(client, 'automatic');
+  const get = client.fetchQuery({ ...options, staleTime: 0 });
+  const recent = { ...connection, last_synced_at: '2026-12-26T14:00:00Z' };
+  requests[0].answer(200, recent);
+  await get;
+  visit(connection);
+  assert.deepEqual(client.getQueryData(options.queryKey), recent);
+  client.clear();
+});
+
+it('resets the visible dashboard and replaces its pending request when the broker changes', async () => {
+  installBrowser();
+  const client = createQueryClient();
+  const dashboard = queries.dashboard();
+  client.setQueryData(queries.investmentConnection().queryKey, connection);
+  client.setQueryData<unknown>(dashboard.queryKey, { old: true });
+  const observer = new QueryObserver(client, dashboard);
+  const stop = observer.subscribe(() => undefined);
+  const old = observer.refetch();
+  startBrokerChange(client, 'automatic')({ ...connection, id: 'other' });
+  assert.equal(requests[0].signal?.aborted, true);
+  assert.equal(observer.getCurrentResult().data, undefined);
+  requests[0].answer(200, { old: true });
+  requests[1].answer(200, { fresh: true });
+  await old;
+  await settle();
+  assert.deepEqual(observer.getCurrentResult().data, { fresh: true });
+  stop();
+  client.clear();
+});
+
+it('refetches once when a running sync ends with a new report', async () => {
+  installBrowser();
+  const client = createQueryClient();
+  const dashboard = queries.dashboard();
+  client.setQueryData(queries.investmentConnection().queryKey, { ...connection, sync_status: 'running' });
+  client.setQueryData<unknown>(dashboard.queryKey, {});
+  const stop = new QueryObserver(client, dashboard).subscribe(() => undefined);
+  const report = { ...connection, last_report_date: '2026-12-25' };
+  startBrokerChange(client, 'automatic')(report);
+  startBrokerChange(client, 'automatic')(report);
+  assert.deepEqual(requests.map(({ path }) => path), ['/dashboard/']);
+  requests[0].answer(200, {});
+  await settle();
+  stop();
+  client.clear();
+});
+
+it('does not restore a broker after a GET observed its departure during a manual update', async () => {
+  installBrowser();
+  const client = createQueryClient();
+  const options = queries.investmentConnection();
+  for (const replacement of [null, { ...connection, id: 'new' }]) {
+    client.setQueryData(options.queryKey, connection);
+    const manual = startBrokerChange(client);
+    const get = client.fetchQuery({ ...options, staleTime: 0 });
+    requests.at(-1)?.answer(200, replacement);
+    await get;
+    assert.equal(manual({ ...connection, sync_status: 'running' }), false);
+    assert.deepEqual(client.getQueryData(options.queryKey), replacement);
+  }
+  client.clear();
+});
+
+for (const answered of [true, false]) {
+  const outcome = answered ? 'was answered first' : 'fails later';
+  it(`finds the sync that a visit started although an edit of the connection ${outcome}`, async () => {
+    installBrowser();
+    const client = createQueryClient();
+    const options = queries.investmentConnection();
+    client.setQueryData(options.queryKey, connection);
+    const stop = new QueryObserver(client, options).subscribe(() => undefined);
+    const visit = startBrokerChange(client, 'automatic');
+    const edit = startBrokerChange(client);
+    if (answered) assert.equal(edit(connection), true);
+    assert.equal(requests.length, 0);
+
+    const running = { ...connection, sync_status: 'running' as const };
+    assert.equal(visit(running), false);
+
+    assert.deepEqual(requests.map(({ path }) => path), ['/investments/connection']);
+    requests[0].answer(200, running);
+    await settle();
+    assert.deepEqual(client.getQueryData(options.queryKey), running);
+    stop();
+    client.clear();
+  });
+}

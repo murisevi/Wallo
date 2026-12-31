@@ -7,6 +7,7 @@ import { useAuth } from '@/providers/auth-provider';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
 import { HideAmountsButton } from '@/components/features/amounts';
 import { AutomaticBankSync } from '@/components/features/banking/AutomaticBankSync';
+import { AutomaticInvestmentSync } from '@/components/features/investments/AutomaticInvestmentSync';
 import { isBankCallback } from '@/lib/banking-state';
 
 const navLinks = [
@@ -75,7 +76,12 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
     <div className="flex min-h-full flex-col">
       {/* Not when coming back from the bank: a return that is not valid asks it nothing,
           and one that is downloads the data by itself. */}
-      {!isBankCallback(pathname) && <AutomaticBankSync />}
+      {!isBankCallback(pathname) && (
+        <>
+          <AutomaticBankSync />
+          <AutomaticInvestmentSync />
+        </>
+      )}
 
       {/* Top navigation */}
       <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md shadow-header">
