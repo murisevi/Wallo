@@ -28,6 +28,7 @@ from tests.dashboard.test_dashboard_queries import record_queries
 
 TODAY = date.today()
 BALANCE = Decimal("5432.10")
+INCOME = {"Nómina", "Retirada de inversión"}
 CASES = [
     (PeriodEnum.week, TODAY),
     (PeriodEnum.month, TODAY),
@@ -45,6 +46,11 @@ class Row:
     amount: Decimal
     category: str | None
     payer: str
+
+    @property
+    def is_income(self) -> bool:
+        """What comes into the category of an expense is money given back."""
+        return self.amount > 0 and (self.category is None or self.category in INCOME)
 
 
 @dataclass
@@ -67,9 +73,8 @@ async def books(db: AsyncSession) -> Books:
     """Two years of movements, plus others that no report may count."""
     rng = random.Random(7)  # noqa: S311 - repeatable test data
     names = ["Ocio", "Nómina", "Ropa", *sorted(NON_SPENDING_CATEGORIES)]
-    income = {"Nómina", "Retirada de inversión"}
     categories = [
-        Category(name=name, icon="x", type="income" if name in income else "expense")
+        Category(name=name, icon="x", type="income" if name in INCOME else "expense")
         for name in names
     ]
     users = [
@@ -163,15 +168,20 @@ async def test_overview_matches_the_row_by_row_calculation(
     result = await service.get_overview(db, books.user_id, period, ref)
 
     expected = by_label(
-        [(r.category or "Sin categoría", -r.amount) for r in counted if r.amount < 0]
+        [
+            (r.category or "Sin categoría", -r.amount)
+            for r in counted
+            if r.amount and not r.is_income
+        ]
     )
     assert amounts(result.spending.categories) == expected
     assert result.spending.total_spending == sum(expected.values(), Decimal(0))
+    assert result.spending.unassigned_refunds == 0
     ranking = [item.amount for item in result.spending.categories]
     assert ranking == sorted(ranking, reverse=True)
 
     expected = by_label(
-        [(r.category or "Sin categoría", r.amount) for r in counted if r.amount > 0]
+        [(r.category or "Sin categoría", r.amount) for r in counted if r.is_income]
     )
     assert amounts(result.income.categories) == expected
     assert result.income.total_income == sum(expected.values(), Decimal(0))
@@ -189,10 +199,12 @@ async def test_overview_matches_the_row_by_row_calculation(
         strict=True,
     )
     for (label, first), limit, flow, balance in points:
-        inside = [row.amount for row in counted if first <= row.day < limit]
+        inside = [row for row in counted if first <= row.day < limit]
         assert flow.label == balance.label == label
-        assert flow.income == sum((a for a in inside if a > 0), Decimal(0))
-        assert flow.expenses == sum((-a for a in inside if a < 0), Decimal(0))
+        assert flow.income == sum((r.amount for r in inside if r.is_income), Decimal(0))
+        assert flow.expenses == -sum(
+            (r.amount for r in inside if not r.is_income), Decimal(0)
+        )
         until = sum((row.amount for row in settled if row.day < limit), Decimal(0))
         assert balance.balance == opening + until
 
@@ -219,13 +231,26 @@ async def test_cashflow_adds_up_like_the_sankey_links(
     sankey = await service.get_cashflow_sankey(*args)
 
     long_name = "Pagador " + "largo " * 9
-    income = by_label([(r.payer, r.amount) for r in rows if r.amount > 0])
+    # Unlike the category report, the diagram includes money moved to the broker.
+    moved = [r for r in rows if r.category in NON_SPENDING_CATEGORIES]
+    given_back = [
+        r for r in rows if r.amount > 0 and not r.is_income and r not in moved
+    ]
+    income = by_label(
+        [(r.payer, r.amount) for r in rows if r.amount > 0 and r not in given_back]
+    )
     income[long_name[:37] + "…"] = income.pop(long_name)
     assert {item.label: item.amount for item in cashflow.income} == income
-    # Unlike the category report, the diagram includes money moved to the broker.
-    assert {item.label: item.amount for item in cashflow.expenses} == by_label(
-        [(displayed(r.category), -r.amount) for r in rows if r.amount < 0]
+    expenses = by_label(
+        [
+            (displayed(r.category), -r.amount)
+            for r in rows
+            if r.amount < 0 or r in given_back
+        ]
     )
+    assert {item.label: item.amount for item in cashflow.expenses} == {
+        label: amount for label, amount in expenses.items() if amount > 0
+    }
 
     links = by_label([(link.source, link.value) for link in sankey.links])
     for label, amount in income.items():
@@ -253,9 +278,27 @@ async def test_csv_contains_every_movement(db: AsyncSession, books: Books) -> No
     rows = books.between(*service._get_date_range(PeriodEnum.year, TODAY))
 
     assert header[0] == "Fecha"
+    assert header[-1] == "Cuenta como"
     assert [line[0] for line in lines] == sorted(line[0] for line in lines)
-    assert sorted((line[0], line[1], line[2], line[4]) for line in lines) == sorted(
-        (r.day.isoformat(), r.payer, displayed(r.category), str(r.amount)) for r in rows
+
+    def counts_as(row: Row) -> str:
+        if row.amount == 0:
+            return "Sin efecto"
+        if row.category in NON_SPENDING_CATEGORIES:
+            return "Inversión"
+        if row.is_income:
+            return "Ingreso"
+        return "Gasto" if row.amount < 0 else "Devolución"
+
+    assert sorted((*line[:3], line[4], line[-1]) for line in lines) == sorted(
+        (
+            r.day.isoformat(),
+            r.payer,
+            displayed(r.category),
+            str(r.amount),
+            counts_as(r),
+        )
+        for r in rows
     )
 
 
@@ -295,6 +338,7 @@ async def test_overview_endpoint_cost_and_isolation(
         "balance",
         "transfers",
         "unconverted_currencies",
+        "pending_count",
     }
 
     async with TestSessionLocal() as db:

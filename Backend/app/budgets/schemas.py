@@ -49,6 +49,8 @@ class BudgetSummaryResponse(BaseModel):
     comparison_message: str
     # Without an exchange rate, so what was spent in them is missing.
     unconverted_currencies: list[str]
+    # Among what was spent, how many the bank has not confirmed yet.
+    pending_count: int
 
 
 class CopySourceResponse(BaseModel):

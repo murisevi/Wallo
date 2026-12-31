@@ -1522,6 +1522,7 @@ class BankingService:
         that was asked for, so what arrives late is discarded (T3.5).
         """
         from app.recurring_charges.service import detect_and_upsert
+        from app.refunds.service import match_refunds
         from app.transactions.service import store_transactions
         from app.transfers.service import match_transfers
 
@@ -1597,6 +1598,18 @@ class BankingService:
             # Without the trace: it can include the movements.
             logger.warning(
                 "banking_transfer_matching_failed user=%s code=%s",
+                opaque_ref(user_id),
+                type(exc).__name__,
+            )
+
+        # After the transfers, which are not refunds. The charge may also come later.
+        try:
+            async with self._db.begin_nested():
+                await match_refunds(self._db, user_id)
+        except Exception as exc:
+            # Without the trace: it can include the movements.
+            logger.warning(
+                "banking_refund_matching_failed user=%s code=%s",
                 opaque_ref(user_id),
                 type(exc).__name__,
             )

@@ -164,7 +164,7 @@ async def test_a_correction_in_progress_wins(
     async with sessions() as db:
         await store_transactions(db, account, [raw(shop) for shop in SHOPS[:2]])
         await db.commit()
-    async with sessions() as db, asyncio.timeout(20):
+    async with sessions() as db, asyncio.timeout(20), asyncio.TaskGroup() as tasks:
         transaction = await db.scalar(
             select(Transaction.id).where(Transaction.description == SHOPS[0])
         )
@@ -172,8 +172,10 @@ async def test_a_correction_in_progress_wins(
         assert isinstance(transaction, uuid.UUID)
         assert category is not None
         await correct_category(db, account.user_id, transaction, category)
-        # The task neither waits for the user nor changes what they are correcting.
-        await run_round(sessions, SlowModel(sessions))
+        # The task does not change what the user is correcting. It only waits at the
+        # end, to link the refunds.
+        tasks.create_task(run_round(sessions, SlowModel(sessions)))
+        await asyncio.sleep(0.5)
         await db.commit()
 
     assert await methods(sessions) == {"manual": 1, "merchant_profile": 1}
@@ -228,10 +230,11 @@ async def test_a_correction_in_progress_wins_over_the_history(
         first, second, _ = await db.scalars(select(Transaction.id))
     assert chosen is not None
 
-    async with sessions() as db, asyncio.timeout(20):
+    async with sessions() as db, asyncio.timeout(20), asyncio.TaskGroup() as tasks:
         await correct_category(db, account.user_id, first, chosen)
-        # It does not wait for the user.
-        await history.apply(sessions, SlowModel(sessions))
+        # The same, for all the history.
+        tasks.create_task(history.apply(sessions, SlowModel(sessions)))
+        await asyncio.sleep(0.5)
         await db.commit()
     assert await methods(sessions) == {"manual": 1, "merchant_profile": 2}
 

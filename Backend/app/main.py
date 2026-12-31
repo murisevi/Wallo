@@ -172,6 +172,7 @@ from app.investments.router import router as investments_router  # noqa: E402
 from app.recurring_charges.router import (  # noqa: E402
     router as recurring_charges_router,
 )
+from app.refunds.router import router as refunds_router  # noqa: E402
 from app.reports.router import router as reports_router  # noqa: E402
 from app.transactions.router import router as transactions_router  # noqa: E402
 from app.transfers.router import router as transfers_router  # noqa: E402
@@ -180,6 +181,7 @@ app.include_router(auth_router, prefix="/api/v1")
 app.include_router(banking_router, prefix="/api/v1")
 app.include_router(transactions_router, prefix="/api/v1")
 app.include_router(transfers_router, prefix="/api/v1")
+app.include_router(refunds_router, prefix="/api/v1")
 app.include_router(dashboard_router, prefix="/api/v1")
 app.include_router(budgets_router, prefix="/api/v1")
 app.include_router(categories_router, prefix="/api/v1")

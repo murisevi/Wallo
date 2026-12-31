@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from app.categories.models import Category
 from app.categories.schemas import CategoryResponse, CorrectionScope
 from app.core.validation import STORABLE
+from app.refunds.schemas import RefundResponse
 from app.transfers.schemas import TransferResponse
 
 
@@ -95,6 +96,9 @@ class TransactionResponse(BaseModel):
 
     # If it is active, the movement counts neither as spent nor as earned.
     transfer: TransferResponse | None = None
+    # The bank did not carry it out, so it does not count either.
+    is_cancelled: bool = False
+    refund: RefundResponse | None = None
 
     # Linked recurring series (loaded in 1 batch query when present).
     recurring_charge_id: uuid.UUID | None = None

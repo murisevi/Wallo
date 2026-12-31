@@ -24,9 +24,14 @@ export interface CategorySpending {
 }
 
 export interface SpendingByCategoryResponse {
-  /** Decimal serialised as string */
+  /**
+   * Decimal serialised as string: the categories minus `unassigned_refunds`. What was given
+   * back is already taken off, so the total and a category may be negative.
+   */
   total_spending: string;
   categories: CategorySpending[];
+  /** Decimal serialised as string: what was given back of an unknown charge. */
+  unassigned_refunds: string;
 }
 
 export interface TimeDataPoint {
@@ -102,4 +107,6 @@ export interface ReportsOverviewResponse {
   transfers: TransfersLeftOut;
   /** Left out of the reports: there is no exchange rate for them. */
   unconverted_currencies: string[];
+  /** Among what was spent and earned, how many the bank has not confirmed yet. */
+  pending_count: number;
 }

@@ -50,6 +50,7 @@ from app.categories.service import (
     read_merchants,
 )
 from app.core.cache import commit_and_invalidate_dashboard
+from app.refunds.service import match_refunds
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
 
@@ -363,6 +364,7 @@ async def follow_corrections(sessions: Sessions, redis: Any | None) -> None:
                 )
             )
             if await follow_what_was_taught(db, user_id, recent.all()):
+                await match_refunds(db, user_id)
                 await commit_and_invalidate_dashboard(db, redis, user_id)
 
 
@@ -385,11 +387,12 @@ async def fill_gaps(sessions: Sessions, redis: Any | None) -> None:
                     select(Transaction)
                     .join(Merchant, _ITS_PROFILE)
                     .where(Transaction.user_id == user_id, _is_waiting())
-                    .with_for_update(of=Transaction, skip_locked=True)
+                    .with_for_update(of=Transaction, key_share=True, skip_locked=True)
                 )
             ).all()
             await categorize_batch(db, list(waiting), user_id)
             if any(db.is_modified(movement) for movement in waiting):
+                await match_refunds(db, user_id)
                 await commit_and_invalidate_dashboard(db, redis, user_id)
 
 

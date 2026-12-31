@@ -52,6 +52,11 @@ class Row:
     category: str | None
     in_euros: Decimal | None
 
+    @property
+    def is_refund(self) -> bool:
+        """What comes into the category of an expense is money given back."""
+        return self.amount > 0 and self.category == "Ocio"
+
 
 @dataclass
 class Books:
@@ -132,7 +137,7 @@ async def books(db: AsyncSession) -> Books:
         return value.quantize(Decimal("0.01"), ROUND_HALF_UP)
 
     categories = [
-        Category(name=name, icon="x", type="expense")
+        Category(name=name, icon="x", type="income" if name == "Nómina" else "expense")
         for name in ("Ocio", "Nómina", "Inversión")
     ]
     db.add_all(categories)
@@ -171,7 +176,7 @@ async def test_reports_match_the_row_by_row_conversion(
     earned: dict[str, Decimal] = defaultdict(Decimal)
     for row in counted:
         assert row.in_euros is not None
-        if row.amount < 0:
+        if row.amount < 0 or row.is_refund:
             spent[row.category or "Sin categoría"] -= row.in_euros
         elif row.amount > 0:
             earned[row.category or "Sin categoría"] += row.in_euros
@@ -213,8 +218,9 @@ async def test_reports_match_the_row_by_row_conversion(
     )
     for (_, first), limit, flow, balance in points:
         inside = [row for row in counted if first <= row.day < limit]
-        assert flow.income == add_up(r.in_euros for r in inside if r.amount > 0)
-        assert flow.expenses == -add_up(r.in_euros for r in inside if r.amount < 0)
+        income = [r for r in inside if r.amount > 0 and not r.is_refund]
+        assert flow.income == add_up(r.in_euros for r in income)
+        assert flow.expenses == -add_up(r.in_euros for r in inside if r not in income)
         assert balance.balance == balance_on(limit - DAY)
 
 
@@ -233,14 +239,15 @@ async def test_cashflow_and_csv_are_converted(db: AsyncSession, books: Books) ->
     rows = [row for row in books.rows if start <= row.day <= end]
 
     cashflow = await service.get_cashflow(*args)
-    income = add_up(row.in_euros for row in rows if row.amount > 0)
-    expenses = -add_up(row.in_euros for row in rows if row.amount < 0)
+    earned = [row for row in rows if row.amount > 0 and not row.is_refund]
+    income = add_up(row.in_euros for row in earned)
+    expenses = -add_up(row.in_euros for row in rows if row not in earned)
     assert sum(item.amount for item in cashflow.income) == income
     assert sum(item.amount for item in cashflow.expenses) == expenses
 
     header, *lines = csv.reader(await service.export_transactions_csv(*args))
-    assert header[4:] == ["Importe", "Moneda", "Importe (EUR)"]
-    assert sorted(tuple(line[4:]) for line in lines) == sorted(
+    assert header[4:] == ["Importe", "Moneda", "Importe (EUR)", "Cuenta como"]
+    assert sorted(tuple(line[4:7]) for line in lines) == sorted(
         (
             str(row.amount),
             row.currency,

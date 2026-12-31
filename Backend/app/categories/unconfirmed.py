@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.accounting import is_cancelled, is_returned
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category, LearnedCategory, Merchant
 from app.categories.schemas import CategoryResponse, UnconfirmedMerchant
@@ -29,11 +30,16 @@ MOVEMENT_ORDER = (
 
 
 def waiting_for_confirmation() -> tuple[ColumnElement[bool], ...]:
-    """Movements of a shop waiting to be confirmed (not cleared or transfers)."""
+    """Movements of a shop waiting to be confirmed.
+
+    Excludes manual gaps, transfers, cancelled movements and returned bills.
+    """
     return (
         Transaction.category_id.is_(None),
         Transaction.is_manually_corrected.is_(False),
         ~is_transfer(),
+        ~is_cancelled(),
+        ~is_returned(),
     )
 
 

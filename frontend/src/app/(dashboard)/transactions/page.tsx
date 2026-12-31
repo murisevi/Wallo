@@ -32,6 +32,7 @@ import {
   unconfirmedOf,
   type TransactionFilters,
 } from '@/lib/transaction-filters';
+import { activeRefund, refundLabel, usesCategory } from '@/lib/refunds';
 import {
   applyTransactionFilters,
   emptyTransactionsMessage,
@@ -49,6 +50,8 @@ import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
+import { MovementMark } from '@/components/features/refunds/MovementMark';
+import { RefundDetails } from '@/components/features/refunds/RefundDetails';
 import { TransferBadge } from '@/components/features/transfers/TransferBadge';
 import { TransferDetails } from '@/components/features/transfers/TransferDetails';
 import { TransactionRecurringAction } from '@/components/features/recurring/TransactionRecurringAction';
@@ -69,7 +72,8 @@ function formatDate(value: string | null): string {
   });
 }
 
-function formatTransactionStatus(status: string): string {
+function formatTransactionStatus({ status, is_cancelled }: Transaction): string {
+  if (is_cancelled) return 'Cancelada';
   if (status === 'BOOK') return 'Contabilizada';
   if (status === 'PDNG') return 'Pendiente';
   return status;
@@ -182,7 +186,17 @@ function TableRow({
   const { hidden, sentence } = useAmountText();
   // A transfer does not use its category, but gets it back if it is undone.
   const transfer = activeTransfer(txn);
+  // Neither does what was sent back or cancelled. A refund uses the one of its charge.
+  const refund = activeRefund(txn);
+  const effectiveCategory = refund ? refund.category : txn.category;
+  const isMarked = txn.is_cancelled || refund !== null;
+  const canEdit = !transfer && usesCategory(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
+  const amountTone = txn.is_cancelled
+    ? 'text-[#5d605f] line-through'
+    : isCredit
+      ? 'text-[#1a6b3c]'
+      : 'text-red-500';
   const label = sentence(
     txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',
   );
@@ -194,6 +208,13 @@ function TableRow({
   const confidenceLabel =
     txn.confidence_score != null ? `${Math.round(txn.confidence_score * 100)}%` : '—';
   const categoryName = txn.category_display_name ?? txn.category_name;
+  const shownCategory = txn.is_cancelled
+    ? 'Cancelado'
+    : refund
+      ? refundLabel(refund)
+      : transfer
+        ? 'Traspaso'
+        : (categoryName ?? NO_CATEGORY_LABEL);
   const suggestedName = txn.suggested_category_display_name ?? txn.suggested_category_name;
   const suggestionLabel = suggestedName
     ? `${suggestedName}${
@@ -219,7 +240,9 @@ function TableRow({
         {/* Merchant */}
         <td className="py-4 px-4 max-w-[220px]">
           <div className="flex items-center gap-3 min-w-0">
-            {isCredit ? (
+            {isMarked ? (
+              <CategoryIcon category={refund?.category ?? null} />
+            ) : isCredit ? (
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100">
                 <TrendingUp size={15} className="text-emerald-600" />
               </div>
@@ -255,7 +278,14 @@ function TableRow({
 
         {/* Category badge */}
         <td className="py-4 px-4">
-          {transfer ? (
+          {isMarked ? (
+            <span onClick={canEdit ? (event) => event.stopPropagation() : undefined}>
+              <MovementMark
+                transaction={txn}
+                onEdit={updating ? undefined : () => onEdit(txn)}
+              />
+            </span>
+          ) : transfer ? (
             <TransferBadge transfer={transfer} />
           ) : txn.category ? (
             <span onClick={(event) => event.stopPropagation()}>
@@ -314,9 +344,7 @@ function TableRow({
 
         {/* Amount */}
         <td
-          className={`whitespace-nowrap py-4 px-4 text-right text-sm font-bold tabular-nums ${
-            isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
-          }`}
+          className={`whitespace-nowrap py-4 px-4 text-right text-sm font-bold tabular-nums ${amountTone}`}
         >
           <MovementAmount transaction={txn} />
         </td>
@@ -324,7 +352,7 @@ function TableRow({
         {/* Actions */}
         <td className="py-4 pl-4 pr-6 text-right">
           <div className="flex justify-end gap-2">
-            {!transfer && (
+            {canEdit && (
               <button
                 type="button"
                 disabled={updating}
@@ -367,32 +395,33 @@ function TableRow({
                 </p>
                 {/* On a phone, the column of the amount is out of sight. */}
                 <div
-                  className={`mt-1 text-sm font-bold tabular-nums md:hidden ${
-                    isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
-                  }`}
+                  className={`mt-1 text-sm font-bold tabular-nums md:hidden ${amountTone}`}
                 >
                   <MovementAmount transaction={txn} />
                 </div>
                 {/* The table is wider than a phone: this part fits in what is seen. */}
                 <div className="mt-3 max-w-[min(32rem,calc(100vw-8.5rem))] space-y-3">
-                  {!transfer && (
+                  <RefundDetails transaction={txn} onDone={onTransferChanged} />
+                  {canEdit && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                       <button
                         type="button"
                         disabled={updating}
                         onClick={() => onEdit(txn)}
                         className={
-                          txn.category
+                          effectiveCategory
                             ? 'rounded-lg bg-[#f3f4f3] px-4 py-2 text-xs font-bold text-[#303333] outline-none transition-colors hover:bg-[#edeeed] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60'
                             : 'rounded-lg bg-[#0060ad] px-4 py-2 text-xs font-bold text-white outline-none transition-all hover:opacity-90 focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60'
                         }
                       >
-                        {txn.category ? 'Cambiar categoría' : 'Elegir categoría'}
+                        {effectiveCategory ? 'Cambiar categoría' : 'Elegir categoría'}
                       </button>
-                      {txn.category ? (
-                        <span className="text-xs text-[#5d605f] md:hidden">
-                          {categoryLabel(txn.category)}
-                        </span>
+                      {effectiveCategory ? (
+                        !refund && (
+                          <span className="text-xs text-[#5d605f] md:hidden">
+                            {categoryLabel(effectiveCategory)}
+                          </span>
+                        )
                       ) : txn.suggested_category ? (
                         <span className="text-xs text-[#5d605f]">
                           Sugerida: {categoryLabel(txn.suggested_category)}
@@ -425,12 +454,12 @@ function TableRow({
                   />
                   <DetailItem label="Fecha operación" value={formatDate(txn.date)} />
                   <DetailItem label="Fecha valor" value={formatDate(txn.value_date)} />
-                  <DetailItem label="Estado" value={formatTransactionStatus(txn.status)} />
+                  <DetailItem label="Estado" value={formatTransactionStatus(txn)} />
                   <DetailItem
                     label="Tipo"
                     value={isCredit ? 'Ingreso (CRDT)' : 'Cargo (DBIT)'}
                   />
-                  <DetailItem label="Categoría" value={transfer ? 'Traspaso' : (categoryName ?? NO_CATEGORY_LABEL)} />
+                  <DetailItem label="Categoría" value={shownCategory} />
                   <DetailItem label="Sugerencia" value={suggestionLabel} />
                   <DetailItem
                     label="Método sugerencia"

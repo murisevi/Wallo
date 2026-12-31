@@ -3,6 +3,7 @@
 import { BudgetDonutChart } from './BudgetDonutChart';
 import { Amount } from '@/components/features/amounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { barPercentage } from '@/lib/refunds';
 import type { BudgetSummary } from '@/types/budget';
 
 function statusBadgeClass(status: string): string {
@@ -50,13 +51,13 @@ export function BudgetSummaryCard({ data }: BudgetSummaryCardProps) {
                 <div className="mb-1 flex items-center justify-between text-xs text-[#5d605f]">
                   <span>Progreso mensual</span>
                   <span className="font-semibold">
-                    {data.percentage.toFixed(0)}% de <Amount value={data.total_limit} currency="EUR" />
+                    {Math.max(data.percentage, 0).toFixed(0)}% de <Amount value={data.total_limit} currency="EUR" />
                   </span>
                 </div>
                 <div className="h-3 overflow-hidden rounded-full bg-gray-200">
                   <div
                     className="h-full rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] transition-all"
-                    style={{ width: `${Math.min(data.percentage, 100)}%` }}
+                    style={{ width: `${barPercentage(data.percentage)}%` }}
                   />
                 </div>
               </div>

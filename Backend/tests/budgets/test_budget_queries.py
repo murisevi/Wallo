@@ -109,8 +109,9 @@ async def test_summary_groups_spending_in_one_query(db: AsyncSession) -> None:
             spend(account, user_id, categories[0], "-60.05"),
             spend(account, user_id, categories[0], "-30.00", date(2024, 2, 1)),
             spend(account, user_id, categories[1], "-120.00"),
+            # What was given back.
+            spend(account, user_id, categories[0], "10.05"),
             # None of these count.
-            spend(account, user_id, categories[0], "500.00"),
             spend(account, user_id, categories[0], "-7.00", date(2024, 3, 1)),
             spend(disconnected, user_id, categories[0], "-7.00"),
             spend(foreign, other_id, categories[0], "-7.00"),
@@ -124,11 +125,11 @@ async def test_summary_groups_spending_in_one_query(db: AsyncSession) -> None:
     # The budgets, their spending and the currencies without an exchange rate.
     assert len(log.statements) == 3
     spent = {item.category_id: item.amount_spent for item in summary.budgets}
-    assert spent[categories[0].id] == Decimal("90.05")
+    assert spent[categories[0].id] == Decimal("80.00")
     assert spent[categories[1].id] == Decimal("120.00")
     assert spent[categories[2].id] == 0
     assert len(spent) == 12
-    assert summary.total_spent == Decimal("210.05")
+    assert summary.total_spent == Decimal("200.00")
     assert summary.total_limit == Decimal("1200.00")
 
 
@@ -199,6 +200,54 @@ async def test_comparison_uses_same_budgeted_expenses_and_days(
     assert expected in summary.comparison_message
     # Individual budgets still track the full month, including planned investments.
     assert summary.total_spent == abs(Decimal(current)) + Decimal("150")
+
+
+@pytest.mark.parametrize(
+    ("previous", "current", "expected"),
+    [
+        # The money of a refund is no base to compare with, nor does it grow with days.
+        ("30", "-100", "gastar 200,00 € este mes"),
+        ("30", "0.40", "gastar 0,00 € este mes"),
+        ("30", "80", "Las devoluciones y bonificaciones superan lo gastado"),
+        ("-100", "80", "Las devoluciones y bonificaciones superan lo gastado"),
+        ("-100", "0.40", "gastando un 100% menos"),
+    ],
+)
+async def test_the_pace_with_more_given_back_than_spent(
+    db: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    previous: str,
+    current: str,
+    expected: str,
+) -> None:
+    class FixedDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return date(2025, 11, 15)
+
+    monkeypatch.setattr(service, "date", FixedDate)
+    user_id = await make_user(db)
+    [food] = await make_categories(db, 1)
+    account = await make_account(db, user_id)
+    db.add(budget(user_id, food, 11, 2025))
+    db.add_all(
+        Transaction(
+            user_id=user_id,
+            account_id=account,
+            category_id=food.id,
+            amount=Decimal(amount),
+            currency="EUR",
+            date=day,
+            credit_debit_indicator="DBIT" if amount.startswith("-") else "CRDT",
+            status="BOOK",
+        )
+        for day, amount in ((date(2025, 10, 3), previous), (date(2025, 11, 3), current))
+    )
+    await db.flush()
+
+    summary = await get_monthly_summary(db, user_id, 11, 2025)
+
+    assert expected in summary.comparison_message
 
 
 @pytest.mark.parametrize(

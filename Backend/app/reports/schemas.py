@@ -27,8 +27,12 @@ class CategorySpending(BaseModel):
 
 
 class SpendingByCategoryResponse(BaseModel):
+    # What is in the categories, minus the refunds without one. What was given back is
+    # already taken off, so a category and the total may be negative.
     total_spending: Decimal
     categories: list[CategorySpending]
+    # What was given back without knowing which charge it is of.
+    unassigned_refunds: Decimal
 
 
 class TimeDataPoint(BaseModel):
@@ -96,6 +100,8 @@ class ReportsOverviewResponse(BaseModel):
     transfers: TransfersLeftOut
     # Without an exchange rate, so their amounts are missing from the reports.
     unconverted_currencies: list[str]
+    # Among what was spent and earned, how many the bank has not confirmed yet.
+    pending_count: int
 
 
 class CashflowItem(BaseModel):

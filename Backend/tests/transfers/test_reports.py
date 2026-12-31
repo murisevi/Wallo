@@ -45,7 +45,8 @@ async def books(db: AsyncSession) -> Books:
     db.add(category)
     await db.flush()
     sent = movement(one, "-500.00", TODAY, category_id=category.id)
-    received = movement(other, "500.00", TODAY, category_id=category.id)
+    # Without a category: in one of expenses it would be money given back.
+    received = movement(other, "500.00", TODAY)
     db.add_all(
         [
             sent,
