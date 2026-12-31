@@ -219,6 +219,38 @@ class Backup(unittest.TestCase):
         with self.assertRaises(p.Invalid):
             p.create("wcpr-absent-" + self.pg[:12], self.folder)
 
+    def test_empty(self):
+        with source() as pg, TemporaryDirectory() as tmp:
+            for table in ("transactions", "bank_accounts", "users"):
+                p.sql(pg, "wallo", f"TRUNCATE {table} CASCADE;")
+                with self.assertRaisesRegex(p.Invalid, "Origen vacío"):
+                    p.create(pg, Path(tmp), True)
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_snapshot(self):
+        original_dump = p.dump
+
+        def sync(*args):
+            p.sql(self.pg, "wallo", "UPDATE transactions SET amount=amount+1;")
+            return original_dump(*args)
+
+        try:
+            with patch.object(p, "dump", side_effect=sync):
+                expected, data = p.source_copy(self.pg)
+            with p.temporary_pg() as pg:
+                p.restore(pg, "antes", data)
+                self.assertEqual(
+                    expected, p.summary(pg, "antes", p.schema(pg, "antes"))
+                )
+            # La misma copia completa, contrastada con una instantánea nueva, falla.
+            with (
+                patch.object(p, "dump", return_value=data),
+                self.assertRaisesRegex(p.Invalid, "consulta al origen"),
+            ):
+                p.create(self.pg, self.folder)
+        finally:
+            p.sql(self.pg, "wallo", "UPDATE transactions SET amount=amount-1;")
+
     def test_interrupted_dump(self):
         data = p.dump(self.pg, "wallo", "wallo")
         with (

@@ -188,7 +188,7 @@ def temporary_pg():
         run("docker", "rm", "-f", container)
 
 
-def dump(container, user, db):
+def dump(container, user, db, snapshot=None):
     return run(
         "docker",
         "exec",
@@ -202,6 +202,7 @@ def dump(container, user, db):
         "--no-owner",
         "--no-privileges",
         "--lock-wait-timeout=10s",
+        *([f"--snapshot={snapshot}"] if snapshot else []),
         "-U",
         user,
         "-d",
@@ -209,7 +210,15 @@ def dump(container, user, db):
     )
 
 
-def sql(pg, db, statement):
+def sql(pg, db, statement, snapshot=None):
+    if snapshot:
+        statement = (
+            f"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; "
+            f"SET TRANSACTION SNAPSHOT '{snapshot}'; SET LOCAL lock_timeout='10s'; "
+            + statement
+            + "\nCOMMIT;"
+        )
+
     return run(
         "docker",
         "exec",
@@ -220,7 +229,7 @@ def sql(pg, db, statement):
         "-v",
         "ON_ERROR_STOP=1",
         "-U",
-        "postgres",
+        "wallo" if snapshot else "postgres",
         "-d",
         db,
         data=statement.encode(),
@@ -250,7 +259,7 @@ def quote(name):
     return '"' + name.replace('"', '""') + '"'
 
 
-def schema(pg, db):
+def schema(pg, db, snapshot=None):
     columns = {}
     rows = sql(
         pg,
@@ -262,6 +271,7 @@ def schema(pg, db):
         WHERE t.table_type='BASE TABLE' AND c.table_schema NOT IN ('pg_catalog','information_schema')
         ORDER BY c.table_name,c.ordinal_position;
     """,
+        snapshot,
     )
     for line in rows.splitlines():
         namespace, table, column, kind = json.loads(line)
@@ -273,7 +283,7 @@ def schema(pg, db):
     return columns
 
 
-def summary(pg, db, columns):
+def summary(pg, db, columns, snapshot=None):
     counts = "\n".join(f"SELECT count(*) FROM public.{quote(t)};" for t in columns)
     rows = sql(
         pg,
@@ -284,6 +294,7 @@ def summary(pg, db, columns):
         SELECT json_build_array(account_id,currency,sum(amount)::text)
           FROM transactions GROUP BY account_id,currency ORDER BY account_id,currency;
     """,
+        snapshot,
     ).splitlines()
     return {
         "filas": dict(zip(columns, map(int, rows[: len(columns)]), strict=True)),
@@ -378,10 +389,55 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def source_copy(source):
+    # -f - mantiene abierta la transacción hasta cerrar stdin. Tanto las
+    # consultas independientes como pg_dump importan exactamente la misma foto.
+    with subprocess.Popen(
+        [
+            "docker",
+            "exec",
+            "-i",
+            source,
+            "timeout",
+            "180",
+            "psql",
+            "-XqAtw",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-U",
+            "wallo",
+            "-d",
+            "wallo",
+            "-c",
+            "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT pg_export_snapshot();",
+            "-f",
+            "-",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as session:
+        snapshot = session.stdout.readline().decode().strip()
+        if not re.fullmatch(r"[0-9A-F]+-[0-9A-F]+-[0-9]+", snapshot):
+            raise Invalid("No se pudo abrir la instantánea del origen")
+        columns = schema(source, "wallo", snapshot)
+        expected = summary(source, "wallo", columns, snapshot)
+        for table in CRITICAL:
+            if not expected["filas"].get(table):
+                raise Invalid(f"Origen vacío en {table}")
+        data = dump(source, "wallo", "wallo", snapshot)
+        session.communicate(timeout=10)
+        if session.returncode:
+            raise Invalid("Falló la lectura del origen")
+    return expected, data
+
+
 def prepare(pg, source, work, now):
-    restore(pg, "limpia", dump(source, "wallo", "wallo"))
+    expected, data = source_copy(source)
+    restore(pg, "limpia", data)
     columns = schema(pg, "limpia")
-    expected = summary(pg, "limpia", columns)
+    if summary(pg, "limpia", columns) != expected:
+        raise Invalid("El volcado no coincide con la consulta al origen")
     expected["filas"].update(dict.fromkeys(EMPTY, 0))
     sql(pg, "limpia", CLEAN)
     check_clean(pg, "limpia", summary(pg, "limpia", columns)["filas"])
