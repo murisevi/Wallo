@@ -22,14 +22,47 @@
     }
   },
   "ibans_ejemplo_tests": {
-    "descripcion": "Huellas SHA-256 de IBAN de ejemplo publicos o inventados, validos solo en estas rutas. Un IBAN real nunca se autoriza aqui: su huella se puede adivinar.",
-    "rutas_permitidas": [
-      "Backend/tests/",
-      "Backend/scripts/perf/seed.py"
-    ],
+    "descripcion": "Huellas SHA-256 de IBAN de ejemplo publicos o inventados. Cada una vale solo en los archivos que lo llevan o lo llevaron en el historial. Un IBAN real nunca se autoriza aqui: su huella se puede adivinar.",
+    "rutas_por_huella": {
+      "b179add486f3c7e1a11795d0948ce1744fbd1981d9c97ab48bb943099ab83982": [
+        "Backend/tests/banking/test_banking_service.py",
+        "Backend/tests/banking/test_consent_renewal.py",
+        "Backend/tests/categories/test_merchant_name.py",
+        "Backend/tests/test_validation_and_csv_t39.py"
+      ],
+      "bbb011054ca051c10be5d18345af9e3e0741769a5d1c2915c31b070fe105dece": [
+        "Backend/tests/categories/test_merchant_profiles.py",
+        "Backend/tests/transactions/test_transactions.py"
+      ],
+      "76a477f9d6f5c972a38825a79c99d770f605d528466e70a25da4eaabef88758e": [
+        "Backend/tests/recurring_charges/test_router.py"
+      ]
+    }
+  },
+  "tarjetas_ejemplo_tests": {
+    "descripcion": "Huellas SHA-256 de tarjetas de prueba publicas (Visa y Mastercard) o inventadas, con la misma regla y solo si no hay mas cifras a su lado en la linea. La que esta en los text_cleaner.py ya solo aparece en el historial. Una tarjeta real nunca se autoriza aqui: su huella se puede adivinar.",
+    "rutas_por_huella": {
+      "9bbef19476623ca56c17da75fd57734dbf82530686043a6e491c6d71befe8f6e": [
+        "Backend/tests/categories/test_what_leaves.py"
+      ],
+      "9faf5e6fa9843871f0fd7a237e16ea505c8b87057aee38f00626e5d5b26b243a": [
+        "Backend/tests/categories/test_merchant_profiles.py",
+        "Backend/tests/categories/test_what_leaves.py"
+      ],
+      "2f725bbd1f405a1ed0336abaf85ddfeb6902a9984a76fd877c3b5cc3b5085a82": [
+        "Backend/app/categories/text_cleaner.py",
+        "Backend/app/recurring_charges/text_cleaner.py",
+        "Backend/tests/categories/test_text_cleaner.py",
+        "Backend/tests/recurring_charges/test_text_cleaner.py",
+        "Backend/tests/transfers/factories.py",
+        "Backend/tests/transfers/test_matching.py"
+      ]
+    }
+  },
+  "correos_autor_publicados": {
+    "descripcion": "Huella SHA-256 del correo con el que ya estan firmados commits publicos. Solo se acepta si es el campo entero de autor o confirmador, o en una linea de firma, nunca en archivos ni en etiquetas, y el modo que exige correo anonimo lo sigue rechazando. Va como huella para no escribirlo aqui.",
     "huellas_sha256": [
-      "b179add486f3c7e1a11795d0948ce1744fbd1981d9c97ab48bb943099ab83982",
-      "bbb011054ca051c10be5d18345af9e3e0741769a5d1c2915c31b070fe105dece"
+      "e864573f5a8a2c5bd79ab295b6ff06d917961dd87c97c40710dee8d804470708"
     ]
   },
   "dominios_correo_sinteticos": [
@@ -44,6 +77,7 @@
   ],
   "correos_servicio_metadatos": [
     {"local": "noreply", "dominio": "github.com"},
+    {"local": "support", "dominio": "github.com"},
     {"local": "noreply", "dominio": "anthropic.com"},
     {"local": "49699333+dependabot[bot]", "dominio": "users.noreply.github.com"},
     {"local": "dependabot[bot]", "dominio": "users.noreply.github.com"}

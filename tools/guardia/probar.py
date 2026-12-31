@@ -25,8 +25,9 @@ Cubre todos los casos de la tabla de salida de Fase 1 del plan:
    desarrollo simultaneas sin permisos sensibles de Wallo.
 9. T1.7 simulacion de CI: rango intermedio, historial incompleto y revision programada
    que cubre tambien ramas distintas de main y etiquetas. Con los pasos reales de ci.yml
-   sin modificar, un PR no puede autorizar sus propios archivos, IBAN, dominios ni
-   correos de servicio (proteger .github/ y tools/guardia/ corresponde a reglas de GitHub).
+   sin modificar, un PR no puede autorizar sus propios archivos, IBAN, tarjetas, dominios
+   ni correos de servicio o de autor (proteger .github/ y tools/guardia/ corresponde a
+   reglas de GitHub).
 10. Regresiones: contenido exclusivo de una fusion, destino sustituido, aprobacion de un solo
     uso con el broker real, rutas ocultas, limites de la lista, binarios en el inventario,
     choque de ganchos, instalacion verificada de Gitleaks y rechazos de los propios archivos.
@@ -41,6 +42,8 @@ import hashlib
 import io
 import json
 import os
+import random
+import re
 import secrets
 import shutil
 import subprocess
@@ -105,10 +108,10 @@ LOCK_VERSION = "8.24.2"
 MAIN = "refs/heads/main"
 
 
-def _synthetic_iban(bban: str) -> str:
+def _synthetic_iban(bban: str, country: str = "ES") -> str:
     """IBAN inventado con digitos de control validos."""
-    check = 98 - int(f"{bban}142800") % 97  # "ES00" en cifras
-    return f"ES{check:02d}{bban}"
+    check = 98 - int("".join(str(int(ch, 36)) for ch in f"{bban}{country}00")) % 97
+    return f"{country}{check:02d}{bban}"
 
 
 def _synthetic_card(prefix: str) -> str:
@@ -694,7 +697,7 @@ def check_detection(lab: Lab) -> None:
             "dependabot",
             "dependabot[bot]",
             dep_bot,
-            "chore(deps): bump example",
+            f"chore(deps): bump example\n\nSigned-off-by: dependabot[bot] <support{at}github.com>",
         ),
         (
             "coauthored_service",
@@ -727,6 +730,87 @@ def check_detection(lab: Lab) -> None:
     content_report = lab.guard(content_svc)
     assert content_report.codigo_salida == EXIT_DETECTION, content_report.to_dict()
     assert "correo_personal" in _classes(content_report)
+
+    # El correo de autor ya publicado se acepta en metadatos, no en archivos ni en nombres
+    # de rama, y nunca donde se exige uno anonimo
+    published = lab.tmp / "procedencia_autor.json"
+    shutil.copyfile(PROVENANCE_PATH, published)
+    _mutate_json(
+        published,
+        lambda data: data["correos_autor_publicados"]["huellas_sha256"].append(
+            sha256_bytes(M_EMAIL.encode())
+        ),
+    )
+    reduced: dict[str, Any] = {"private_list_path": None, "private_key_path": None}
+
+    def as_author(repo: Path, **kwargs: Any) -> set[str]:
+        return _classes(lab.guard(repo, "ci", provenance_path=published, **reduced, **kwargs))
+
+    author = _init_work_repo(lab.tmp / "case_autor", email=M_EMAIL)
+    _commit_file(author, "ok.txt", "limpio\n", f"feat: x\n\nSigned-off-by: Dev <{M_EMAIL}>")
+    assert _classes(lab.guard(author, "ci", **reduced)) == {"correo_personal"}
+    assert as_author(author) == set()
+    assert as_author(author, require_anonymous_email=True) == {"metadatos_autor"}
+    _git(author, "branch", M_EMAIL)
+    assert as_author(author, ref_prefixes=["refs/heads/"]) == {"correo_personal"}
+    _commit_file(author, "ok.txt", "limpio\n\n", f"feat: y\n\nCo-Authored-By: Otro <otra{at}gmail.com>")
+    assert as_author(author) == {"correo_personal"}
+    for label, other in (("apostrofo", f"otra'{M_EMAIL}"), ("idn", f"{M_EMAIL}.\u4e2d\u56fd")):
+        longer = _init_work_repo(lab.tmp / f"case_autor_{label}", email=other)
+        _commit_file(longer, "ok.txt", "limpio\n", "feat: x")
+        assert as_author(longer) == {"correo_personal"}, label
+    in_file = _init_work_repo(lab.tmp / "case_autor_en_archivo")
+    _commit_file(in_file, "contacto.txt", f"Soporte {M_EMAIL}\n", "docs: contacto")
+    assert as_author(in_file) == {"correo_personal"}
+
+    # Vale la direccion completa como campo o en una firma sencilla, y en ningun otro sitio
+    provenance = load_provenance(published)
+    anonymous = f"dev{at}example.com"
+
+    def metadata(field: str, message: str = "feat: x") -> set[str]:
+        found = guard.scan_commit_metadata(
+            "0" * 40, "Dev", field, "Dev", field, message, provenance, None
+        )
+        return {finding.clase for finding in found}
+
+    for exact in (M_EMAIL, f"support{at}github.com"):
+        assert metadata(exact) == set()
+        for key, name in (("Signed-off-by", "dependabot[bot]"), ("Co-Authored-By", "Dev 5.6")):
+            assert metadata(anonymous, f"feat: x\n\n{key}: {name} <{exact}>") == set()
+        for text in (
+            f"segun {exact}",
+            f"<{exact}>",
+            f"Reviewed-by: Dev <{exact}>",
+            f"Signed-off-by: <{exact}>",
+            f"Signed-off-by: Dev <{exact}> y otra",
+            f" Signed-off-by: Dev <{exact}>",
+            f'Signed-off-by: "Dev <{exact}>"{at}otra.es',
+            f'Signed-off-by: "Dev" <{exact}>',
+        ):
+            assert metadata(anonymous, f"feat: x\n\n{text}") == {"correo_personal"}, text[:15]
+        for other in (
+            f"otra'{exact}",
+            f"otra!{exact}",
+            f"otra . {exact}",
+            f"otra+{exact}",
+            f'"otra"{exact}',
+            f'"otra <{exact}>"{at}otra.es',
+            f"{exact}.\u4e2d\u56fd",
+            f"{exact}\u3002\u4e2d\u56fd",
+            f"{exact}.xn--fiqs8s",
+            f"{exact}{at}otra.es",
+            exact.upper(),
+            f"jos\u00e9+{at}otra.es",
+            f"dev{at}users.noreply.github.com\u00fan.es",
+            f"dev{at}x.example.com\u00fan.es",
+        ):
+            assert metadata(other) == {"correo_personal"}, ascii(other)
+            signed = f"feat: x\n\nSigned-off-by: Dev <{other}>"
+            assert metadata(anonymous, signed) == {"correo_personal"}, ascii(other)
+        # Una etiqueta anotada no tiene excepciones
+        tag = f"v1\nDev <{exact}> 0 +0000\nversion\n\nSigned-off-by: Dev <{exact}>"
+        tagged = guard.scan_text_generic(tag, "GIT_METADATA", "metadatos", "ref", provenance)
+        assert {finding.clase for finding in tagged} == {"correo_personal"}
 
     # Un submodulo apunta a contenido que esta revision no puede leer
     linked = _init_work_repo(lab.tmp / "case_submodulo")
@@ -775,12 +859,39 @@ def check_paths(_lab: Lab) -> None:
     for other in (approved.replace("/", "\\"), f".{approved}", f"copia/{approved}"):
         assert classes(other, content) == {"binario_o_datos_no_autorizados"}, other
 
-    # Los IBAN de ejemplo se autorizan por valor y ruta
+    # Los numeros de ejemplo se autorizan por valor y archivo exactos, no en otras pruebas
+    # ni en el nombre de un archivo
     sample = _synthetic_iban("21000418450200051332")
-    assert classes("Backend/tests/x/test_x.py", sample.encode()) == set()
-    assert classes("Backend/tests/x/test_x.py", M_IBAN.encode()) == {"iban"}
-    for path in ("Backend/app/x.py", "Backend/scripts/perf/seed.py.txt", ".Backend/tests/x.py"):
-        assert classes(path, sample.encode()) == {"iban"}, path
+    iban_file = "Backend/tests/banking/test_banking_service.py"
+    assert classes(iban_file, sample.encode()) == set()
+    card = "4" + "1" * 15
+    card_file = "Backend/tests/categories/test_what_leaves.py"
+    spaced = " ".join(card[i : i + 4] for i in range(0, 16, 4))
+    for text in (card, spaced, spaced.replace(" ", "-")):
+        assert classes(card_file, text.encode()) == set(), text
+    for value, own_file, expected in ((sample, iban_file, "iban"), (card, card_file, "tarjeta")):
+        for path in (
+            "Backend/tests/x/test_x.py",
+            "Backend/tests/recurring_charges/test_router.py",
+            "Backend/scripts/perf/seed.py",
+            "Backend/app/categories/text_cleaner.py",
+            "Backend/app/x.py",
+            f"{own_file}.txt",
+            f".{own_file}",
+        ):
+            assert classes(path, value.encode()) == {expected}, path
+        assert classes(f"Backend/tests/categories/{value}.py") == {expected}
+
+    # Una tarjeta de ejemplo junto a otras cifras avisa: podrian ser parte de otra tarjeta
+    irregular = f"{M_CARD[:4]} {M_CARD[4]} {M_CARD[5:8]} {M_CARD[8:12]} {M_CARD[12:]}"
+    for near in (M_CARD, irregular, f"{M_CARD} 77", f"{irregular} 77", "7", "12/2030"):
+        for sep in ("  ", " - ", ", ", "; ", " | ", "\u00a0", "\t"):
+            for text in (f"{card}{sep}{near}", f"{near}{sep}{card}", f"{near}{sep}{spaced}"):
+                assert classes(card_file, text.encode()) == {"tarjeta"}, ascii(sep)
+    for text in (f"7 a {card} b 7", f"7\n{spaced}\n7", f'("Trux {spaced}", {{}}, "Trux"),'):
+        assert classes(card_file, text.encode()) == set(), text[:3]
+    for text in (M_IBAN, f"{sample}, {M_IBAN} 12", f"12 {M_IBAN}\n{sample}"):
+        assert classes(iban_file, text.encode()) == {"iban"}
 
     # Variables vacias seguidas no son un secreto; un valor en la linea siguiente, si
     name = "JWT_SECRET" + "_KEY"
@@ -789,6 +900,137 @@ def check_paths(_lab: Lab) -> None:
     value = "ab12" * 8
     for text in (f"{name}={value}", f"{name.lower()}:\n  {value}", f"{name}=\n{value}=="):
         assert classes("a.txt", text.encode()) == {"secreto_asignacion"}
+
+
+# Detector de tarjetas, IBAN y correos de antes de que hubiera excepciones por huella. Es una
+# copia a proposito: fija lo que no puede dejar de avisar aunque cambie guard.py.
+_BASE_IBAN_RE = re.compile(r"\b([A-Z]{2}[0-9]{2}[A-Z0-9]{11,30})\b")
+_BASE_CARD_RE = re.compile(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)")
+_BASE_EMAIL_RE = re.compile(
+    r"\b([A-Za-z0-9._%+-]+(?:\[bot\])?)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b"
+)
+
+
+def _base_is_iban(value: str) -> bool:
+    return int("".join(str(int(ch, 36)) for ch in value[4:] + value[:4])) % 97 == 1
+
+
+def _base_is_card(digits: str) -> bool:
+    prefix = (
+        digits[0] == "4"
+        or digits[:2] in {"34", "37", "51", "52", "53", "54", "55", "65"}
+        or digits[:4] == "6011"
+        or 2221 <= int(digits[:4]) <= 2720
+    )
+    total = sum(map(int, digits[::-2])) + sum(
+        sum(divmod(2 * int(digit), 10)) for digit in digits[-2::-2]
+    )
+    return prefix and len(set(digits)) > 1 and total % 10 == 0
+
+
+def check_same_detection_as_base(_lab: Lab) -> None:
+    """Todo lo que avisaba sigue avisando, salvo un valor autorizado, exacto y en su sitio."""
+    rng = random.Random(20261231)
+    at = "@"
+    provenance = load_provenance(PROVENANCE_PATH)
+    provenance["correos_autor_publicados"]["huellas_sha256"].append(sha256_bytes(M_EMAIL.encode()))
+    synthetic = set(provenance["dominios_correo_sinteticos"])
+    card, iban = "4" + "1" * 15, _synthetic_iban("21000418450200051332")
+    card_file = "Backend/tests/categories/test_what_leaves.py"
+    iban_file = "Backend/tests/banking/test_banking_service.py"
+    # Tambien las longitudes extremas y cada prefijo que reconoce el detector
+    prefixes = ("4", "34", "37", "51", "55", "65", "6011", "2221", "2720")
+    others = [
+        _synthetic_card(f"{prefix:0<{size - 1}}") for prefix in prefixes for size in (13, 16, 19)
+    ]
+    ibans = [M_IBAN, _synthetic_iban("9" * 11, "NO"), _synthetic_iban("A1" * 15, "GB")]
+    watched = {"tarjeta", "iban", "correo_personal"}
+    forgiven = warned = 0
+
+    def expected(path: str, text: str, email_text: str) -> set[str]:
+        found = set()
+        for match in _BASE_CARD_RE.finditer(text):
+            digits = re.sub("[ -]", "", match[0])
+            beside = (
+                re.sub(r"[\W_]", "", text[: match.start()].split("\n")[-1])[-1:]
+                + re.sub(r"[\W_]", "", text[match.end() :].split("\n")[0])[:1]
+            )
+            alone = not any(ch.isdigit() for ch in beside)
+            if _base_is_card(digits) and (digits, path, alone) != (card, card_file, True):
+                found.add("tarjeta")
+        for match in _BASE_IBAN_RE.finditer(text):
+            # Limite conocido y aceptado: un IBAN de ejemplo se perdona en su archivo aunque
+            # tenga cifras al lado. Si son de una tarjeta que el detector no reconoce por si
+            # sola, no hay aviso. Exigir que vaya solo pondria en rojo una prueba que ya
+            # existe, con una fecha delante del IBAN.
+            if _base_is_iban(match[1]) and (match[1], path) != (iban, iban_file):
+                found.add("iban")
+        for match in _BASE_EMAIL_RE.finditer(email_text):
+            domain = match[2].casefold()
+            if domain not in synthetic and not domain.endswith(".example.com"):
+                found.add("correo_personal")
+        return found
+
+    def compare(findings: list[guard.Finding], path: str, text: str, email_text: str) -> None:
+        nonlocal forgiven, warned
+        found = {finding.clase for finding in findings} & watched
+        assert found == expected(path, text, email_text), (forgiven, warned, path)
+        forgiven += found != expected("", text, text)
+        warned += bool(found)
+
+    def grouped(digits: str) -> str:
+        parts = []
+        while digits:
+            size = rng.choice((1, 2, 3, 4, 4, 4, 16))
+            parts.append(digits[:size])
+            digits = digits[size:]
+        return rng.choice((" ", "-")).join(parts)
+
+    services = provenance["correos_servicio_metadatos"]
+    approved = [M_EMAIL, *(f"{item['local']}{at}{item['dominio']}" for item in services)]
+    ordinary = [f"dev{at}example.com", f"dev{at}x.example.com", f"ana{at}otra.es"]
+    before = ("", "", "", "", "otra'", "otra+", "\u00e9", "jos\u00e9+", '"otra <', "<", " ", "a.")
+    after = ("", "", "", "", "\u00fan.es", ".\u4e2d\u56fd", "\u4e2d", ".cn", ">", " ")
+    after += (f'>"{at}otra.es',)
+
+    def address() -> str:
+        email = rng.choice((*approved, *ordinary))
+        email = email.upper() if rng.random() < 0.1 else email
+        return rng.choice(before) + email + rng.choice(after)
+
+    # Archivos: numeros, campos cortos y correos, mezclados con cualquier separador
+    for _ in range(6000):
+        text = ""
+        for _ in range(rng.randint(1, 6)):
+            text += rng.choice(
+                (card, grouped(card), M_CARD, grouped(M_CARD), iban, address())
+                + (rng.choice(others), grouped(rng.choice(others)), rng.choice(ibans))
+                + ("7", "12", "123", "1234", "2026-12-31", "TARJETA", "pago", "\u00f1")
+            ) + rng.choice((" ", " ", "-", ", ", "; ", "\n", "\t", "", "/", " a "))
+        path = rng.choice((card_file, iban_file, "Backend/tests/x.py", "README.md"))
+        compare(scan_blob(path, text.encode(), provenance, None), path, text, text)
+
+    # Commits: las unicas firmas que se perdonan son estas, letra por letra
+    keys = ("Signed-off-by", "Co-Authored-By", "Co-authored-by")
+    names = ("Dev", "Dev 5.6", "d[bot]")
+    signatures = {f"{k}: {n} <{e}>" for k in keys for n in names for e in approved}
+    for _ in range(6000):
+        author, committer = (rng.choice((*approved, address())) for _ in range(2))
+        lines = [
+            f"{rng.choice((*keys, 'Reviewed-by', ' Signed-off-by'))}: "
+            f"{rng.choice((*names, *names, 'Jos\u00e9', '\"Dev\"', 'Dev <a', f'D{at}v', ''))} "
+            f"<{rng.choice((*approved, address()))}>{rng.choice(('', '', '', ' ', '.', M_CARD))}"
+            if rng.random() < 0.7
+            else rng.choice((address(), f"feat: {address()}", M_IBAN, card, "", "feat: x"))
+            for _ in range(rng.randint(1, 3))
+        ]
+        fields = ["Dev", author, "Dev", committer]
+        checked = [field for field in fields if field not in approved]
+        checked += [line for line in lines if line not in signatures]
+        findings = guard.scan_commit_metadata("0" * 40, *fields, "\n".join(lines), provenance, None)
+        compare(findings, "", "\n".join([*fields, *lines]), "\n".join(checked))
+    # Que no pase por falta de casos: hubo de sobra de los dos
+    assert forgiven > 500 and warned > 5000, (forgiven, warned)
 
 
 def check_control_errors(lab: Lab) -> None:
@@ -857,6 +1099,24 @@ def check_control_errors(lab: Lab) -> None:
             json.dumps({"version": 1, "archivos_autorizados": {"a.sql": entry}}), encoding="utf-8"
         )
         assert _control_code(lab.guard(repo, provenance_path=bad)) == "provenance_schema"
+    # Tampoco vale un numero o un correo escrito en claro en lugar de su huella, ni una
+    # huella de ejemplo sin sus archivos exactos
+    fingerprint = "0" * 64
+    in_clear: tuple[Any, ...] = (["en-claro"], {"huellas_sha256": ["en-claro"]})
+    wide: tuple[Any, ...] = (
+        {"rutas_permitidas": ["Backend/tests/"], "huellas_sha256": [fingerprint]},
+        {"rutas_por_huella": {"en-claro": ["a.py"]}},
+        *({"rutas_por_huella": {fingerprint: paths}} for paths in ([], "a.py", ["Backend/tests/"])),
+    )
+    for section, wrongs in (
+        ("correos_autor_publicados", in_clear),
+        ("ibans_ejemplo_tests", in_clear + wide),
+        ("tarjetas_ejemplo_tests", in_clear + wide),
+    ):
+        for wrong in wrongs:
+            shutil.copyfile(PROVENANCE_PATH, bad)
+            _mutate_json(bad, lambda data, s=section, w=wrong: data.update({s: w}))
+            assert _control_code(lab.guard(repo, provenance_path=bad)) == "provenance_schema"
 
 
 # ── T1.6: destino, aprobacion y entrega ──
@@ -1479,7 +1739,7 @@ def _check_ci_self_approval(lab: Lab) -> None:
     clean = _commit_file(repo, "limpio.py", "x = 1\n", "feat: limpio")
     assert _run_ci_guard(lab, repo, "pull_request", base, clean) == (guard_step, 0, set())
 
-    # Cada forma de autorizarse: binario, texto aplazado, IBAN y dominio de correo
+    # Cada forma de autorizarse: binario, texto aplazado, IBAN, tarjeta y correos
     image = b"\x89PNG\r\n\x1a\n\x00\x00"
     dump = f"tarjeta;{M_CARD}\n".encode()
     local, _, domain = M_EMAIL.partition("@")
@@ -1489,8 +1749,15 @@ def _check_ci_self_approval(lab: Lab) -> None:
         return lambda data: data["archivos_autorizados"].update({path: entry})
 
     def approve_iban(data: dict[str, Any]) -> None:
-        data["ibans_ejemplo_tests"]["rutas_permitidas"].append("cuenta.py")
-        data["ibans_ejemplo_tests"]["huellas_sha256"].append(sha256_bytes(M_IBAN.encode()))
+        approved = data["ibans_ejemplo_tests"]["rutas_por_huella"]
+        approved[sha256_bytes(M_IBAN.encode())] = ["cuenta.py"]
+
+    def approve_card(data: dict[str, Any]) -> None:
+        approved = data["tarjetas_ejemplo_tests"]["rutas_por_huella"]
+        approved[sha256_bytes(M_CARD.encode())] = ["pago.py"]
+
+    def approve_author(data: dict[str, Any]) -> None:
+        data["correos_autor_publicados"]["huellas_sha256"].append(sha256_bytes(M_EMAIL.encode()))
 
     def approve_domain(data: dict[str, Any]) -> None:
         data["dominios_correo_sinteticos"].append(domain)
@@ -1521,6 +1788,20 @@ def _check_ci_self_approval(lab: Lab) -> None:
             approve_iban,
             "iban",
             "feat: se autoriza a si mismo",
+        ),
+        (
+            "pago.py",
+            f"card = '{M_CARD}'\n".encode(),
+            approve_card,
+            "tarjeta",
+            "feat: se autoriza a si mismo",
+        ),
+        (
+            "autor.txt",
+            b"ok = 1\n",
+            approve_author,
+            "correo_personal",
+            f"feat: cambio\n\nSigned-off-by: Dev <{M_EMAIL}>",
         ),
         (
             "contacto.py",
@@ -1628,6 +1909,7 @@ CHECKS: dict[str, Callable[[Lab], None]] = {
     "T1.6_historial_incompleto": check_incomplete_history,
     "T1.2_deteccion_y_cero_fugas": check_detection,
     "T1.2_rutas_y_autorizaciones_exactas": check_paths,
+    "T1.2_misma_deteccion_que_la_base": check_same_detection_as_base,
     "T1.2_averias_de_control": check_control_errors,
     "T1.6_referencias_y_cambios": check_refs_and_changes,
     "T1.6_carrera_de_la_base": check_base_race,
