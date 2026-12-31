@@ -189,6 +189,17 @@ cp statement.xls statement.fods
         self.assertEqual(self.output.read_text(), "before")
         self.assertFalse((self.root / "received").exists())
 
+    def test_destination_taken_during_the_conversion_stops_before_backend(self):
+        self.program(
+            "soffice",
+            'cp statement.xls statement.fods\necho before >"$(dirname "$0")/result.html"\n',
+        )
+        process = self.start(action="apply")
+        output, _ = process.communicate(timeout=10)
+        self.assertEqual(process.returncode, 1, output)
+        self.assertEqual(self.output.read_text(), "before\n")
+        self.assertFalse((self.root / "received").exists())
+
     def test_bad_hash(self):
         self.check_exit(self.start("a" * 64))
         self.assertFalse((self.root / "profile").exists())
