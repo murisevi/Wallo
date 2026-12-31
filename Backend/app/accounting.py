@@ -12,6 +12,7 @@ from sqlalchemy import (
     Subquery,
     and_,
     case,
+    exists,
     func,
     literal,
     or_,
@@ -46,6 +47,24 @@ CATEGORY_KIND = case(
     (Category.type == "expense", "expense"),
     else_="other_income",
 )
+
+
+def is_cancelled() -> ColumnElement[bool]:
+    """SQL expression that says whether the bank did not carry out a Transaction."""
+    # Old rows may have it written in another way.
+    return func.upper(func.trim(Transaction.status)).in_(("RJCT", "CNCL"))
+
+
+def is_returned() -> ColumnElement[bool]:
+    """SQL expression for a returned bill or the money that came back from it."""
+    return or_(
+        *(
+            exists()
+            .where(half == Transaction.id, Refund.status == "returned")
+            .correlate(Transaction)
+            for half in (Refund.charge_id, Refund.refund_id)
+        )
+    )
 
 
 def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
@@ -96,7 +115,7 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
     is_investment = case((gives_back, is_special(charge_category)), else_=is_special())
     # The first one that is true.
     kinds: list[tuple[ColumnElement[bool], Kind]] = [
-        (state.in_(("RJCT", "CNCL")), "cancelled"),
+        (is_cancelled(), "cancelled"),
         (amount == 0, "nothing"),
         (is_transfer(), "transfer"),
         (is_returned, "returned"),

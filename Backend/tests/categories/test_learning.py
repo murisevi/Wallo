@@ -19,6 +19,7 @@ from app.categories.seed import seed_default_categories
 from app.categories.service import categorize_batch, correct_category
 from app.dependencies import get_current_user
 from app.main import app
+from app.refunds.models import Refund
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionCategoryUpdate
 from app.transactions.service import update_transaction_category
@@ -540,6 +541,61 @@ async def test_shop_waiting_list_excludes_manual_gaps_while_uncategorized_keeps_
     after = (await owner.get("/api/v1/transactions/", params=params)).json()
     assert after["total"] == 0
     assert after["transactions"] == []
+
+
+async def test_unconfirmed_and_uncategorized_exclude_cancelled_and_returned(
+    db: AsyncSession, account: BankAccount, owner: AsyncClient
+) -> None:
+    [good, cancelled, only_cancelled, returned_bill, returned_money] = await pay(
+        db,
+        account,
+        "Kiosk Zurbax",
+        "Kiosk Zurbax",
+        "Tiendex",
+        "Recibo Luz",
+        "Recibo Luz",
+    )
+    good.date = good.date - timedelta(days=2)
+    cancelled.status = "CNCL"
+    only_cancelled.status = "RJCT"
+    returned_money.amount = -returned_bill.amount
+    returned_money.credit_debit_indicator = "CRDT"
+    db.add(
+        Refund(
+            user_id=account.user_id,
+            refund_id=returned_money.id,
+            charge_id=returned_bill.id,
+            status="returned",
+        )
+    )
+    await db.commit()
+
+    [shop] = (await owner.get("/api/v1/categories/unconfirmed")).json()
+    assert shop["name"] == "Kiosk Zurbax"
+    assert shop["movements"] == 1
+    assert shop["transaction_id"] == str(good.id)
+
+    for merchant_ref in (shop["transaction_id"], str(cancelled.id)):
+        params = {"merchant_of": merchant_ref, "category_id": "uncategorized"}
+        listed = (await owner.get("/api/v1/transactions/", params=params)).json()
+        searched = (await owner.post("/api/v1/transactions/search", json=params)).json()
+        assert listed == searched
+        assert listed["total"] == 1
+        assert [each["id"] for each in listed["transactions"]] == [str(good.id)]
+
+    for excluded in (only_cancelled, returned_bill, returned_money):
+        params = {"merchant_of": str(excluded.id), "category_id": "uncategorized"}
+        listed = (await owner.get("/api/v1/transactions/", params=params)).json()
+        assert listed["total"] == 0
+        assert listed["transactions"] == []
+
+    all_uncategorized = (
+        await owner.get(
+            "/api/v1/transactions/", params={"category_id": "uncategorized"}
+        )
+    ).json()
+    assert all_uncategorized["total"] == 1
+    assert [each["id"] for each in all_uncategorized["transactions"]] == [str(good.id)]
 
 
 async def test_announced_movement_lands_on_first_page_without_repeating(
