@@ -15,8 +15,24 @@ const COMPONENT_STUBS = {
     }
   `,
   'next/navigation': `
+    import { useMemo, useSyncExternalStore } from 'react';
+    const NAV_EVENT = '__wallo_test_nav__';
+    function subscribe(listener) {
+      if (typeof window === 'undefined') return () => undefined;
+      window.addEventListener(NAV_EVENT, listener);
+      window.addEventListener('popstate', listener);
+      return () => {
+        window.removeEventListener(NAV_EVENT, listener);
+        window.removeEventListener('popstate', listener);
+      };
+    }
+    function snapshot() {
+      if (typeof globalThis.__TEST_SEARCH__ === 'string') return globalThis.__TEST_SEARCH__;
+      return typeof window !== 'undefined' ? window.location.search.replace(/^\\?/, '') : '';
+    }
     export function useSearchParams() {
-      return new URLSearchParams(globalThis.__TEST_SEARCH__ ?? '');
+      const search = useSyncExternalStore(subscribe, snapshot, snapshot);
+      return useMemo(() => new URLSearchParams(search), [search]);
     }
   `,
   '@/providers/auth-provider': `
