@@ -3,6 +3,10 @@
 set -euo pipefail
 umask 077
 [[ "$1" =~ ^[0-9a-f]{40}$ ]]
+if ! git cat-file -e "$1:tools/copia/portatil.py" 2>/dev/null; then
+    echo "El commit $1 no existe aquí o no contiene la herramienta de copia" >&2
+    exit 1
+fi
 base="$HOME/.local/share/wallo-portatil"
 destino="$base/$1"
 mkdir -p "$base"

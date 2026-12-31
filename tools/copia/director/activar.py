@@ -49,7 +49,9 @@ def activate(client, key, password):
         )
     folder = BASE / "copias"
     target = folder / source.name
-    with locked(folder) as fd:
+    # Al activar el temporizador, systemd puede lanzar en el acto la copia atrasada,
+    # que como mucho dura cinco minutos.
+    with locked(folder, wait=330) as fd:
         if target.exists():
             if target.read_bytes() != data:
                 raise ValueError("Ya existe otra copia con ese nombre")

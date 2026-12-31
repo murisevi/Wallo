@@ -2,6 +2,7 @@
 
 import base64
 import configparser
+import fcntl
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import pwd
 import re
 import shutil
 import subprocess
+import threading
 import time
 import unittest
 import zipfile
@@ -138,6 +140,10 @@ class Delivery(unittest.TestCase):
                     shutil.copy(self.old, folder / self.old.name)
                     if turn == 0:
                         self.old.unlink()
+                    # Como la copia diaria que systemd lanza al instalar.
+                    fd = os.open(self.old.parent, os.O_DIRECTORY)
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                    threading.Timer(2, os.close, [fd]).start()
                 subprocess.run(
                     ["python", "-B", *args],
                     check=True,

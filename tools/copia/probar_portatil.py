@@ -48,6 +48,9 @@ INSERT INTO transactions (account_id,user_id,amount,currency,date,description,de
 credit_debit_indicator)
 SELECT id,user_id,10.05,currency,current_date,E'\t-pago','José','CRDT'
 FROM bank_accounts WHERE external_uid='active';
+INSERT INTO category_backups (user_id,table_name,row_id,previous)
+SELECT id,'categories',id,(SELECT to_jsonb(c) FROM categories c LIMIT 1) FROM users;
+UPDATE broker_connections SET empty_sections='["Trades"]';
 CREATE TABLE nueva ("un""dato" numeric(20,8), nada date);
 INSERT INTO nueva VALUES (123456789012.12345678,NULL);
 """
@@ -120,7 +123,9 @@ class Backup(unittest.TestCase):
         tmp = TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.folder = Path(tmp.name)
-        cls.good = p.create(cls.pg, cls.folder)
+        with patch("sys.stderr", new_callable=io.StringIO) as log:
+            cls.good = p.create(cls.pg, cls.folder)
+        cls.first_log = log.getvalue()
         cls.original = cls.good.read_bytes()
 
     def tearDown(self):
@@ -355,6 +360,25 @@ class Backup(unittest.TestCase):
                 self.assertEqual(p.version("inexistente"), commit)
                 self.assertIn("migración", log.getvalue())
 
+    def test_release_without_tool(self):
+        script = p.ROOT / "tools/copia/director/fijar.sh"
+        with TemporaryDirectory() as tmp:
+            git = ["git", "-C", tmp, "-c", "user.name=x", "-c", "user.email=x"]
+            p.run(*git, "init", "-q")
+            p.run(*git, "commit", "-q", "--allow-empty", "-m", "x")
+            commit = p.run(*git, "rev-parse", "HEAD").decode().strip()
+            result = subprocess.run(
+                ["bash", script, commit],
+                cwd=tmp,
+                env=dict(os.environ, HOME=tmp),
+                check=False,
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("no contiene la herramienta", result.stderr.decode())
+            self.assertFalse(result.stdout)
+            self.assertFalse((Path(tmp) / ".local").exists())
+
     def test_empty(self):
         with source() as pg, TemporaryDirectory() as tmp:
             for table in ("transactions", "bank_accounts", "users"):
@@ -485,14 +509,16 @@ class Backup(unittest.TestCase):
                     p.schema(self.pg, "wallo")
             finally:
                 p.sql(self.pg, "wallo", f"ALTER TABLE users DROP COLUMN {name};")
-        p.sql(
-            self.pg,
-            "wallo",
-            """UPDATE broker_connections SET empty_sections='[{"access_token":"CANARIO"}]';""",
-        )
         try:
-            with self.assertRaisesRegex(p.Invalid, "JSON"):
-                p.create(self.pg, self.folder)
+            for key in ("access_token", "refresh"):
+                p.sql(
+                    self.pg,
+                    "wallo",
+                    f"""UPDATE broker_connections
+                    SET empty_sections='[{{"{key}":"CANARIO"}}]';""",
+                )
+                with self.assertRaisesRegex(p.Invalid, "JSON"):
+                    p.create(self.pg, self.folder)
         finally:
             p.sql(
                 self.pg, "wallo", "UPDATE broker_connections SET empty_sections='[]';"
@@ -511,6 +537,16 @@ class Backup(unittest.TestCase):
                 self.assertTrue(p.create(self.pg, directory).is_file())
                 compare.assert_called_once()
                 self.assertEqual(log.getvalue().count("se omite"), 3)
+                self.assertNotIn("No se puede comprobar", log.getvalue())
+
+    def test_only_damaged_before(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "wallo-20250101-073000.zip").write_bytes(b"")
+            with patch("sys.stderr", new_callable=io.StringIO) as log:
+                p.create(self.pg, directory)
+            self.assertIn("No se puede comprobar", log.getvalue())
+        self.assertNotIn("No se puede comprobar", self.first_log)
 
     def test_secret_column(self):
         p.sql(self.pg, "wallo", "ALTER TABLE nueva ADD COLUMN api_key text;")

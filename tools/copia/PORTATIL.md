@@ -138,10 +138,14 @@ Solo pasan sin revisar las columnas de tipo `boolean`, `date`, `numeric`,
 `double precision` y los dos `timestamp`. Cualquier otra, también `uuid` y los
 enteros, se revisa antes de incluir su tipo y nombre en `columnas.json`. También se bloquea al crear la copia porque el portátil guarda
 los datos sin cifrar y una migración podría llegar sin pasar las pruebas.
-Se revisan claves sensibles anidadas en JSON. Sigue siendo necesario revisar el
+Un JSON solo puede llevar como claves nombres de columnas ya revisadas, que es
+lo que Wallo guarda. Los textos de una lista no se revisan. Sigue siendo necesario revisar el
 contenido de las migraciones y evitar credenciales en texto libre.
 
 Las copias dañadas y futuras se omiten con aviso y se conservan para investigar.
-Si falla el servicio, se reintenta a los diez y veinte minutos. En Windows
+Si no queda ninguna válida, la copia sale con el aviso de que no se ha podido
+comparar con nada.
+Si falla el servicio, se reintenta a los diez y veinte minutos. Después systemd
+se niega a relanzarlo durante una hora, pero `crear` se puede ejecutar a mano. En Windows
 consultar `%USERPROFILE%\.wallo-ssh\resultado.txt` para el último resultado.
 Mantener la revisión semanal del acuse hasta A4.

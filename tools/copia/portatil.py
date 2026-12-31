@@ -18,11 +18,12 @@ import zipfile
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from Backend.app.core.csv_utils import sanitize_csv_cell
-from tools.copia.servidor.entregar import published
+from tools.copia.servidor.entregar import NAME, published
 
 # Únicos tipos que pasan sin revisar. Una columna de cualquier otro, conocido o
 # no, tiene que figurar en columnas.json.
@@ -340,8 +341,9 @@ def check_clean(pg, db, counts):
         raise Invalid("Quedan accesos en la copia")
 
 
-def review_keys(pairs):
-    if any(SENSITIVE.search(key) for key, _ in pairs):
+def review_keys(known, pairs):
+    # Wallo solo guarda en JSON listas de textos y filas de sus propias tablas.
+    if any(key not in known or SENSITIVE.search(key) for key, _ in pairs):
         raise Invalid("Revisar posible secreto en JSON")
 
 
@@ -377,11 +379,14 @@ def export_sqlite(pg, path, columns, counts):
             [j for j, kind in enumerate(fields.values()) if kind in {"json", "jsonb"}]
             for fields in columns.values()
         ]
+        review = partial(
+            review_keys, {k for fields in columns.values() for k in fields}
+        )
         for line in sql(pg, "limpia", "\n".join(queries)).splitlines():
             i, *values = json.loads(line)
             for j in json_fields[i]:
                 if values[j] is not None:
-                    json.loads(values[j], object_pairs_hook=review_keys)
+                    json.loads(values[j], object_pairs_hook=review)
             db.execute(inserts[i], values)
         db.execute(VIEW)
         db.commit()
@@ -612,10 +617,18 @@ def check_decrease(previous, current, accept):
 
 
 @contextmanager
-def locked(directory):
+def locked(directory, wait=0):
     fd = os.open(directory, os.O_DIRECTORY)
+    limit = time.monotonic() + wait
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= limit:
+                    raise
+                time.sleep(0.5)
         yield fd
     finally:
         os.close(fd)
@@ -635,6 +648,12 @@ def create(source, directory, accept=False):
         now = datetime.now(timezone.utc)
         path = directory / now.strftime("wallo-%Y%m%d-%H%M%S.zip")
         old = list(published(directory, warn=True))
+        if not old and any(re.fullmatch(NAME, p.name) for p in directory.iterdir()):
+            print(
+                "Aviso: ninguna copia anterior es válida. No se puede comprobar si "
+                "han bajado o cambiado los movimientos",
+                file=sys.stderr,
+            )
         with TemporaryDirectory(dir=directory, prefix=".wallo-") as tmp:
             work = Path(tmp)
             archive = work / "copia"
