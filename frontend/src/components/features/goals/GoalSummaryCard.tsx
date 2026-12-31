@@ -24,7 +24,7 @@ export function GoalSummaryCard({
           <p className="text-xs font-medium uppercase tracking-wide text-[#5d605f]">
             Total reservado
           </p>
-          <div className="mt-1 flex items-baseline gap-2">
+          <div className="mt-1 flex items-baseline gap-2 movil:flex-wrap movil:gap-y-0">
             <span className="text-3xl font-bold text-[#303333]">
               <Amount value={summary.total_saved} currency="EUR" />
             </span>

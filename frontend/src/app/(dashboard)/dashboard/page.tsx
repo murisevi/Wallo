@@ -268,7 +268,7 @@ export default function DashboardPage() {
               </p>
             )}
           </div>
-          <div className="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
             {data?.accounts.map((account) => (
               <AccountCard key={account.id} account={account} mainCurrency={userCurrency} />
             ))}

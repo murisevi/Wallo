@@ -22,7 +22,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
             <div key={i} className="h-24 animate-pulse rounded-2xl bg-white shadow-card" />
           ))}
@@ -73,7 +73,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
       <div className="space-y-6">
         <h2 className="text-lg font-bold text-[#303333]">Dividendos</h2>
 
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
           <MetricCard
             label="Brutos (12m)"
             value={<Money value={income.gross_12m} currency={baseCurrency} />}

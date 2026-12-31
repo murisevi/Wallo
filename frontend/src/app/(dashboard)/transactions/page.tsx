@@ -927,9 +927,9 @@ export default function TransactionsPage() {
           onSubmit={handleApply}
           className="rounded-2xl bg-white p-5 shadow-card"
         >
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-3 movil:grid movil:grid-cols-2 movil:md:grid-cols-4">
             {/* Search */}
-            <div className="min-w-[180px] flex-1">
+            <div className="min-w-[180px] flex-1 movil:col-span-2">
               <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
                 Buscador
               </label>
@@ -949,7 +949,7 @@ export default function TransactionsPage() {
             </div>
 
             {/* Category */}
-            <div className="min-w-[160px] flex-1">
+            <div className="min-w-[160px] flex-1 movil:col-span-2">
               <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
                 Categoría
               </label>
@@ -966,14 +966,14 @@ export default function TransactionsPage() {
             </div>
 
             {/* Date from */}
-            <div className="min-w-[140px]">
+            <div className="min-w-[140px] movil:min-w-0">
               <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
                 Desde
               </label>
               <div className="relative">
                 <Calendar
                   size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f]"
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f] max-[359px]:hidden"
                 />
                 <input
                   type="date"
@@ -985,14 +985,14 @@ export default function TransactionsPage() {
             </div>
 
             {/* Date to */}
-            <div className="min-w-[140px]">
+            <div className="min-w-[140px] movil:min-w-0">
               <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
                 Hasta
               </label>
               <div className="relative">
                 <Calendar
                   size={14}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f]"
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#5d605f] max-[359px]:hidden"
                 />
                 <input
                   type="date"
@@ -1004,10 +1004,10 @@ export default function TransactionsPage() {
             </div>
 
             {/* Actions */}
-            <div className="flex items-end gap-2">
+            <div className="flex items-end gap-2 movil:col-span-2">
               <button
                 type="submit"
-                className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all whitespace-nowrap"
+                className="flex items-center gap-2 movil:min-h-11 movil:flex-1 movil:justify-center rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all whitespace-nowrap"
               >
                 <SlidersHorizontal size={14} />
                 Aplicar
@@ -1016,7 +1016,7 @@ export default function TransactionsPage() {
                 <button
                   type="button"
                   onClick={handleClearFilters}
-                  className="rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors whitespace-nowrap"
+                  className="rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-sm font-medium movil:min-h-11 text-[#303333] hover:bg-[#edeeed] transition-colors whitespace-nowrap"
                 >
                   Limpiar
                 </button>
@@ -1163,7 +1163,7 @@ export default function TransactionsPage() {
         )}
 
         {/* ── Footer ──────────────────────────────────────────────────────── */}
-        <footer className="border-t border-[#f3f4f3] pt-6 pb-2">
+        <footer className="border-t border-[#f3f4f3] pt-6 pb-2 movil:hidden">
           <div className="flex flex-col items-center gap-2 text-center sm:flex-row sm:justify-between">
             <p className="text-xs text-[#5d605f]">
               © 2024 Wallo Personal Finance.{' '}

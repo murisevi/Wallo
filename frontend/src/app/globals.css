@@ -70,6 +70,24 @@ body {
 
 /* ── The app on a phone ── */
 @media (width < 48rem), ((pointer: coarse) and (width < 64rem)) {
+  /* iOS draws a date as a button: it adds the padding to the width, so the field comes out
+     of its place, and centres the date. Without "appearance" it is a field like the others,
+     which needs a height because iOS leaves an empty one without a line. */
+  input[type="date"] {
+    appearance: none;
+    min-width: 0;
+    min-height: 2.75rem;
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+  }
+  /* Two of them share a line, and on the narrowest phones the year would be cut. */
+  @media (width < 22.5rem) {
+    input[type="date"] {
+      padding-inline: 0.5rem;
+    }
+  }
+
   /* What the browser brings into view, such as a field with the focus, stays clear of the
      header and of the menu. */
   html {

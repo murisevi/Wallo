@@ -523,7 +523,7 @@ export default function SettingsPage() {
                     </div>
 
                     {/* On mobile, a second line: the name needs the first one */}
-                    <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 pl-14 sm:w-auto sm:pl-0">
+                    <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 pl-14 max-[359px]:pl-0 sm:w-auto sm:pl-0">
                       {/* Status badge */}
                       <span
                         className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${

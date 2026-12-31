@@ -40,7 +40,7 @@ export function PerformanceTab({
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
             <div key={i} className="h-28 animate-pulse rounded-2xl bg-white shadow-card" />
           ))}
@@ -88,7 +88,7 @@ export function PerformanceTab({
       <UpdatingArea updating={isPlaceholderData}>
         <div className="space-y-6">
           {/* Main return metrics */}
-          <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <section className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
             <MetricCard
               label="TWR (cartera)"
               value={
@@ -175,7 +175,7 @@ export function PerformanceTab({
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
                 <MetricCard
                   label={`Rentabilidad ${data.benchmark.name}`}
                   value={formatPercent(data.benchmark.twr, { signed: true, decimals: 2 })}
@@ -282,7 +282,7 @@ export function PerformanceTab({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
               <MetricCard
                 label="Volatilidad anual"
                 value={
