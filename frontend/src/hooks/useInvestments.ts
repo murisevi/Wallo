@@ -2,11 +2,12 @@
 'use client';
 
 import { useCallback, useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useVisits, type Visit } from '@/hooks/useVisits';
 import { ApiError, investmentsApi, mayHaveHappened, NetworkError } from '@/lib/api';
 import { getSessionMark } from '@/lib/auth';
 import { forgetBrokerData, invalidateInvestments, startBrokerChange } from '@/lib/invalidation';
+import { isInvestmentSyncRunning } from '@/lib/investment-sync';
 import { retryInitialSync } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
 import { tellOtherTabs } from '@/lib/tabs';
@@ -21,10 +22,13 @@ export function useInvestmentConnection() {
   return useQuery(queries.investmentConnection());
 }
 
+const AUTOMATIC_SYNC = ['investments', 'automatic'] as const;
+
 /** Whether the investments are being updated, as far as this tab knows. It asks nothing. */
 export function useIsSyncingInvestments(): boolean {
   const { data } = useQuery({ ...queries.investmentConnection(), enabled: false });
-  return data?.sync_status === 'running';
+  const recovering = useIsMutating({ mutationKey: AUTOMATIC_SYNC }) > 0;
+  return isInvestmentSyncRunning(data, recovering);
 }
 
 const pendingVisits = new WeakMap<QueryClient, { mark: string; request: Promise<void> }>();
@@ -52,6 +56,7 @@ export function syncInvestmentsWhenDue(client: QueryClient, mark = getSessionMar
 export function useSyncInvestmentsWhenDue() {
   const queryClient = useQueryClient();
   const { mutate } = useMutation({
+    mutationKey: AUTOMATIC_SYNC,
     mutationFn: ({ mark }: { mark: string | null; visit: Visit }) =>
       syncInvestmentsWhenDue(queryClient, mark),
     onError: (error, { mark, visit }) => {

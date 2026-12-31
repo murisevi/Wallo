@@ -15,6 +15,7 @@ import {
   transfersApi,
   type RecurringListParams,
 } from '@/lib/api';
+import { isInvestmentSyncRunning } from '@/lib/investment-sync';
 import { closuresPollDelay } from '@/lib/bank-closures';
 import { filterParams, type TransactionFilters } from '@/lib/transaction-filters';
 import type { BankInstitution, ConnectedAccount, Dashboard, TransactionList } from '@/types';
@@ -258,10 +259,10 @@ export const queries = {
     queryOptions({
       ...queries.investmentConnection(),
       enabled: ({ state: { data, isInvalidated } }) =>
-        isInvalidated || (data?.sync_status === 'running' && !data.needs_sync),
+        isInvalidated || isInvestmentSyncRunning(data),
       refetchInterval: ({ state: { data } }) => {
-        if (data?.sync_status !== 'running' || data.needs_sync) return false;
-        return data.last_report_date ? SYNC_POLL_MS : FIRST_SYNC_POLL_MS;
+        if (!isInvestmentSyncRunning(data)) return false;
+        return data?.last_report_date ? SYNC_POLL_MS : FIRST_SYNC_POLL_MS;
       },
     }),
 
