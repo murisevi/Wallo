@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Plus, ChevronDown, ChevronUp } from 'lucide-react';
 import { useGoals, useCreateGoal, useUpdateGoal, useDeleteGoal, useAddContribution } from '@/hooks/useGoals';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
@@ -10,6 +10,7 @@ import { GoalEmptyState } from '@/components/features/goals/GoalEmptyState';
 import { NewGoalModal } from '@/components/features/goals/NewGoalModal';
 import { EditGoalModal } from '@/components/features/goals/EditGoalModal';
 import { DeleteGoalDialog } from '@/components/features/goals/DeleteGoalDialog';
+import { NEW_GOAL, useGoalChanges } from '@/components/features/goals/goalChanges';
 import GoalsLoading from './loading';
 import type { GoalCreate, GoalUpdate, SavingsGoal } from '@/types/goals';
 
@@ -37,6 +38,16 @@ function goalErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
+interface GoalWindow {
+  goal: SavingsGoal;
+  error: string | null;
+}
+
+/** Leave the window alone if by now it belongs to another goal. */
+function ifStillOn(id: string, next: (open: GoalWindow) => GoalWindow | null) {
+  return (open: GoalWindow | null) => (open?.goal.id === id ? next(open) : open);
+}
+
 export default function GoalsPage() {
   const { sentence } = useAmountText();
   const { data: summary, isLoading, isError, isFetching, refetch } = useGoals();
@@ -45,181 +56,74 @@ export default function GoalsPage() {
   const deleteGoal = useDeleteGoal();
   const addContribution = useAddContribution();
 
-  const nextSessionIdRef = useRef(0);
+  const { changing, change } = useGoalChanges();
+  const isCreating = changing.includes(NEW_GOAL);
 
-  const [newModalSession, setNewModalSession] = useState<number | null>(null);
-  const newModalSessionRef = useRef<number | null>(null);
-  const submittingNewSessionRef = useRef<number | null>(null);
-  const [pendingNewSession, setPendingNewSession] = useState<number | null>(null);
-  const [createError, setCreateError] = useState<string | null>(null);
-
-  const [editingModal, setEditingModal] = useState<{ session: number; goal: SavingsGoal } | null>(null);
-  const editSessionRef = useRef<number | null>(null);
-  const submittingEditSessionRef = useRef<number | null>(null);
-  const [pendingEditSession, setPendingEditSession] = useState<number | null>(null);
-  const [editError, setEditError] = useState<string | null>(null);
-
-  const [deletingModal, setDeletingModal] = useState<{ session: number; goal: SavingsGoal } | null>(null);
-  const deleteSessionRef = useRef<number | null>(null);
-  const submittingDeleteSessionRef = useRef<number | null>(null);
-  const [pendingDeleteSession, setPendingDeleteSession] = useState<number | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
+  const [creating, setCreating] = useState<{ error: string | null } | null>(null);
+  const [editing, setEditing] = useState<GoalWindow | null>(null);
+  const [deleting, setDeleting] = useState<GoalWindow | null>(null);
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [contributionError, setContributionError] = useState<string | null>(null);
 
   if (isLoading) return <GoalsLoading />;
-
-  if (isError) {
-    return (
-      <div className="rounded-2xl bg-white px-6 py-8 text-center shadow-card-md">
-        <p role="alert" className="text-sm font-medium text-red-600">
-          No se pudieron cargar los objetivos.
-        </p>
-        <button
-          type="button"
-          onClick={() => void refetch()}
-          disabled={isFetching}
-          className="mt-3 rounded-full bg-[#0060ad] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] disabled:opacity-60"
-        >
-          {isFetching ? 'Reintentando…' : 'Reintentar'}
-        </button>
-      </div>
-    );
-  }
 
   const activeGoals = summary?.goals.filter((g) => g.status === 'active') ?? [];
   const completedGoals = summary?.goals.filter((g) => g.status === 'completed') ?? [];
   const hasGoals = (summary?.goals.length ?? 0) > 0;
 
   function openNewModal() {
-    const session = ++nextSessionIdRef.current;
-    newModalSessionRef.current = session;
-    setNewModalSession(session);
-    setCreateError(null);
-  }
-
-  function closeNewModal() {
-    newModalSessionRef.current = null;
-    setNewModalSession(null);
-    setCreateError(null);
+    if (!isCreating) setCreating({ error: null });
   }
 
   function openEditModal(goal: SavingsGoal) {
-    const session = ++nextSessionIdRef.current;
-    editSessionRef.current = session;
-    setEditingModal({ session, goal });
-    setEditError(null);
-  }
-
-  function closeEditModal() {
-    editSessionRef.current = null;
-    setEditingModal(null);
-    setEditError(null);
+    if (!changing.includes(goal.id)) setEditing({ goal, error: null });
   }
 
   function openDeleteModal(goal: SavingsGoal) {
-    const session = ++nextSessionIdRef.current;
-    deleteSessionRef.current = session;
-    setDeletingModal({ session, goal });
-    setDeleteError(null);
+    if (!changing.includes(goal.id)) setDeleting({ goal, error: null });
   }
 
-  function closeDeleteModal() {
-    deleteSessionRef.current = null;
-    setDeletingModal(null);
-    setDeleteError(null);
-  }
-
-  async function handleCreate(data: GoalCreate) {
-    const session = newModalSessionRef.current;
-    if (session === null || submittingNewSessionRef.current === session) return;
-    submittingNewSessionRef.current = session;
-    setPendingNewSession(session);
-    setCreateError(null);
-    try {
-      await createGoal.mutateAsync(data);
-      if (newModalSessionRef.current === session) {
-        closeNewModal();
-      }
-    } catch (error) {
-      if (newModalSessionRef.current === session) {
-        setCreateError(goalErrorMessage(error, 'No se pudo crear el objetivo.'));
-      }
-    } finally {
-      if (submittingNewSessionRef.current === session) {
-        submittingNewSessionRef.current = null;
-      }
-      setPendingNewSession((current) => (current === session ? null : current));
-    }
-  }
-
-  async function submitEdit(id: string, data: GoalUpdate) {
-    const session = editSessionRef.current;
-    if (session === null || submittingEditSessionRef.current === session) return;
-    submittingEditSessionRef.current = session;
-    setPendingEditSession(session);
-    setEditError(null);
-    try {
-      await updateGoal.mutateAsync({ id, data });
-      if (editSessionRef.current === session) {
-        closeEditModal();
-      }
-    } catch (error) {
-      if (editSessionRef.current === session) {
-        setEditError(goalErrorMessage(error, 'No se pudieron guardar los cambios.'));
-      }
-    } finally {
-      if (submittingEditSessionRef.current === session) {
-        submittingEditSessionRef.current = null;
-      }
-      setPendingEditSession((current) => (current === session ? null : current));
-    }
+  function handleCreate(data: GoalCreate) {
+    setCreating({ error: null });
+    void change(NEW_GOAL, () => createGoal.mutateAsync(data), {
+      onSaved: () => setCreating(null),
+      onError: (error) => {
+        const message = goalErrorMessage(error, 'No se pudo crear el objetivo.');
+        setCreating((open) => open && { error: message });
+      },
+    });
   }
 
   function handleUpdate(id: string, data: GoalUpdate) {
-    void submitEdit(id, data);
+    setEditing(ifStillOn(id, (open) => ({ ...open, error: null })));
+    void change(id, () => updateGoal.mutateAsync({ id, data }), {
+      onSaved: () => setEditing(ifStillOn(id, () => null)),
+      onError: (error) => {
+        const message = goalErrorMessage(error, 'No se pudieron guardar los cambios.');
+        setEditing(ifStillOn(id, (open) => ({ ...open, error: message })));
+      },
+    });
   }
 
-  function handleMarkCompleted(id: string) {
-    void submitEdit(id, { status: 'completed' });
-  }
-
-  async function handleDelete() {
-    const session = deleteSessionRef.current;
-    if (!deletingModal || session === null || submittingDeleteSessionRef.current === session) return;
-    submittingDeleteSessionRef.current = session;
-    setPendingDeleteSession(session);
-    setDeleteError(null);
-    try {
-      await deleteGoal.mutateAsync(deletingModal.goal.id);
-      if (deleteSessionRef.current === session) {
-        closeDeleteModal();
-      }
-    } catch (error) {
-      if (deleteSessionRef.current === session) {
-        setDeleteError(goalErrorMessage(error, 'No se pudo eliminar el objetivo.'));
-      }
-    } finally {
-      if (submittingDeleteSessionRef.current === session) {
-        submittingDeleteSessionRef.current = null;
-      }
-      setPendingDeleteSession((current) => (current === session ? null : current));
-    }
+  function handleDelete(id: string) {
+    setDeleting(ifStillOn(id, (open) => ({ ...open, error: null })));
+    void change(id, () => deleteGoal.mutateAsync(id), {
+      onSaved: () => setDeleting(ifStillOn(id, () => null)),
+      onError: (error) => {
+        const message = goalErrorMessage(error, 'No se pudo eliminar el objetivo.');
+        setDeleting(ifStillOn(id, (open) => ({ ...open, error: message })));
+      },
+    });
   }
 
   function handleContribute(id: string, amount: number, note: string | null) {
     setContributionError(null);
-    addContribution.mutate(
-      { id, data: { amount, note } },
-      {
-        onError: (error) => {
-          setContributionError(
-            error instanceof Error ? error.message : 'No se pudo reservar el dinero.',
-          );
-        },
-      },
-    );
+    void change(id, () => addContribution.mutateAsync({ id, data: { amount, note } }), {
+      onError: (error) =>
+        setContributionError(
+          error instanceof Error ? error.message : 'No se pudo reservar el dinero.',
+        ),
+    });
   }
 
   return (
@@ -228,23 +132,38 @@ export default function GoalsPage() {
         <h1 className="text-2xl font-bold text-[#303333]">Objetivos de ahorro</h1>
         <button
           onClick={openNewModal}
-          className="flex items-center gap-2 rounded-full bg-[#0060ad] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] transition-colors"
+          aria-disabled={isCreating}
+          className="flex items-center gap-2 rounded-full bg-[#0060ad] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] aria-disabled:opacity-50 transition-colors"
         >
           <Plus size={16} />
-          Nuevo objetivo
+          {isCreating ? 'Creando...' : 'Nuevo objetivo'}
         </button>
       </div>
 
-      {!hasGoals ? (
-        <GoalEmptyState onCreateClick={openNewModal} />
+      {contributionError && (
+        <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-700">
+          {sentence(contributionError)}
+        </div>
+      )}
+
+      {isError ? (
+        <div className="rounded-2xl bg-white px-6 py-8 text-center shadow-card-md">
+          <p role="alert" className="text-sm font-medium text-red-600">
+            No se pudieron cargar los objetivos.
+          </p>
+          <button
+            type="button"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            className="mt-3 rounded-full bg-[#0060ad] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] disabled:opacity-60"
+          >
+            {isFetching ? 'Reintentando…' : 'Reintentar'}
+          </button>
+        </div>
+      ) : !hasGoals ? (
+        <GoalEmptyState onCreateClick={openNewModal} isCreating={isCreating} />
       ) : (
         <>
-          {contributionError && (
-            <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-700">
-              {sentence(contributionError)}
-            </div>
-          )}
-
           {summary && (
             <GoalSummaryCard
               summary={summary}
@@ -266,7 +185,7 @@ export default function GoalsPage() {
                     onContribute={handleContribute}
                     onEdit={openEditModal}
                     onDelete={openDeleteModal}
-                    isContributing={addContribution.isPending}
+                    isChanging={changing.includes(goal.id)}
                   />
                 ))}
               </div>
@@ -291,6 +210,7 @@ export default function GoalsPage() {
                       onContribute={handleContribute}
                       onEdit={openEditModal}
                       onDelete={openDeleteModal}
+                      isChanging={changing.includes(goal.id)}
                     />
                   ))}
                 </div>
@@ -300,34 +220,33 @@ export default function GoalsPage() {
         </>
       )}
 
-      {newModalSession !== null && (
+      {creating && (
         <NewGoalModal
-          key={newModalSession}
-          onSubmit={(data) => void handleCreate(data)}
-          onCancel={closeNewModal}
-          isLoading={pendingNewSession === newModalSession}
-          error={createError ? sentence(createError) : null}
+          onSubmit={handleCreate}
+          onCancel={() => setCreating(null)}
+          isLoading={isCreating}
+          error={creating.error && sentence(creating.error)}
         />
       )}
-      {editingModal && (
+      {editing && (
         <EditGoalModal
-          key={editingModal.session}
-          goal={editingModal.goal}
+          key={editing.goal.id}
+          goal={editing.goal}
           onSubmit={handleUpdate}
-          onMarkCompleted={handleMarkCompleted}
-          onCancel={closeEditModal}
-          isLoading={pendingEditSession === editingModal.session}
-          error={editError ? sentence(editError) : null}
+          onMarkCompleted={(id) => handleUpdate(id, { status: 'completed' })}
+          onCancel={() => setEditing(null)}
+          isLoading={changing.includes(editing.goal.id)}
+          error={editing.error && sentence(editing.error)}
         />
       )}
-      {deletingModal && (
+      {deleting && (
         <DeleteGoalDialog
-          key={deletingModal.session}
-          goal={deletingModal.goal}
-          onConfirm={() => void handleDelete()}
-          onCancel={closeDeleteModal}
-          isLoading={pendingDeleteSession === deletingModal.session}
-          error={deleteError ? sentence(deleteError) : null}
+          key={deleting.goal.id}
+          goal={deleting.goal}
+          onConfirm={() => handleDelete(deleting.goal.id)}
+          onCancel={() => setDeleting(null)}
+          isLoading={changing.includes(deleting.goal.id)}
+          error={deleting.error && sentence(deleting.error)}
         />
       )}
     </div>

@@ -27,6 +27,9 @@ interface GoalsHarness {
   container: HTMLElement;
   requests: RecordedRequest[];
   unmount: () => Promise<void>;
+  /** Go to another section, and come back with the same cache. */
+  leave: () => Promise<void>;
+  enter: () => Promise<void>;
   /** The open dialog. Fails if there is none. */
   dialog: () => Element;
   /** Wait until the element is there and click it. */
@@ -166,10 +169,13 @@ async function mountGoalsPage(
   let root: Root;
   await act(async () => {
     root = createRoot(container as unknown as HTMLElement);
-    root.render(
-      React.createElement(QueryClientProvider, { client }, React.createElement(GoalsPage)),
-    );
   });
+  const show = (page: React.ReactNode) =>
+    act(async () => {
+      root.render(React.createElement(QueryClientProvider, { client }, page));
+    });
+  const enter = () => show(React.createElement(GoalsPage));
+  await enter();
   const dialog = (): Element => {
     const open = doc.querySelector('dialog[open]');
     assert.ok(open, 'No dialog is open');
@@ -197,6 +203,8 @@ async function mountGoalsPage(
       await waitFor(() => assert.ok(!doc.querySelector('dialog[open]'), 'dialog is still open'));
     },
     settled: () => waitFor(() => assert.equal(client.isMutating(), 0)),
+    leave: () => show(null),
+    enter,
     async unmount() {
       await act(async () => {
         root.unmount();
@@ -285,7 +293,7 @@ it('slow save on goal A does not close edit modal of goal B or lose typed text',
   }
 });
 
-it('slow create or delete does not close a freshly reopened modal', async () => {
+it('slow create cannot be repeated, and slow delete does not close another modal', async () => {
   const goalA = makeGoal({ id: 'goal-a', name: 'Viaje A' });
   const goalB = makeGoal({ id: 'goal-b', name: 'Coche B' });
   let pendingPost: RecordedRequest | null = null;
@@ -315,30 +323,19 @@ it('slow create or delete does not close a freshly reopened modal', async () => 
     });
     await waitFor(() => assert.ok(pendingPost, 'Expected pending POST'));
 
+    // Until it is created, a second one would be a duplicate (L3).
     await h.dismiss(() => findByLabel(dialog, 'Cerrar'));
-    await h.press(() => findButton(h.document, 'Nuevo objetivo'));
-    await h.press(() => findButton(h.dialog(), 'Otro...'));
-    await waitFor(() => assert.ok(h.dialog().querySelector('input[type="text"]'), 'no name field'));
-    dialog = h.dialog();
-    const nameInput2 = dialog.querySelector('input[type="text"]') as HTMLInputElement;
-    await act(async () => {
-      setInputValue(h.window, nameInput2, 'Borrador segundo objetivo');
-    });
+    await h.press(() => findButton(h.document, 'Creando...'));
+    assert.ok(!h.document.querySelector('dialog[open]'), 'New goal reopened while creating');
 
     await act(async () => {
       pendingPost!.resolve(201, makeGoal({ id: 'goal-c', name: 'Vacaciones' }));
     });
-    await h.settled();
-
-    const stillOpenNew = h.document.querySelector('dialog[open]');
-    assert.ok(stillOpenNew, 'Second new-goal modal must stay open after first POST resolves');
-    assert.equal(
-      (stillOpenNew.querySelector('input[type="text"]') as HTMLInputElement).value,
-      'Borrador segundo objetivo',
-    );
+    await h.press(() => findButton(h.document, 'Nuevo objetivo'));
+    dialog = h.dialog();
 
     // Close new modal, test delete A -> close -> open delete B -> A resolves -> B stays open.
-    await h.dismiss(() => findByLabel(stillOpenNew, 'Cerrar'));
+    await h.dismiss(() => findByLabel(dialog, 'Cerrar'));
     await h.press(() => findByLabel(h.document, 'Eliminar objetivo Viaje A'));
     const deleteDialogA = h.dialog();
     await h.press(() => findButton(deleteDialogA, 'Eliminar'));
@@ -594,3 +591,267 @@ it('two near-simultaneous submits on EditGoalModal and DeleteGoalDialog send onl
     await h.unmount();
   }
 });
+
+// ─── A goal with a change on its way ─────────────────────────────────────────
+
+/**
+ * Applies each change when it arrives and holds the answers, so that the test decides
+ * their order. A list carries what the server had when it was asked for.
+ */
+class SlowServer {
+  goals = [
+    makeGoal({ id: 'goal-a', name: 'Viaje A', target_amount: '1000.00' }),
+    makeGoal({ id: 'goal-b', name: 'Coche B', target_amount: '5000.00' }),
+  ];
+  holdLists = false;
+  held: Array<{ req: RecordedRequest; answer: () => void }> = [];
+
+  receive = (req: RecordedRequest): void => {
+    const id = req.path.split('/')[2];
+    if (req.method === 'GET') {
+      const summary = structuredClone(makeSummary(this.goals));
+      if (this.holdLists) this.held.push({ req, answer: () => req.resolve(200, summary) });
+      else req.resolve(200, summary);
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
+    if (req.method === 'PATCH') {
+      const { target_amount: target, ...rest } = body;
+      const changes = { ...rest, ...(target ? { target_amount: Number(target).toFixed(2) } : {}) };
+      this.goals = this.goals.map((g) => (g.id === id ? { ...g, ...changes } : g));
+    } else if (req.method === 'DELETE') {
+      this.goals = this.goals.filter((g) => g.id !== id);
+    }
+    const goal = this.goals.find((g) => g.id === id);
+    this.held.push({ req, answer: () => req.resolve(goal ? 200 : 204, goal) });
+  };
+
+  /** Wait for a held request and take it out. */
+  async take(method: string, path: string) {
+    let index = -1;
+    await waitFor(() => {
+      index = this.held.findIndex(({ req }) => req.method === method && req.path === path);
+      assert.ok(index >= 0, `No ${method} ${path} is waiting`);
+    });
+    return this.held.splice(index, 1)[0];
+  }
+
+  async answer(method: string, path: string): Promise<void> {
+    const { answer } = await this.take(method, path);
+    await act(async () => answer());
+  }
+
+  async fail(method: string, path: string): Promise<void> {
+    const { req } = await this.take(method, path);
+    await act(async () => req.reject());
+  }
+
+  /** The list that is on its way, once the ones cancelled before it are ignored. */
+  async answerList(how: 'answer' | 'fail' = 'answer'): Promise<void> {
+    await waitFor(() => assert.ok(this.held.some(({ req }) => req.method === 'GET'), 'no list'));
+    const lists = this.held.filter(({ req }) => req.method === 'GET');
+    this.held = this.held.filter(({ req }) => req.method !== 'GET');
+    const last = lists[lists.length - 1];
+    await act(async () => (how === 'answer' ? last.answer() : last.req.reject()));
+  }
+}
+
+const isLocked = (h: GoalsHarness, name: string) =>
+  findByLabel(h.document, `Editar objetivo ${name}`).getAttribute('aria-disabled') === 'true';
+
+async function assertLocked(h: GoalsHarness, name: string): Promise<void> {
+  await waitFor(() => assert.ok(isLocked(h, name), `${name} is not locked`));
+  assert.match(h.document.body.textContent ?? '', /Guardando\.\.\./);
+  for (const action of ['Editar', 'Eliminar']) {
+    await h.press(() => findByLabel(h.document, `${action} objetivo ${name}`));
+    assert.ok(!h.document.querySelector('dialog[open]'), `${action} opened ${name}`);
+  }
+}
+
+const assertFree = (h: GoalsHarness, name: string) =>
+  waitFor(() => assert.ok(!isLocked(h, name), `${name} is still locked`));
+
+async function edit(h: GoalsHarness, name: string, changes: { name?: string; target?: string }) {
+  await h.press(() => findByLabel(h.document, `Editar objetivo ${name}`));
+  await waitFor(() => h.dialog());
+  const dialog = h.dialog();
+  await act(async () => {
+    if (changes.name) {
+      setInputValue(h.window, dialog.querySelector('input[type="text"]') as HTMLInputElement, changes.name);
+    }
+    if (changes.target) {
+      setInputValue(h.window, dialog.querySelector('input[type="number"]') as HTMLInputElement, changes.target);
+    }
+  });
+  await act(async () => submitForm(h.window, dialog));
+  return dialog;
+}
+
+const editAndClose = async (...args: Parameters<typeof edit>) => {
+  const dialog = await edit(...args);
+  await args[0].dismiss(() => findButton(dialog, 'Cancelar'));
+};
+
+/** O1: rename the goal after its amount was changed, and nothing of either is lost. */
+async function renameAndCheck(h: GoalsHarness, server: SlowServer): Promise<void> {
+  await assertFree(h, 'Viaje A');
+  server.holdLists = false;
+  await edit(h, 'Viaje A', { name: 'Viaje largo' });
+  await server.answer('PATCH', '/goals/goal-a');
+  await waitFor(() => assert.ok(!isLocked(h, 'Viaje largo')));
+  const saved = server.goals.find((g) => g.id === 'goal-a');
+  assert.equal(saved?.name, 'Viaje largo');
+  assert.equal(saved?.target_amount, '1800.00');
+}
+
+async function withServer(test: (h: GoalsHarness, server: SlowServer) => Promise<void>) {
+  const server = new SlowServer();
+  const h = await mountGoalsPage(server.receive);
+  try {
+    await waitFor(() => findByLabel(h.document, 'Editar objetivo Viaje A'));
+    server.holdLists = true;
+    await test(h, server);
+  } finally {
+    await h.unmount();
+  }
+}
+
+it('a goal cannot be reopened until the list brings its last change (O1)', () =>
+  withServer(async (h, server) => {
+    await editAndClose(h, 'Viaje A', { target: '1800' });
+    await assertLocked(h, 'Viaje A');
+    assert.ok(!isLocked(h, 'Coche B'), 'The other goals stay free');
+
+    // The answer alone is not enough: the page still has the old amount.
+    await server.answer('PATCH', '/goals/goal-a');
+    await assertLocked(h, 'Viaje A');
+
+    await server.answerList();
+    await renameAndCheck(h, server);
+  }));
+
+for (const order of [['a', 'b'], ['b', 'a']]) {
+  it(`two goals saved at once, answered ${order.join(' then ')}, keep every change (O1)`, () =>
+    withServer(async (h, server) => {
+      await editAndClose(h, 'Viaje A', { target: '1800' });
+      await editAndClose(h, 'Coche B', { target: '6000' });
+
+      // The reload of the first one is cancelled by the second.
+      for (const id of order) await server.answer('PATCH', `/goals/goal-${id}`);
+      await assertLocked(h, 'Viaje A');
+      await assertLocked(h, 'Coche B');
+
+      await server.answerList();
+      await assertFree(h, 'Coche B');
+      await renameAndCheck(h, server);
+      assert.equal(server.goals.find((g) => g.id === 'goal-b')?.target_amount, '6000.00');
+    }));
+}
+
+it('a list asked for before the change does not free the goal (O1)', () =>
+  withServer(async (h, server) => {
+    // B's reload starts, and carries the old amount of A.
+    await editAndClose(h, 'Coche B', { target: '6000' });
+    await server.answer('PATCH', '/goals/goal-b');
+    const oldList = await server.take('GET', '/goals/');
+
+    await editAndClose(h, 'Viaje A', { target: '1800' });
+    await act(async () => oldList.answer());
+    await assertFree(h, 'Coche B');
+    await assertLocked(h, 'Viaje A');
+
+    await server.answer('PATCH', '/goals/goal-a');
+    await server.answerList();
+    await renameAndCheck(h, server);
+  }));
+
+for (const when of ['before', 'after']) {
+  it(`leaving the page and coming back ${when} the answer keeps the goal locked (O1)`, () =>
+    withServer(async (h, server) => {
+      await editAndClose(h, 'Viaje A', { target: '1800' });
+      await h.leave();
+      if (when === 'after') await server.answer('PATCH', '/goals/goal-a');
+      await h.enter();
+      await assertLocked(h, 'Viaje A');
+      if (when === 'before') {
+        await server.answer('PATCH', '/goals/goal-a');
+        await assertLocked(h, 'Viaje A');
+      }
+      await server.answerList();
+      await renameAndCheck(h, server);
+    }));
+}
+
+it('a lost answer reloads the list, because the change may have been made (O1)', () =>
+  withServer(async (h, server) => {
+    await editAndClose(h, 'Viaje A', { target: '1800' });
+    await server.fail('PATCH', '/goals/goal-a');
+    await assertLocked(h, 'Viaje A');
+    await server.answerList();
+    await renameAndCheck(h, server);
+  }));
+
+it('a failed reload frees the goal, never shows old data, and keeps an open window', () =>
+  withServer(async (h, server) => {
+    await editAndClose(h, 'Viaje A', { target: '1800' });
+    await h.press(() => findByLabel(h.document, 'Editar objetivo Coche B'));
+    const nameB = h.dialog().querySelector('input[type="text"]') as HTMLInputElement;
+    await act(async () => setInputValue(h.window, nameB, 'Coche a medias'));
+
+    await server.answer('PATCH', '/goals/goal-a');
+    await server.answerList('fail');
+    await server.answerList('fail'); // It is tried twice.
+    await waitFor(() => findButton(h.document, 'Reintentar'));
+    assert.ok(!h.document.querySelector('[aria-label="Editar objetivo Viaje A"]'));
+    assert.equal(
+      (h.dialog().querySelector('input[type="text"]') as HTMLInputElement).value,
+      'Coche a medias',
+    );
+
+    await h.dismiss(() => findButton(h.dialog(), 'Cancelar'));
+    await h.press(() => findButton(h.document, 'Reintentar'));
+    await server.answerList();
+    await waitFor(() => findByLabel(h.document, 'Editar objetivo Viaje A'));
+    await renameAndCheck(h, server);
+  }));
+
+it('completing, deleting and saving money lock only their goal, and a rejection frees it', () =>
+  withServer(async (h, server) => {
+    // Money: a second click on the same goal does nothing, and the other goal is free.
+    await h.press(() => findButton(h.document, 'Reservar'));
+    await act(async () => {
+      const quick = findButton(h.document, '+50€');
+      quick.click();
+      quick.click();
+    });
+    const contributions = () => h.requests.filter(({ method }) => method === 'POST');
+    await assertLocked(h, 'Viaje A');
+    assert.equal(contributions().length, 1);
+    assert.ok(!isLocked(h, 'Coche B'));
+    const { req } = await server.take('POST', '/goals/goal-a/contributions');
+    await act(async () => req.resolve(400, { detail: 'No hay saldo suficiente.' }));
+    await assertFree(h, 'Viaje A');
+    assert.match(h.document.body.textContent ?? '', /No hay saldo suficiente/);
+
+    // Completing.
+    await h.press(() => findByLabel(h.document, 'Editar objetivo Viaje A'));
+    const dialog = h.dialog();
+    await h.press(() => findButton(dialog, 'Marcar como completado'));
+    await h.press(() => findButton(dialog, 'Confirmar'));
+    await h.dismiss(() => findByLabel(dialog, 'Cerrar'));
+    await assertLocked(h, 'Viaje A');
+    await server.answer('PATCH', '/goals/goal-a');
+    await server.answerList();
+    await waitFor(() => findButton(h.document, 'Completados (1)'));
+
+    // Deleting: only one request, although the list still has the goal.
+    await h.press(() => findByLabel(h.document, 'Eliminar objetivo Coche B'));
+    await h.press(() => findButton(h.dialog(), 'Eliminar'));
+    await server.answer('DELETE', '/goals/goal-b');
+    await assertLocked(h, 'Coche B');
+    await server.answerList();
+    await waitFor(() =>
+      assert.ok(!h.document.querySelector('[aria-label="Eliminar objetivo Coche B"]')),
+    );
+    assert.equal(h.requests.filter(({ method }) => method === 'DELETE').length, 1);
+  }));

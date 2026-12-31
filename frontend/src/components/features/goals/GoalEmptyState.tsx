@@ -2,9 +2,10 @@ import { Target } from 'lucide-react';
 
 interface GoalEmptyStateProps {
   onCreateClick: () => void;
+  isCreating?: boolean;
 }
 
-export function GoalEmptyState({ onCreateClick }: GoalEmptyStateProps) {
+export function GoalEmptyState({ onCreateClick, isCreating }: GoalEmptyStateProps) {
   return (
     <div className="flex flex-col items-center justify-center py-20 text-center">
       <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-[#f3f4f3]">
@@ -18,9 +19,10 @@ export function GoalEmptyState({ onCreateClick }: GoalEmptyStateProps) {
       </p>
       <button
         onClick={onCreateClick}
-        className="mt-6 rounded-full bg-[#0060ad] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] transition-colors"
+        aria-disabled={isCreating}
+        className="mt-6 rounded-full bg-[#0060ad] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] aria-disabled:opacity-50 transition-colors"
       >
-        Crear mi primer objetivo
+        {isCreating ? 'Creando...' : 'Crear mi primer objetivo'}
       </button>
     </div>
   );

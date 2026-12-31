@@ -33,10 +33,11 @@ interface GoalCardProps {
   onContribute: (id: string, amount: number, note: string | null) => void;
   onEdit: (goal: SavingsGoal) => void;
   onDelete: (goal: SavingsGoal) => void;
-  isContributing?: boolean;
+  /** A change of this goal is on its way: until it is in the list, no other can start. */
+  isChanging?: boolean;
 }
 
-export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing }: GoalCardProps) {
+export function GoalCard({ goal, onContribute, onEdit, onDelete, isChanging }: GoalCardProps) {
   const [showPanel, setShowPanel] = useState(false);
   const Icon = GOAL_ICONS[goal.icon] ?? PiggyBank;
   const pace = goal.pace_status ? PACE_LABELS[goal.pace_status] : null;
@@ -69,20 +70,25 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
               </span>
             )}
           </div>
-          <div className="flex shrink-0 gap-1">
+          <div className="flex shrink-0 items-center gap-1">
+            {isChanging && (
+              <span role="status" className="text-xs text-[#9ca3af]">Guardando...</span>
+            )}
             <button
               type="button"
               aria-label={`Editar objetivo ${goal.name}`}
+              aria-disabled={isChanging}
               onClick={() => onEdit(goal)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 aria-disabled:opacity-50 transition-colors"
             >
               <Pencil size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               aria-label={`Eliminar objetivo ${goal.name}`}
+              aria-disabled={isChanging}
               onClick={() => onDelete(goal)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 aria-disabled:opacity-50 transition-colors"
             >
               <Trash2 size={13} aria-hidden="true" />
             </button>
@@ -127,7 +133,7 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
                   setShowPanel(false);
                 }}
                 onCancel={() => setShowPanel(false)}
-                isLoading={isContributing}
+                isLoading={isChanging}
               />
             ) : (
               <button
