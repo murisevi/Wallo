@@ -350,6 +350,14 @@ function TableRow({
                 <p className="break-words text-base font-bold text-[#303333]">
                   {label}
                 </p>
+                {/* On a phone, the column of the amount is out of sight. */}
+                <div
+                  className={`mt-1 text-sm font-bold tabular-nums md:hidden ${
+                    isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
+                  }`}
+                >
+                  <MovementAmount transaction={txn} />
+                </div>
                 {/* The table is wider than a phone: this part fits in what is seen. */}
                 <div className="mt-3 max-w-[min(32rem,calc(100vw-8.5rem))] space-y-3">
                   <TransferDetails transaction={txn} onDone={onTransferChanged} />
@@ -626,6 +634,7 @@ export default function TransactionsPage() {
   const accountsLoading = !accounts && !accountsFailed;
 
   const totalPages = data?.total_pages ?? 1;
+  const openedTxn = data?.transactions.find((txn) => txn.id === merchantOf);
 
   // An old address may lead to an account or a page that no longer exist.
   const accountGone = Boolean(accountId && accounts && !account);
@@ -862,14 +871,25 @@ export default function TransactionsPage() {
                 {openedShop?.transaction_id === merchantOf ? openedShop.name : 'este comercio'}
               </strong>
             </p>
-            <button
-              type="button"
-              onClick={handleClearFilters}
-              className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#0060ad] hover:underline"
-            >
-              <ChevronLeft size={14} />
-              Volver a todos
-            </button>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#0060ad] hover:underline"
+              >
+                <ChevronLeft size={14} />
+                Volver a todos
+              </button>
+              {openedTxn && (
+                <button
+                  type="button"
+                  onClick={() => setEditing(targetOf(openedTxn))}
+                  className="whitespace-nowrap rounded-lg bg-[#0060ad] px-3 py-1.5 text-xs font-bold text-white transition-all hover:opacity-90"
+                >
+                  Elegir categoría
+                </button>
+              )}
+            </div>
           </div>
         )}
 
