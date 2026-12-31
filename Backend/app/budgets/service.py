@@ -146,12 +146,10 @@ def _build_comparison_message(
     last_spent: Decimal,
 ) -> str:
     """Compare equal periods, or project this month's spending if no baseline."""
-    # Less than a euro may only be the exchange rate of a refund.
-    if total_spent <= -1:
-        return "Este mes te han devuelto más de lo que has gastado."
+    total_spent = max(total_spent, Decimal("0"))  # What is given back has no pace
     if last_spent <= 0:
         days_in_month = calendar.monthrange(today.year, today.month)[1]
-        projected = max(total_spent, Decimal(0)) / today.day * days_in_month
+        projected = total_spent / today.day * days_in_month
         return (
             f"A este ritmo proyectarás gastar {projected:,.2f} € este mes "
             f"({today.day}/{days_in_month} días transcurridos)."
@@ -254,7 +252,10 @@ async def get_monthly_summary(
     global_status = _budget_status(global_pct)
 
     comparison = "Revisa tus gastos del mes seleccionado."
-    if cutoff is not None:
+    # Less than a euro may only be the exchange rate of a refund.
+    if total_spent <= -1:
+        comparison = "Te han devuelto más de lo gastado."
+    elif cutoff is not None:
         comparison = _build_comparison_message(today, comparable_spent, last_spent)
 
     return BudgetSummaryResponse(

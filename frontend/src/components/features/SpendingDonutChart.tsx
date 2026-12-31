@@ -3,11 +3,14 @@
 import { Cell, Pie, PieChart, Tooltip } from 'recharts';
 import { Amount } from '@/components/features/amounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { drawable } from '@/lib/refunds';
 import type { CategorySpending } from '@/types/reports';
 
 interface SpendingDonutChartProps {
   totalSpending: string;
   categories: CategorySpending[];
+  /** What was given back without knowing of which category. */
+  unassignedRefunds: string;
   periodLabel: string;
   /** Null for the movements without a category. */
   onCategoryClick?: (categoryId: string | null) => void;
@@ -16,21 +19,22 @@ interface SpendingDonutChartProps {
 export default function SpendingDonutChart({
   totalSpending,
   categories,
+  unassignedRefunds,
   periodLabel,
   onCategoryClick,
 }: SpendingDonutChartProps) {
   const { amount } = useAmountText();
   const total = parseFloat(totalSpending);
+  const unassigned = parseFloat(unassignedRefunds);
 
-  const data = categories.map((c) => ({
+  const data = drawable(categories).map((c) => ({
     id: c.category_id,
     name: c.display_name,
     value: parseFloat(c.amount),
-    percentage: c.percentage,
     color: c.color,
   }));
 
-  if (data.length === 0) {
+  if (categories.length === 0 && unassigned === 0) {
     return (
       <div className="flex h-64 flex-col items-center justify-center gap-2 text-gray-400">
         <svg
@@ -57,6 +61,20 @@ export default function SpendingDonutChart({
       {/* Donut + center label */}
       <div className="relative">
         <PieChart width={240} height={240}>
+          {data.length === 0 && (
+            <Pie
+              data={[{ value: 1 }]}
+              cx={115}
+              cy={115}
+              innerRadius={72}
+              outerRadius={108}
+              dataKey="value"
+              stroke="none"
+              fill="#f3f4f6"
+              isAnimationActive={false}
+              tooltipType="none"
+            />
+          )}
           <Pie
             data={data}
             cx={115}
@@ -110,9 +128,27 @@ export default function SpendingDonutChart({
               style={{ backgroundColor: c.color }}
             />
             <span className="truncate text-sm text-gray-600">{c.display_name}</span>
-            <span className="ml-auto text-sm font-semibold text-gray-900">{c.percentage}%</span>
+            <span className="ml-auto shrink-0 text-sm font-semibold text-gray-900">
+              {parseFloat(c.amount) < 0 ? (
+                <Amount value={c.amount} currency="EUR" />
+              ) : (
+                `${c.percentage}%`
+              )}
+            </span>
           </button>
         ))}
+        {unassigned > 0 && (
+          <p
+            title="Dinero devuelto sin saber de qué gasto"
+            className="col-span-2 mt-1 flex items-center gap-2 border-t border-gray-100 px-1 pt-3"
+          >
+            <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full border-2 border-gray-300" />
+            <span className="truncate text-sm text-gray-600">Devoluciones sin asignar</span>
+            <span className="ml-auto shrink-0 text-sm font-semibold text-gray-900">
+              <Amount value={-unassigned} currency="EUR" />
+            </span>
+          </p>
+        )}
       </div>
 
       <p className="text-xs text-gray-400">{periodLabel}</p>

@@ -208,8 +208,8 @@ async def test_comparison_uses_same_budgeted_expenses_and_days(
         # The money of a refund is no base to compare with, nor does it grow with days.
         ("30", "-100", "gastar 200.00 € este mes"),
         ("30", "0.40", "gastar 0.00 € este mes"),
-        ("30", "80", "te han devuelto más"),
-        ("-100", "80", "te han devuelto más"),
+        ("30", "80", "Te han devuelto más de lo gastado"),
+        ("-100", "80", "Te han devuelto más de lo gastado"),
         ("-100", "0.40", "gastando un 100% menos"),
     ],
 )

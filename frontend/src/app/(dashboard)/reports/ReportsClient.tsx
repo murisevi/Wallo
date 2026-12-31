@@ -2,6 +2,8 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Undo2 } from 'lucide-react';
+import { Amount } from '@/components/features/amounts';
 import PeriodSelector from '@/components/features/PeriodSelector';
 import DateNavigator from '@/components/features/DateNavigator';
 import ExportCSVButton from '@/components/features/ExportCSVButton';
@@ -21,6 +23,7 @@ import { useNearViewport } from '@/hooks/useNearViewport';
 import { useCashflow, useReportsOverview } from '@/hooks/useReports';
 import { UNCATEGORIZED } from '@/lib/categories';
 import { DEFAULT_VIEW_PERIOD, reportParams } from '@/lib/report-period';
+import { refundsNotDrawn } from '@/lib/refunds';
 import { transactionsHref } from '@/lib/transaction-filters';
 import { TRANSFERS_FILTER } from '@/lib/transfers';
 import type { ViewPeriod } from '@/types/reports';
@@ -218,6 +221,10 @@ export default function ReportsClient() {
   const lineTitle = lineSubtitle(...period);
   const pLabel = periodLabel(...period);
 
+  const { income, expenses } = cashflowQuery.data ?? { income: [], expenses: [] };
+  const hasCashflow = income.length > 0 && expenses.length > 0;
+  const refundsLeft = reports ? refundsNotDrawn(reports.spending) : 0;
+
   return (
     <div className="space-y-6">
       {/* ── Header ─────────────────────────────────────────────────────── */}
@@ -303,6 +310,7 @@ export default function ReportsClient() {
               <LazySpendingDonutChart
                 totalSpending={reports.spending.total_spending}
                 categories={reports.spending.categories}
+                unassignedRefunds={reports.spending.unassigned_refunds}
                 periodLabel={donutTitle}
                 onCategoryClick={handleCategoryClick}
               />
@@ -386,6 +394,15 @@ export default function ReportsClient() {
         ) : cashflowQuery.data ? (
           <UpdatingArea updating={cashflowQuery.isPlaceholderData}>
             <LazyCashflowSankeyChart data={cashflowQuery.data} />
+            {hasCashflow && refundsLeft > 0 && (
+              <p className="mt-4 flex items-start gap-2 px-1 text-sm text-gray-500">
+                <Undo2 size={14} className="mt-[3px] shrink-0" />
+                <span>
+                  El diagrama no incluye <Amount value={refundsLeft} currency="EUR" /> en
+                  devoluciones: superan lo gastado en su categoría o no se sabe de qué gasto son.
+                </span>
+              </p>
+            )}
           </UpdatingArea>
         ) : null}
       </div>
