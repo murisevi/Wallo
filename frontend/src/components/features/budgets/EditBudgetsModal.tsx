@@ -37,27 +37,17 @@ function budgetErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function isFocusLost(
-  dialog: HTMLDialogElement | null,
-  removedButton?: HTMLButtonElement | null,
-): boolean {
-  const active = document.activeElement;
-  if (!active || active === document.body || active === document.documentElement) return true;
-  if (dialog && (active === dialog || !dialog.contains(active))) return true;
-  if (removedButton && active === removedButton) return true;
-  return false;
+// Where focus goes after a delete: never to a button that Enter would trigger.
+// The tabindex is added only now, so that the dialog still opens on Close.
+function focusTitle(title: HTMLHeadingElement | null) {
+  if (!title) return;
+  title.tabIndex = -1;
+  title.focus({ preventScroll: true });
 }
 
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const titleRef = useRef<HTMLHeadingElement>(null);
-  const deleteButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const pendingFocusRef = useRef<{
-    deletedId: string;
-    deletedButton: HTMLButtonElement | null;
-    fallbackIds: string[];
-  } | null>(null);
-  const failedDeleteFocusIdRef = useRef<string | null>(null);
   const updateMutation = useUpdateBudgets();
   const deleteMutation = useDeleteBudget();
   const isPending = updateMutation.isPending || deleteMutation.isPending;
@@ -67,32 +57,10 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   );
   const [error, setError] = useState('');
 
+  // The removed row may have had the focus, e.g. in its limit field.
   useEffect(() => {
-    const pending = pendingFocusRef.current;
-    if (!pending || budgets.some((b) => b.id === pending.deletedId)) return;
-    pendingFocusRef.current = null;
-    if (!isFocusLost(dialogRef.current, pending.deletedButton)) return;
-    for (const targetId of pending.fallbackIds) {
-      const button = deleteButtonRefs.current.get(targetId);
-      if (button) {
-        button.focus();
-        return;
-      }
-    }
-    const title = titleRef.current;
-    if (title) {
-      title.tabIndex = -1;
-      title.focus();
-    }
+    if (!dialogRef.current?.contains(document.activeElement)) focusTitle(titleRef.current);
   }, [budgets, dialogRef]);
-
-  useEffect(() => {
-    if (isPending || !failedDeleteFocusIdRef.current) return;
-    const targetId = failedDeleteFocusIdRef.current;
-    failedDeleteFocusIdRef.current = null;
-    if (!isFocusLost(dialogRef.current)) return;
-    deleteButtonRefs.current.get(targetId)?.focus();
-  }, [isPending, error, dialogRef]);
 
   async function handleSave() {
     setError('');
@@ -114,25 +82,11 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
 
   async function handleDelete(id: string) {
     setError('');
-    failedDeleteFocusIdRef.current = null;
-    const index = budgets.findIndex((b) => b.id === id);
-    const fallbackIds =
-      index === -1
-        ? []
-        : [
-            ...budgets.slice(index + 1).map((b) => b.id),
-            ...budgets.slice(0, index).reverse().map((b) => b.id),
-          ];
-    pendingFocusRef.current = {
-      deletedId: id,
-      deletedButton: deleteButtonRefs.current.get(id) ?? null,
-      fallbackIds,
-    };
+    // Before the request: a repeated or held Enter must not reach another button.
+    focusTitle(titleRef.current);
     try {
       await deleteMutation.mutateAsync(id);
     } catch (err: unknown) {
-      pendingFocusRef.current = null;
-      failedDeleteFocusIdRef.current = id;
       setError(budgetErrorMessage(err, 'No se pudo eliminar el presupuesto.'));
     }
   }
@@ -199,10 +153,6 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
                 />
                 <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
                 <button
-                  ref={(el) => {
-                    if (el) deleteButtonRefs.current.set(b.id, el);
-                    else deleteButtonRefs.current.delete(b.id);
-                  }}
                   type="button"
                   onClick={() => handleDelete(b.id)}
                   disabled={isPending}

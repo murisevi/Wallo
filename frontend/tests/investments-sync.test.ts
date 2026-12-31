@@ -8,6 +8,7 @@ import { createQueryClient } from '@/lib/query-client';
 import { queries } from '@/lib/queries';
 import { endSession, startSession } from '@/lib/session';
 import type { InvestmentConnectionResponse } from '@/types/investments';
+import { waitFor } from './browser';
 
 (globalThis as { __WALLO_COMPONENT_STUBS__?: boolean }).__WALLO_COMPONENT_STUBS__ = true;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -108,12 +109,9 @@ it('useSyncInvestments invalidates connection after 409 even when the caller has
   }
 
   let root!: Root;
-  const flush = async () => {
-    await act(async () => {
-      for (let i = 0; i < 6; i += 1) {
-        await new Promise((r) => setImmediate(r));
-      }
-    });
+  const idle = () => {
+    assert.equal(client.isMutating(), 0);
+    assert.equal(client.isFetching(), 0);
   };
 
   try {
@@ -127,15 +125,14 @@ it('useSyncInvestments invalidates connection after 409 even when the caller has
         ),
       );
     });
-    await flush();
+    await waitFor(idle);
     const initialFetches = connectionFetches;
 
     // 1. Trigger sync, then leave the page (unmount SyncTrigger) before the 409 arrives.
     await act(async () => {
       triggerSync!();
     });
-    await flush();
-    assert.equal(pendingSyncs.length, 1);
+    await waitFor(() => assert.equal(pendingSyncs.length, 1));
 
     await act(async () => {
       root.render(
@@ -146,23 +143,22 @@ it('useSyncInvestments invalidates connection after 409 even when the caller has
         ),
       );
     });
-    await flush();
 
     await act(async () => {
       pendingSyncs[0].resolve(409, { detail: 'Ya hay una sincronización en curso.' });
     });
-    await flush();
-
-    assert.equal(
-      connectionFetches,
-      initialFetches + 1,
-      'A 409 from POST /investments/sync must invalidate and refetch investmentConnection even after unmounting the page',
-    );
-    assert.equal(
-      client.getQueryData<InvestmentConnectionResponse>(queries.investmentConnection().queryKey)
-        ?.sync_status,
-      'running',
-    );
+    await waitFor(() => {
+      assert.equal(
+        connectionFetches,
+        initialFetches + 1,
+        'A 409 from POST /investments/sync must invalidate and refetch investmentConnection even after unmounting the page',
+      );
+      assert.equal(
+        client.getQueryData<InvestmentConnectionResponse>(queries.investmentConnection().queryKey)
+          ?.sync_status,
+        'running',
+      );
+    });
 
     // 2. Non-409 4xx (e.g. 400) must NOT trigger a connection refetch.
     await act(async () => {
@@ -174,19 +170,18 @@ it('useSyncInvestments invalidates connection after 409 even when the caller has
         ),
       );
     });
-    await flush();
+    await waitFor(idle);
     const fetchesBefore400 = connectionFetches;
 
     await act(async () => {
       triggerSync!();
     });
-    await flush();
-    assert.equal(pendingSyncs.length, 2);
+    await waitFor(() => assert.equal(pendingSyncs.length, 2));
 
     await act(async () => {
       pendingSyncs[1].resolve(400, { detail: 'Solicitud no válida' });
     });
-    await flush();
+    await waitFor(idle);
 
     assert.equal(
       connectionFetches,

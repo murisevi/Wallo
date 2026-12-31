@@ -9,6 +9,7 @@ import { createQueryClient } from '@/lib/query-client';
 import { queries } from '@/lib/queries';
 import { endSession, startSession } from '@/lib/session';
 import type { Budget, BudgetSummary } from '@/types/budget';
+import { waitFor } from './browser';
 
 (globalThis as { __WALLO_COMPONENT_STUBS__?: boolean }).__WALLO_COMPONENT_STUBS__ = true;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -48,7 +49,6 @@ function makeSummary(budgets: Budget[]): BudgetSummary {
 interface ModalHarness {
   doc: Document;
   setBudgets: (next: Budget[]) => Promise<void>;
-  flush: () => Promise<void>;
   unmount: () => Promise<void>;
 }
 
@@ -148,29 +148,18 @@ async function mountEditBudgetsModal(options: {
   }
 
   let root!: Root;
-  const flush = async () => {
-    await act(async () => {
-      for (let i = 0; i < 6; i += 1) {
-        await new Promise((r) => setImmediate(r));
-      }
-    });
-  };
-
   await act(async () => {
     root = createRoot(container as unknown as HTMLElement);
     root.render(React.createElement(QueryClientProvider, { client }, React.createElement(Host)));
   });
-  await flush();
 
   return {
     doc: doc as unknown as Document,
-    flush,
     async setBudgets(next: Budget[]) {
       currentBudgets = next;
       await act(async () => {
         setHostBudgets?.(next);
       });
-      await flush();
     },
     async unmount() {
       await act(async () => {
@@ -183,157 +172,150 @@ async function mountEditBudgetsModal(options: {
   };
 }
 
-it('opens with initial focus on the Close button and restores focus when deleting budgets', async () => {
-  const b1 = makeBudget('b1', 'Alimentación');
-  const b2 = makeBudget('b2', 'Transporte');
-  let remaining = [b1, b2];
+const BUDGETS = [
+  makeBudget('b1', 'Alimentación'),
+  makeBudget('b2', 'Transporte'),
+  makeBudget('b3', 'Ocio'),
+];
 
+/** The modal with deletes that stay unanswered until the test answers them. */
+async function mountWithHeldDeletes() {
+  const deletes: { id: string; answer: (status: number, statusText?: string) => void }[] = [];
   const h = await mountEditBudgetsModal({
-    initialBudgets: remaining,
-    onDeleteRequest: async (id) => {
-      remaining = remaining.filter((b) => b.id !== id);
-      return new Response(null, { status: 204 });
-    },
+    initialBudgets: BUDGETS,
+    onDeleteRequest: (id) =>
+      new Promise<Response>((resolve) => {
+        deletes.push({
+          id,
+          answer: (status, statusText) => resolve(new Response(null, { status, statusText })),
+        });
+      }),
   });
 
+  const button = (label: string) =>
+    h.doc.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
+  const trash = (name: string) => button(`Eliminar presupuesto de ${name}`);
+  const input = (name: string) =>
+    h.doc.querySelector(`input[aria-label="Límite de ${name}"]`) as HTMLInputElement;
+
+  return {
+    ...h,
+    deletes,
+    button,
+    trash,
+    input,
+    /** Click a trash button and wait until the request is on its way. */
+    async remove(name: string) {
+      const target = trash(name);
+      target.focus();
+      await act(async () => {
+        target.click();
+      });
+      await waitFor(() => assert.equal(trash('Ocio').disabled, true, 'delete is pending'));
+    },
+    /** Answer the delete and wait until the modal is usable again. */
+    async answer(status: number, statusText?: string) {
+      await act(async () => {
+        deletes.at(-1)!.answer(status, statusText);
+      });
+      await waitFor(() => assert.equal(trash('Ocio').disabled, false, 'delete has finished'));
+    },
+  };
+}
+
+function assertOnTitle(doc: Document, when: string): void {
+  const active = doc.activeElement as HTMLElement | null;
+  assert.equal(active?.tagName, 'H2', `focus must be on the title ${when}`);
+}
+
+it('opens with initial focus on the Close button (L4)', async () => {
+  const h = await mountWithHeldDeletes();
   try {
-    // L4: Initial focus on open must land on the Close button (same as main), not the heading.
-    const initialActive = h.doc.activeElement as HTMLElement | null;
     assert.equal(
-      initialActive?.getAttribute('aria-label'),
+      (h.doc.activeElement as HTMLElement | null)?.getAttribute('aria-label'),
       'Cerrar',
-      'Initial focus when opening EditBudgetsModal must start on the Close button',
     );
-    const heading = h.doc.querySelector('h2');
-    assert.equal(heading?.hasAttribute('tabindex'), false, 'Heading must not have tabindex on open');
+    assert.equal(h.doc.querySelector('h2')?.hasAttribute('tabindex'), false);
+  } finally {
+    await h.unmount();
+  }
+});
 
-    // 1. Delete first budget -> focus moves to the next row ("Transporte"), not body.
-    const deleteFirst = h.doc.querySelector(
-      'button[aria-label="Eliminar presupuesto de Alimentación"]',
-    ) as HTMLButtonElement;
-    deleteFirst.focus();
+it('never leaves focus on a button that Enter would trigger after a delete (B2)', async () => {
+  const h = await mountWithHeldDeletes();
+  try {
+    await h.remove('Alimentación');
+    assertOnTitle(h.doc, 'while the delete is pending');
+    await h.answer(204);
+    assertOnTitle(h.doc, 'before the list refreshes');
+    await h.setBudgets(BUDGETS.slice(1));
+    assertOnTitle(h.doc, 'after the list refreshes');
+
+    await h.remove('Transporte');
+    await h.answer(204);
+    await h.setBudgets([]);
+    assertOnTitle(h.doc, 'when no rows are left');
+    assert.deepEqual(h.deletes.map((d) => d.id), ['b1', 'b2']);
+  } finally {
+    await h.unmount();
+  }
+});
+
+it('moves focus to the title when the focused field of the deleted row goes away (B2)', async () => {
+  const h = await mountWithHeldDeletes();
+  try {
+    await h.remove('Alimentación');
+    await h.answer(204);
     await act(async () => {
-      deleteFirst.click();
+      h.input('Alimentación').focus();
     });
-    await h.setBudgets(remaining);
-
-    const activeAfterFirst = h.doc.activeElement as HTMLElement | null;
-    assert.notEqual(activeAfterFirst?.tagName, 'BODY', 'Focus must not fall to body after deleting first budget');
-    assert.equal(
-      activeAfterFirst?.getAttribute('aria-label'),
-      'Eliminar presupuesto de Transporte',
-    );
-
-    // 2. Delete the last remaining budget -> focus moves to the modal heading.
-    const deleteLast = h.doc.querySelector(
-      'button[aria-label="Eliminar presupuesto de Transporte"]',
-    ) as HTMLButtonElement;
-    deleteLast.focus();
-    await act(async () => {
-      deleteLast.click();
-    });
-    await h.setBudgets(remaining);
-
-    const activeAfterLast = h.doc.activeElement as HTMLElement | null;
-    assert.notEqual(activeAfterLast?.tagName, 'BODY', 'Focus must not fall to body after deleting last budget');
-    assert.equal(activeAfterLast?.tagName, 'H2');
-    assert.equal(activeAfterLast?.textContent?.trim(), 'Editar Presupuestos');
+    await h.setBudgets(BUDGETS.slice(1));
+    assertOnTitle(h.doc, 'after its row is removed');
   } finally {
     await h.unmount();
   }
 });
 
 it('does not steal focus from another field when a delayed budget list refresh arrives after delete (B1)', async () => {
-  const b1 = makeBudget('b1', 'Alimentación');
-  const b2 = makeBudget('b2', 'Transporte');
-  const b3 = makeBudget('b3', 'Ocio');
-
-  const h = await mountEditBudgetsModal({
-    initialBudgets: [b1, b2, b3],
-    onDeleteRequest: async () => new Response(null, { status: 204 }),
-  });
-
+  const h = await mountWithHeldDeletes();
   try {
-    const deleteFirst = h.doc.querySelector(
-      'button[aria-label="Eliminar presupuesto de Alimentación"]',
-    ) as HTMLButtonElement;
-    deleteFirst.focus();
-
-    // DELETE succeeds, but the refreshed list has not arrived yet (slow network).
+    await h.remove('Alimentación');
+    await h.answer(204);
     await act(async () => {
-      deleteFirst.click();
+      h.input('Transporte').focus();
     });
-    await h.flush();
-
-    // Before the list refreshes, the user focuses the limit input of Transporte to edit it.
-    const transportInput = h.doc.querySelector(
-      'input[aria-label="Límite de Transporte"]',
-    ) as HTMLInputElement;
-    assert.ok(transportInput);
-    await act(async () => {
-      transportInput.focus();
-    });
+    await h.setBudgets(BUDGETS.slice(1));
     assert.equal(
       (h.doc.activeElement as HTMLElement | null)?.getAttribute('aria-label'),
       'Límite de Transporte',
-    );
-
-    // Now the delayed list refresh arrives without b1: focus must stay on Transporte's input!
-    await h.setBudgets([b2, b3]);
-
-    assert.equal(
-      (h.doc.activeElement as HTMLElement | null)?.getAttribute('aria-label'),
-      'Límite de Transporte',
-      'Delayed list refresh after delete must not pull focus away from another field',
     );
   } finally {
     await h.unmount();
   }
 });
 
-it('shows a Spanish role="alert" error inside EditBudgetsModal when deleting a budget fails (L5)', async () => {
-  const b1 = makeBudget('b1', 'Alimentación');
-  const b2 = makeBudget('b2', 'Transporte');
-  let resolveDelete!: (res: Response) => void;
-
-  const h = await mountEditBudgetsModal({
-    initialBudgets: [b1, b2],
-    onDeleteRequest: () =>
-      new Promise<Response>((resolve) => {
-        resolveDelete = resolve;
-      }),
-  });
-
+it('shows a Spanish role="alert" error and stays off the buttons when deleting fails (L5)', async () => {
+  const h = await mountWithHeldDeletes();
   try {
-    const deleteFirst = h.doc.querySelector(
-      'button[aria-label="Eliminar presupuesto de Alimentación"]',
-    ) as HTMLButtonElement;
-    deleteFirst.focus();
-    await act(async () => {
-      deleteFirst.click();
+    await h.remove('Alimentación');
+    await h.answer(500, 'Internal Server Error');
+    await waitFor(() => {
+      const alert = h.doc.querySelector('[role="alert"]');
+      assert.match(alert?.textContent ?? '', /No se pudo eliminar el presupuesto/);
+      assert.ok(alert?.className.includes('text-red-600'), 'the error is red');
     });
-    await h.flush();
-    // Simulate Chromium blurring the focused button while disabled={isPending} is true.
-    assert.equal(deleteFirst.disabled, true);
-    (h.doc.body as HTMLElement).focus();
+    assertOnTitle(h.doc, 'after a failed delete');
 
+    // A failure does not take the user away from where they have gone.
+    await h.remove('Alimentación');
     await act(async () => {
-      resolveDelete(new Response(null, { status: 500, statusText: 'Internal Server Error' }));
+      h.input('Transporte').focus();
     });
-    await h.flush();
-
-    const alert = h.doc.querySelector('[role="alert"]');
-    assert.ok(alert, 'EditBudgetsModal must show role="alert" when delete fails');
-    assert.match(alert.textContent ?? '', /No se pudo eliminar el presupuesto/);
-    assert.ok(alert.className.includes('text-red-600'));
-    assert.notEqual(
-      (h.doc.activeElement as HTMLElement | null)?.tagName,
-      'BODY',
-      'Focus must not remain on body after a failed delete',
-    );
+    await h.answer(500, 'Internal Server Error');
+    await waitFor(() => assert.ok(h.doc.querySelector('[role="alert"]'), 'error is shown'));
     assert.equal(
       (h.doc.activeElement as HTMLElement | null)?.getAttribute('aria-label'),
-      'Eliminar presupuesto de Alimentación',
+      'Límite de Transporte',
     );
   } finally {
     await h.unmount();

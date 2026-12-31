@@ -8,6 +8,7 @@ import { setAmountsHidden } from '@/lib/hidden-amounts';
 import { createQueryClient } from '@/lib/query-client';
 import { endSession, startSession } from '@/lib/session';
 import type { GoalSummary, SavingsGoal } from '@/types/goals';
+import { waitFor } from './browser';
 
 (globalThis as { __WALLO_COMPONENT_STUBS__?: boolean }).__WALLO_COMPONENT_STUBS__ = true;
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -26,7 +27,14 @@ interface GoalsHarness {
   container: HTMLElement;
   requests: RecordedRequest[];
   unmount: () => Promise<void>;
-  flush: () => Promise<void>;
+  /** The open dialog. Fails if there is none. */
+  dialog: () => Element;
+  /** Wait until the element is there and click it. */
+  press: (find: () => Element) => Promise<void>;
+  /** Press something that closes the dialog and wait until it is gone. */
+  dismiss: (find: () => Element) => Promise<void>;
+  /** Wait until every save and delete has been dealt with. */
+  settled: () => Promise<void>;
 }
 
 function makeGoal(overrides: Partial<SavingsGoal> = {}): SavingsGoal {
@@ -156,32 +164,39 @@ async function mountGoalsPage(
   ]);
 
   let root: Root;
-  const flush = async () => {
-    await act(async () => {
-      for (let i = 0; i < 6; i += 1) {
-        await new Promise((r) => setImmediate(r));
-      }
-    });
-  };
-
   await act(async () => {
     root = createRoot(container as unknown as HTMLElement);
     root.render(
       React.createElement(QueryClientProvider, { client }, React.createElement(GoalsPage)),
     );
   });
-  for (let i = 0; i < 20; i += 1) {
-    await flush();
-    if (doc.body.textContent?.includes('Objetivos de ahorro')) break;
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  const dialog = (): Element => {
+    const open = doc.querySelector('dialog[open]');
+    assert.ok(open, 'No dialog is open');
+    return open as unknown as Element;
+  };
+  const press = async (find: () => Element) => {
+    let element!: Element;
+    await waitFor(() => {
+      element = find();
+    });
+    await act(async () => {
+      (element as HTMLElement).click();
+    });
+  };
 
   return {
     window: win,
     document: doc as unknown as Document,
     container: container as unknown as HTMLElement,
     requests,
-    flush,
+    dialog,
+    press,
+    async dismiss(find: () => Element) {
+      await press(find);
+      await waitFor(() => assert.ok(!doc.querySelector('dialog[open]'), 'dialog is still open'));
+    },
+    settled: () => waitFor(() => assert.equal(client.isMutating(), 0)),
     async unmount() {
       await act(async () => {
         root.unmount();
@@ -208,6 +223,12 @@ function setInputValue(win: Window, input: HTMLInputElement, value: string): voi
   input.dispatchEvent(new win.Event('change', { bubbles: true }) as unknown as Event);
 }
 
+function findByLabel(root: ParentNode, label: string): Element {
+  const found = root.querySelector(`[aria-label="${label}"]`);
+  assert.ok(found, `"${label}" not found`);
+  return found;
+}
+
 function submitForm(win: Window, dialog: Element): void {
   const form = dialog.querySelector('form');
   assert.ok(form, 'Expected form inside dialog');
@@ -229,30 +250,18 @@ it('slow save on goal A does not close edit modal of goal B or lose typed text',
 
   try {
     // Open Edit modal for A and submit (stays pending).
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Editar objetivo Viaje A"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-    const dialogA = h.document.querySelector('dialog[open]')!;
+    await h.press(() => findByLabel(h.document, 'Editar objetivo Viaje A'));
+    const dialogA = h.dialog();
     await act(async () => {
       submitForm(h.window, dialogA);
     });
-    await h.flush();
-    assert.ok(pendingPatchA, 'Expected pending PATCH for goal A');
+    await waitFor(() => assert.ok(pendingPatchA, 'Expected pending PATCH for goal A'));
 
     // Close A while PATCH is in flight, then open B and type new text.
-    await act(async () => {
-      findButton(dialogA, 'Cancelar').click();
-    });
-    await h.flush();
-    assert.equal(h.document.querySelector('dialog[open]'), null);
+    await h.dismiss(() => findButton(dialogA, 'Cancelar'));
+    await h.press(() => findByLabel(h.document, 'Editar objetivo Coche B'));
 
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Editar objetivo Coche B"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-
-    const dialogB = h.document.querySelector('dialog[open]')!;
+    const dialogB = h.dialog();
     const nameInputB = dialogB.querySelector('input[type="text"]') as HTMLInputElement;
     assert.equal(nameInputB.value, 'Coche B');
     await act(async () => {
@@ -264,7 +273,7 @@ it('slow save on goal A does not close edit modal of goal B or lose typed text',
     await act(async () => {
       pendingPatchA!.resolve(200, goalA);
     });
-    await h.flush();
+    await h.settled();
 
     const openDialog = h.document.querySelector('dialog[open]');
     assert.ok(openDialog, 'Goal B edit modal must remain open after goal A save completes');
@@ -294,15 +303,9 @@ it('slow create or delete does not close a freshly reopened modal', async () => 
 
   try {
     // New modal: submit, close before response, reopen and type.
-    await act(async () => {
-      findButton(h.document, 'Nuevo objetivo').click();
-    });
-    await h.flush();
-    await act(async () => {
-      findButton(h.document.querySelector('dialog[open]')!, 'Vacaciones').click();
-    });
-    await h.flush();
-    let dialog = h.document.querySelector('dialog[open]')!;
+    await h.press(() => findButton(h.document, 'Nuevo objetivo'));
+    await h.press(() => findButton(h.dialog(), 'Vacaciones'));
+    let dialog = h.dialog();
     const targetInput = dialog.querySelector('input[type="number"]') as HTMLInputElement;
     await act(async () => {
       setInputValue(h.window, targetInput, '1500');
@@ -310,23 +313,13 @@ it('slow create or delete does not close a freshly reopened modal', async () => 
     await act(async () => {
       submitForm(h.window, dialog);
     });
-    await h.flush();
-    assert.ok(pendingPost, 'Expected pending POST');
+    await waitFor(() => assert.ok(pendingPost, 'Expected pending POST'));
 
-    await act(async () => {
-      (dialog.querySelector('button[aria-label="Cerrar"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-
-    await act(async () => {
-      findButton(h.document, 'Nuevo objetivo').click();
-    });
-    await h.flush();
-    await act(async () => {
-      findButton(h.document.querySelector('dialog[open]')!, 'Otro...').click();
-    });
-    await h.flush();
-    dialog = h.document.querySelector('dialog[open]')!;
+    await h.dismiss(() => findByLabel(dialog, 'Cerrar'));
+    await h.press(() => findButton(h.document, 'Nuevo objetivo'));
+    await h.press(() => findButton(h.dialog(), 'Otro...'));
+    await waitFor(() => assert.ok(h.dialog().querySelector('input[type="text"]'), 'no name field'));
+    dialog = h.dialog();
     const nameInput2 = dialog.querySelector('input[type="text"]') as HTMLInputElement;
     await act(async () => {
       setInputValue(h.window, nameInput2, 'Borrador segundo objetivo');
@@ -335,7 +328,7 @@ it('slow create or delete does not close a freshly reopened modal', async () => 
     await act(async () => {
       pendingPost!.resolve(201, makeGoal({ id: 'goal-c', name: 'Vacaciones' }));
     });
-    await h.flush();
+    await h.settled();
 
     const stillOpenNew = h.document.querySelector('dialog[open]');
     assert.ok(stillOpenNew, 'Second new-goal modal must stay open after first POST resolves');
@@ -345,35 +338,19 @@ it('slow create or delete does not close a freshly reopened modal', async () => 
     );
 
     // Close new modal, test delete A -> close -> open delete B -> A resolves -> B stays open.
-    await act(async () => {
-      (stillOpenNew.querySelector('button[aria-label="Cerrar"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
+    await h.dismiss(() => findByLabel(stillOpenNew, 'Cerrar'));
+    await h.press(() => findByLabel(h.document, 'Eliminar objetivo Viaje A'));
+    const deleteDialogA = h.dialog();
+    await h.press(() => findButton(deleteDialogA, 'Eliminar'));
+    await waitFor(() => assert.ok(pendingDeleteA, 'Expected pending DELETE for goal A'));
 
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Eliminar objetivo Viaje A"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-    const deleteDialogA = h.document.querySelector('dialog[open]')!;
-    await act(async () => {
-      findButton(deleteDialogA, 'Eliminar').click();
-    });
-    await h.flush();
-    assert.ok(pendingDeleteA, 'Expected pending DELETE for goal A');
-
-    await act(async () => {
-      findButton(deleteDialogA, 'Cancelar').click();
-    });
-    await h.flush();
-
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Eliminar objetivo Coche B"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
+    await h.dismiss(() => findButton(deleteDialogA, 'Cancelar'));
+    await h.press(() => findByLabel(h.document, 'Eliminar objetivo Coche B'));
+    await waitFor(() => h.dialog());
     await act(async () => {
       pendingDeleteA!.resolve(204);
     });
-    await h.flush();
+    await h.settled();
 
     const deleteDialogB = h.document.querySelector('dialog[open]');
     assert.ok(deleteDialogB, 'Delete dialog for goal B must stay open after goal A delete finishes');
@@ -394,16 +371,10 @@ it('two near-simultaneous submits on NewGoalModal send only one POST', async () 
   });
 
   try {
-    await act(async () => {
-      findButton(h.document, 'Nuevo objetivo').click();
-    });
-    await h.flush();
-    await act(async () => {
-      findButton(h.document.querySelector('dialog[open]')!, 'Vacaciones').click();
-    });
-    await h.flush();
+    await h.press(() => findButton(h.document, 'Nuevo objetivo'));
+    await h.press(() => findButton(h.dialog(), 'Vacaciones'));
 
-    const dialog = h.document.querySelector('dialog[open]')!;
+    const dialog = h.dialog();
     const targetInput = dialog.querySelector('input[type="number"]') as HTMLInputElement;
     await act(async () => {
       setInputValue(h.window, targetInput, '2000');
@@ -414,7 +385,7 @@ it('two near-simultaneous submits on NewGoalModal send only one POST', async () 
       submitForm(h.window, dialog);
       submitForm(h.window, dialog);
     });
-    await h.flush();
+    await waitFor(() => assert.ok(posts.length > 0, 'Expected a POST'));
 
     assert.equal(posts.length, 1, 'Double submit must only send one POST /goals/');
 
@@ -422,12 +393,12 @@ it('two near-simultaneous submits on NewGoalModal send only one POST', async () 
     await act(async () => {
       posts[0].resolve(500, undefined, 'Internal Server Error');
     });
-    await h.flush();
+    await waitFor(() => assert.ok(dialog.querySelector('[role="alert"]'), 'no error yet'));
 
     await act(async () => {
       submitForm(h.window, dialog);
     });
-    await h.flush();
+    await waitFor(() => assert.ok(posts.length > 1, 'Expected the retry'));
     assert.equal(posts.length, 2, 'Retry after failed POST must be allowed');
   } finally {
     await h.unmount();
@@ -451,15 +422,10 @@ it('shows Spanish role="alert" error inside create, edit, and delete modals on f
 
   try {
     // 1. Create failure
-    await act(async () => {
-      findButton(h.document, 'Nuevo objetivo').click();
-    });
-    await h.flush();
-    await act(async () => {
-      findButton(h.document.querySelector('dialog[open]')!, 'Vacaciones').click();
-    });
-    await h.flush();
-    let dialog = h.document.querySelector('dialog[open]')!;
+    await h.press(() => findButton(h.document, 'Nuevo objetivo'));
+    await h.press(() => findButton(h.dialog(), 'Vacaciones'));
+    await waitFor(() => assert.ok(h.dialog().querySelector('input[type="text"]'), 'no name field'));
+    let dialog = h.dialog();
     const nameInput = dialog.querySelector('input[type="text"]') as HTMLInputElement;
     const targetInput = dialog.querySelector('input[type="number"]') as HTMLInputElement;
     await act(async () => {
@@ -469,27 +435,21 @@ it('shows Spanish role="alert" error inside create, edit, and delete modals on f
     await act(async () => {
       submitForm(h.window, dialog);
     });
-    await h.flush();
+    await waitFor(() => assert.ok(h.dialog().querySelector('[role="alert"]'), 'no error yet'));
 
-    dialog = h.document.querySelector('dialog[open]')!;
-    assert.ok(dialog, 'Create modal must stay open on error');
+    dialog = h.dialog();
     assert.equal((dialog.querySelector('input[type="text"]') as HTMLInputElement).value, 'Japón 2027');
     const createAlert = dialog.querySelector('[role="alert"]');
     assert.ok(createAlert, 'Create modal must render role="alert" on error');
     assert.match(createAlert.textContent ?? '', /No se pudo crear el objetivo/);
     assert.ok(createAlert.className.includes('text-red-600'));
 
-    await act(async () => {
-      (dialog.querySelector('button[aria-label="Cerrar"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
+    await h.dismiss(() => findByLabel(dialog, 'Cerrar'));
 
     // 2. Edit failure
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Editar objetivo Viaje A"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-    dialog = h.document.querySelector('dialog[open]')!;
+    await h.press(() => findByLabel(h.document, 'Editar objetivo Viaje A'));
+    await waitFor(() => h.dialog());
+    dialog = h.dialog();
     const editName = dialog.querySelector('input[type="text"]') as HTMLInputElement;
     await act(async () => {
       setInputValue(h.window, editName, 'Viaje A editado');
@@ -497,34 +457,23 @@ it('shows Spanish role="alert" error inside create, edit, and delete modals on f
     await act(async () => {
       submitForm(h.window, dialog);
     });
-    await h.flush();
+    await waitFor(() => assert.ok(h.dialog().querySelector('[role="alert"]'), 'no error yet'));
 
-    dialog = h.document.querySelector('dialog[open]')!;
-    assert.ok(dialog, 'Edit modal must stay open on error');
+    dialog = h.dialog();
     assert.equal((dialog.querySelector('input[type="text"]') as HTMLInputElement).value, 'Viaje A editado');
     const editAlert = dialog.querySelector('[role="alert"]');
     assert.ok(editAlert, 'Edit modal must render role="alert" on error');
     assert.match(editAlert.textContent ?? '', /No se pudieron guardar los cambios/);
     assert.ok(editAlert.className.includes('text-red-600'));
 
-    await act(async () => {
-      findButton(dialog, 'Cancelar').click();
-    });
-    await h.flush();
+    await h.dismiss(() => findButton(dialog, 'Cancelar'));
 
     // 3. Delete failure
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Eliminar objetivo Viaje A"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-    dialog = h.document.querySelector('dialog[open]')!;
-    await act(async () => {
-      findButton(dialog, 'Eliminar').click();
-    });
-    await h.flush();
+    await h.press(() => findByLabel(h.document, 'Eliminar objetivo Viaje A'));
+    await h.press(() => findButton(h.dialog(), 'Eliminar'));
+    await waitFor(() => assert.ok(h.dialog().querySelector('[role="alert"]'), 'no error yet'));
 
-    dialog = h.document.querySelector('dialog[open]')!;
-    assert.ok(dialog, 'Delete dialog must stay open on error');
+    dialog = h.dialog();
     const deleteAlert = dialog.querySelector('[role="alert"]');
     assert.ok(deleteAlert, 'Delete dialog must render role="alert" on error');
     assert.match(deleteAlert.textContent ?? '', /No se pudo eliminar el objetivo/);
@@ -552,16 +501,10 @@ it('strips the Pydantic "Value error," prefix from 422 validation errors on goal
   });
 
   try {
-    await act(async () => {
-      findButton(h.document, 'Nuevo objetivo').click();
-    });
-    await h.flush();
-    await act(async () => {
-      findButton(h.document.querySelector('dialog[open]')!, 'Vacaciones').click();
-    });
-    await h.flush();
+    await h.press(() => findButton(h.document, 'Nuevo objetivo'));
+    await h.press(() => findButton(h.dialog(), 'Vacaciones'));
 
-    const dialog = h.document.querySelector('dialog[open]')!;
+    const dialog = h.dialog();
     const targetInput = dialog.querySelector('input[type="number"]') as HTMLInputElement;
     await act(async () => {
       setInputValue(h.window, targetInput, '99999999999');
@@ -569,11 +512,12 @@ it('strips the Pydantic "Value error," prefix from 422 validation errors on goal
     await act(async () => {
       submitForm(h.window, dialog);
     });
-    await h.flush();
-
-    const alert = h.document.querySelector('dialog[open] [role="alert"]');
-    assert.ok(alert, 'Create modal must render role="alert" on 422 error');
-    assert.equal(alert.textContent, 'El importe está fuera del rango admitido.');
+    await waitFor(() =>
+      assert.equal(
+        dialog.querySelector('[role="alert"]')?.textContent,
+        'El importe está fuera del rango admitido.',
+      ),
+    );
   } finally {
     await h.unmount();
   }
@@ -596,64 +540,56 @@ it('two near-simultaneous submits on EditGoalModal and DeleteGoalDialog send onl
 
   try {
     // 1. Edit double submit
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Editar objetivo Viaje A"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-    let dialog = h.document.querySelector('dialog[open]')!;
+    await h.press(() => findByLabel(h.document, 'Editar objetivo Viaje A'));
+    let dialog = h.dialog();
     await act(async () => {
       submitForm(h.window, dialog);
       submitForm(h.window, dialog);
     });
-    await h.flush();
+    await waitFor(() => assert.ok(patches.length > 0, 'Expected a PATCH'));
     assert.equal(patches.length, 1, 'Double submit on EditGoalModal must only send one PATCH');
 
     // Retry after failed PATCH must work
     await act(async () => {
       patches[0].resolve(500, undefined, 'Internal Server Error');
     });
-    await h.flush();
+    await waitFor(() => assert.ok(dialog.querySelector('[role="alert"]'), 'no error yet'));
     await act(async () => {
       submitForm(h.window, dialog);
     });
-    await h.flush();
+    await waitFor(() => assert.ok(patches.length > 1, 'Expected the retry'));
     assert.equal(patches.length, 2, 'Retry after failed PATCH must be allowed');
 
     await act(async () => {
       patches[1].resolve(200, goalA);
     });
-    await h.flush();
-    assert.equal(Boolean(h.document.querySelector('dialog[open]')), false);
+    await waitFor(() => assert.ok(!h.document.querySelector('dialog[open]'), 'dialog is still open'));
 
     // 2. Delete double click
-    await act(async () => {
-      (h.document.querySelector('button[aria-label="Eliminar objetivo Viaje A"]') as HTMLButtonElement).click();
-    });
-    await h.flush();
-    dialog = h.document.querySelector('dialog[open]')!;
+    await h.press(() => findByLabel(h.document, 'Eliminar objetivo Viaje A'));
+    await waitFor(() => h.dialog());
+    dialog = h.dialog();
     const confirmDelete = findButton(dialog, 'Eliminar');
     await act(async () => {
       confirmDelete.click();
       confirmDelete.click();
     });
-    await h.flush();
+    await waitFor(() => assert.ok(deletes.length > 0, 'Expected a DELETE'));
     assert.equal(deletes.length, 1, 'Double click on DeleteGoalDialog must only send one DELETE');
 
     // Retry after failed DELETE must work
     await act(async () => {
       deletes[0].resolve(500, undefined, 'Internal Server Error');
     });
-    await h.flush();
-    await act(async () => {
-      findButton(h.document.querySelector('dialog[open]')!, 'Eliminar').click();
-    });
-    await h.flush();
+    await waitFor(() => assert.ok(dialog.querySelector('[role="alert"]'), 'no error yet'));
+    await h.press(() => findButton(h.dialog(), 'Eliminar'));
+    await waitFor(() => assert.ok(deletes.length > 1, 'Expected the retry'));
     assert.equal(deletes.length, 2, 'Retry after failed DELETE must be allowed');
 
     await act(async () => {
       deletes[1].resolve(204);
     });
-    await h.flush();
+    await h.settled();
   } finally {
     await h.unmount();
   }
