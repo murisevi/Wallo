@@ -14,10 +14,11 @@ import io
 import json
 import os
 import re
+import secrets
+import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
 from contextlib import contextmanager
@@ -33,7 +34,17 @@ class Interrupted(BaseException):
     """Unlike InterruptedError, this isn't retried by pipe polling."""
 
 
+SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
+
+
+def ignore_signals():
+    for sig in SIGNALS:
+        signal.signal(sig, signal.SIG_IGN)
+
+
 def interrupt(*_):
+    # Only the first one interrupts. A second one must not cut the cleanup short.
+    ignore_signals()
     raise Interrupted
 
 
@@ -126,17 +137,24 @@ def extract(path):
 
 
 def convert(source, digest):
-    with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="wallo-xls-") as folder:
-        root = Path(folder)
+    root = Path(f"/dev/shm/wallo-xls-{secrets.token_hex(8)}")
+    try:
+        root.mkdir(mode=0o700)
         xls = root / "statement.xls"
         xls.write_bytes(source.read_bytes())
         if hashlib.sha256(xls.read_bytes()).hexdigest() != digest:
             raise ValueError
         run(["unshare", "-rn", "soffice", "-env:UserInstallation=" + (root / "profile").as_uri(),
-             "--headless", "--convert-to", "fods", "--outdir", folder, str(xls)],
-            env={"PATH": os.environ["PATH"], "HOME": folder, "TMPDIR": folder},
-            cwd=folder, stdout=subprocess.DEVNULL)
+             "--headless", "--convert-to", "fods", "--outdir", str(root), str(xls)],
+            env={"PATH": os.environ["PATH"], "HOME": str(root), "TMPDIR": str(root)},
+            cwd=root, stdout=subprocess.DEVNULL)
         return extract(root / "statement.fods")
+    finally:
+        # A signal can interrupt the first pass, but then the second one ignores them.
+        try:
+            shutil.rmtree(root, ignore_errors=True)
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
 
 
 def same_file(report, destination):
@@ -196,10 +214,12 @@ def main():
         response = run(["docker", "exec", "-i", container, "python", "-m",
                         "app.banking.recovery", action, "--sha256", digest, *options],
                        data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        # The answer is here: publish it whole.
+        ignore_signals()
         save(json.loads(response), report, destination)
 
 
-for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+for sig in SIGNALS:
     signal.signal(sig, interrupt)
 try:
     main()

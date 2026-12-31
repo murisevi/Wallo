@@ -15,6 +15,7 @@ from pathlib import Path
 from Backend.app.banking.statement import StatementError, read_statement
 
 SCRIPT = Path(__file__).with_name("santander.sh").resolve()
+SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 PRIVATE = "Secreto, inventado"
 HEADERS = ["Fecha operación", "Fecha valor", "Concepto", "Importe", "Saldo"]
 VALUES = ["05/02/2034", "06/02/2034", PRIVATE, "-5,10", "15,80"]
@@ -270,9 +271,47 @@ exec sleep 30
             self.assertTrue((self.root / "profile").exists())
             self.assertFalse((self.root / "received").exists())
 
+    def test_repeated_signals_never_cut_the_cleanup_short(self):
+        # A big profile makes the cleanup long enough for the next signals.
+        self.program(
+            "soffice",
+            """echo "$HOME" >"$(dirname "$0")/profile"
+mkdir big && cd big && seq 15000 | xargs touch
+touch "$(dirname "$0")/ready"
+exec sleep 20
+""",
+        )
+        for sig in (signal.SIGINT, signal.SIGQUIT):
+            with self.start() as process:
+                self.wait_for("ready")
+                while process.poll() is None:
+                    process.send_signal(sig)
+                    time.sleep(0.005)
+                self.check_exit(process, 130)
+            (self.root / "ready").unlink()
+
+    def test_signal_during_the_normal_cleanup(self):
+        self.program(
+            "soffice",
+            """mkdir big && cd big
+echo "$HOME" >"$(dirname "$0")/profile"
+seq 15000 | xargs touch
+cp ../statement.xls ../statement.fods
+""",
+        )
+        self.program("docker", "cat >/dev/null\nexec sleep 20\n")
+        with self.start() as process:
+            self.wait_for("profile")
+            big = Path((self.root / "profile").read_text().strip()) / "big"
+            most = 0
+            while (now := len(os.listdir(big))) >= most:
+                most = now
+            process.send_signal(signal.SIGINT)
+            self.check_exit(process, 130)
+
     def test_interrupt_while_waiting_for_report(self):
         self.program("docker", "cat >/dev/null\ntouch ready\nexec sleep 20\n")
-        for sig in (signal.SIGINT, signal.SIGHUP, signal.SIGTERM):
+        for sig in SIGNALS:
             before = set(self.root.iterdir())
             ready = self.root / "ready"
             with self.start() as process:
