@@ -124,6 +124,32 @@ def test_booked_first_pending_only_kept_hidden_if_it_is_a_copy():
         match([row()], [booked, replace(pending, description="Otra")], booked=1)
 
 
+@pytest.mark.parametrize(
+    "fields", [{}, {"account_id": SECOND, "entry_reference": "bank"}]
+)
+def test_manual_correction_of_a_pending_copy_is_never_lost(fields):
+    pending = payment(
+        status="PDNG",
+        entry_reference=fields.get("entry_reference"),
+        is_manually_corrected=True,
+        category_id=UUID(int=77),
+    )
+    booked = payment(2, category_id=UUID(int=78), **fields)
+    corrected = replace(booked, is_manually_corrected=True)
+    # The same category without a manual decision could still change later.
+    same = replace(booked, category_id=pending.category_id)
+    for kept in (booked, corrected, same):
+        with pytest.raises(StatementError, match="corrección"):
+            match([row()], [pending, kept], booked=1)
+    agreed = replace(corrected, category_id=pending.category_id)
+    result = match([row()], [pending, agreed], booked=1)
+    assert result.hidden == (Hidden(pending, "pending_copy", agreed),)
+    uncorrected = replace(pending, is_manually_corrected=False)
+    assert match([row()], [uncorrected, corrected], booked=1).recover == (
+        Pair(row(), corrected),
+    )
+
+
 @pytest.mark.parametrize("status", ["BOOK", "PDNG"])
 def test_missing_hidden_payment_stops(status):
     with pytest.raises(StatementError, match="inequívoca"):

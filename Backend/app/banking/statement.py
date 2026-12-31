@@ -319,7 +319,12 @@ def _assign(
                 pending[text] -= 1
             paired.append(Pair(available[text].pop(), m))
         elif not visible and not m.booked and len(confirmed[text]) == 1:
-            copies.append(Hidden(m, "pending_copy", confirmed[text][0]))
+            kept = confirmed[text][0]
+            if m.is_manually_corrected and (
+                not kept.is_manually_corrected or m.category_id != kept.category_id
+            ):
+                raise StatementError("Un pendiente oculto tiene otra corrección.")
+            copies.append(Hidden(m, "pending_copy", kept))
         else:
             raise StatementError("No hay fila inequívoca para un movimiento.")
     used = {p.row.number for p in paired}
