@@ -50,6 +50,9 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
     - ``is_unassigned``: a refund that nobody knows what it gives back. It is not the
       same as giving back a charge without a category.
     - ``is_pending``: the bank has not confirmed it yet.
+    - ``gives_back``: it is a refund by its link, or because the user said so without
+      choosing a category. If not, a refund is one for its own category.
+    - ``link`` and ``charge_id``: those of its row in ``refunds``, if it has one.
     """
     amount = Transaction.amount
     # Old rows may have it written in another way.
@@ -110,6 +113,7 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
             charge.category_id.label("charge_category_id"),
             gives_back.label("gives_back"),
             Refund.charge_id,
+            Refund.status.label("link"),
             kind.label("kind"),
             (state != "BOOK").label("is_pending"),
         )
@@ -147,4 +151,7 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
             counted.c.charge_id.is_(None),
         ).label("is_unassigned"),
         counted.c.is_pending,
+        counted.c.gives_back,
+        counted.c.link,
+        counted.c.charge_id,
     ).subquery("accounted")

@@ -17,6 +17,7 @@ from sqlalchemy import and_, func, or_, select, tuple_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.accounting import classify
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category, CategoryCorrection
 from app.categories.service import (
@@ -34,6 +35,7 @@ from app.recurring_charges.models import (
     RecurringOccurrence,
 )
 from app.refunds.models import Refund
+from app.refunds.service import Standing, load_standings
 from app.transactions.models import Transaction
 from app.transactions.reconciliation import (
     Answer,
@@ -88,10 +90,13 @@ def _transaction_response(
     suggested_category: Category | None = None,
     transfer: TransferResponse | None = None,
     recurring_link: Sequence[Any] | None = None,
+    standing: Standing | None = None,
 ) -> TransactionResponse:
     """Build a response with confirmed and suggested category details."""
     resp = TransactionResponse.model_validate(txn)
     resp.transfer = transfer
+    if standing is not None:
+        resp.is_cancelled, resp.refund = standing
     if recurring_link is not None:
         (
             resp.recurring_charge_id,
@@ -449,12 +454,20 @@ async def get_transactions(
     if category_id == "transfers":
         filters.append(is_transfer())
     elif category_id is not None:
-        # As in the reports, which link here: a transfer is in no category.
-        filters.append(~is_transfer())
-        if category_id == "uncategorized":
-            filters.append(Transaction.category_id.is_(None))
-        else:
-            filters.append(Transaction.category_id == uuid.UUID(category_id))
+        # As in the reports, which link here: what does not count is in no category, and
+        # a refund is in the one of its charge.
+        counted = classify(uid, *filters)
+        effective = counted.c.category_id
+        filters.append(
+            Transaction.id.in_(
+                select(counted.c.id).where(
+                    counted.c.kind.not_in(("transfer", "returned", "cancelled")),
+                    and_(effective.is_(None), ~counted.c.is_unassigned)
+                    if category_id == "uncategorized"
+                    else effective == uuid.UUID(category_id),
+                )
+            )
+        )
 
     # Exclude transactions from disconnected bank connections
     disconnected_filter = BankConnection.status != "disconnected"
@@ -516,7 +529,9 @@ async def get_transactions(
         .limit(page_size)
     )
     rows = (await db.execute(stmt)).all()
-    transfers = await load_transfers(db, uid, [txn.id for txn, *_ in rows])
+    ids = [txn.id for txn, *_ in rows]
+    transfers = await load_transfers(db, uid, ids)
+    standings = await load_standings(db, uid, ids)
 
     items: list[TransactionResponse] = []
     for (
@@ -536,6 +551,7 @@ async def get_transactions(
                 suggested_category=suggested_category_obj,
                 transfer=transfers.get(txn.id),
                 recurring_link=recurring_link,
+                standing=standings.get(txn.id),
             )
         )
 
@@ -643,6 +659,7 @@ async def update_transaction_category(
     iban, amount_eur, *recurring_link = (await db.execute(extra_stmt)).one()
 
     transfers = await load_transfers(db, user_id, [txn.id])
+    standings = await load_standings(db, user_id, [txn.id])
 
     return _transaction_response(
         txn,
@@ -651,4 +668,5 @@ async def update_transaction_category(
         category,
         transfer=transfers.get(txn.id),
         recurring_link=recurring_link,
+        standing=standings.get(txn.id),
     )

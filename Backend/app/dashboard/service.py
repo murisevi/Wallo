@@ -30,6 +30,7 @@ from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
 from app.recurring_charges.service import (
     get_upcoming_feed as get_upcoming_recurring_feed,
 )
+from app.refunds.service import Standing, load_standings
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionResponse
 from app.transactions.service import AMOUNT_EUR
@@ -42,8 +43,9 @@ _CACHE_TTL = 120  # seconds (2 min)
 # Increase it when the entries change their content or what they may show. The ones of
 # another version are computed again instead of served until they expire: before v1 they
 # had whole account numbers; v2 added Revolut savings balances; v3 adds recurring v2
-# upcoming summary fields and transaction recurring links.
-_CACHE_VERSION = 4
+# upcoming summary fields and transaction recurring links; v5 tells which movements are
+# refunds or were cancelled.
+_CACHE_VERSION = 5
 _CACHE_PREFIX = f'{{"cache_version":{_CACHE_VERSION},'
 SuggestedCategory = aliased(Category)
 
@@ -206,9 +208,9 @@ class DashboardService:
             .limit(5)
         )
         txn_rows = (await self._db.execute(txn_stmt)).all()
-        transfers = await load_transfers(
-            self._db, user_id, [txn.id for txn, *_ in txn_rows]
-        )
+        ids = [txn.id for txn, *_ in txn_rows]
+        transfers = await load_transfers(self._db, user_id, ids)
+        standings = await load_standings(self._db, user_id, ids)
 
         recent: list[TransactionResponse] = []
         for (
@@ -225,6 +227,7 @@ class DashboardService:
             resp.account_iban = mask_iban(iban)
             resp.amount_eur = amount_eur
             resp.transfer = transfers.get(txn.id)
+            resp.is_cancelled, resp.refund = standings.get(txn.id, Standing())
             resp.recurring_charge_id = rec_id
             resp.recurring_display_name = rec_name
             resp.recurring_status = rec_status

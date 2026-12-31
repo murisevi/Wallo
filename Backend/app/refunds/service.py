@@ -1,16 +1,21 @@
 """Refunds domain service — links each refund with the charge that it gives back."""
 
 import uuid
-from typing import Any
+from collections.abc import Collection
+from typing import Any, NamedTuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import case, delete, select
+from sqlalchemy import case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from app.accounting import classify
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category, is_refunds, is_special
+from app.categories.schemas import CategoryResponse
 from app.refunds.matching import Movement, Result, find_refunds
 from app.refunds.models import Refund
+from app.refunds.schemas import RefundHalf, RefundResponse
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer, lock_transfers
 
@@ -136,3 +141,84 @@ async def _lock_income(
         )
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Movimiento no encontrado.")
+
+
+# ── What is shown ─────────────────────────────────────────────────────────────
+
+
+class Standing(NamedTuple):
+    """Why a movement may not count as what it seems."""
+
+    is_cancelled: bool = False
+    refund: RefundResponse | None = None
+
+
+async def load_standings(
+    db: AsyncSession, user_id: uuid.UUID, transaction_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, Standing]:
+    """The standing of each movement that has one, in a single query.
+
+    It reads the kind that the figures use, and not only the link: they may differ until
+    the next sync.
+    """
+    if not transaction_ids:
+        return {}
+    counted = classify(user_id, Transaction.id.in_(transaction_ids))
+    # A charge knows about its refund only if it was sent back.
+    sent_back, other = aliased(Refund), aliased(Transaction)
+    columns: list[Any] = [
+        counted.c.id,
+        counted.c.kind,
+        counted.c.gives_back,
+        counted.c.is_unassigned,
+        sent_back.refund_id,
+        Category,
+        other.id,
+        other.amount,
+        other.currency,
+        other.date,
+    ]
+    rows = await db.execute(
+        select(*columns)
+        .select_from(counted)
+        .outerjoin(
+            sent_back,
+            (sent_back.charge_id == counted.c.id) & (sent_back.status == "returned"),
+        )
+        .outerjoin(
+            other,
+            other.id == func.coalesce(sent_back.refund_id, counted.c.charge_id),
+        )
+        .outerjoin(Category, Category.id == counted.c.category_id)
+        .where(
+            counted.c.kind.in_(("cancelled", "returned", "refund"))
+            | ((counted.c.kind == "income") & (counted.c.link == "rejected"))
+        )
+    )
+    found = {}
+    for id_, kind, gives_back, unassigned, refund_id, category, *half in rows:
+        if kind == "cancelled":
+            found[id_] = Standing(is_cancelled=True)
+            continue
+        # In the category of an expense, its charge says nothing about where it counts.
+        is_linked = kind == "returned" or (kind == "refund" and gives_back)
+        found[id_] = Standing(
+            refund=RefundResponse(
+                kind="rejected" if kind == "income" else kind,
+                refund_id=refund_id or id_,
+                can_reject=is_linked,
+                category=CategoryResponse.model_validate(category)
+                if category and kind == "refund"
+                else None,
+                is_unassigned=unassigned,
+                other=RefundHalf(
+                    transaction_id=half[0],
+                    amount=half[1],
+                    currency=half[2],
+                    date=half[3],
+                )
+                if is_linked and half[0]
+                else None,
+            )
+        )
+    return found

@@ -6,6 +6,7 @@ Every name and amount is made up.
 import csv
 import random
 import uuid
+from calendar import monthrange
 from collections import defaultdict
 from collections.abc import AsyncGenerator
 from datetime import date, timedelta
@@ -27,6 +28,7 @@ from app.refunds.service import match_refunds, reject_refund, restore_refund
 from app.reports import service as reports
 from app.reports.schemas import PeriodEnum, ReportsOverviewResponse
 from app.transactions.models import Transaction
+from app.transactions.service import get_transactions
 from app.transfers.models import Transfer
 from tests.conftest import engine_test
 from tests.refunds.factories import DAY, movement
@@ -676,4 +678,30 @@ async def test_every_figure_agrees(
     await db.flush()
 
     for month in (date(2025, 10, 1), NOVEMBER, DECEMBER):
-        await month_of(db, account.user_id, month)
+        report = await month_of(db, account.user_id, month)
+        await check_the_list(db, account.user_id, month, report)
+
+
+async def check_the_list(
+    db: AsyncSession, user_id: uuid.UUID, month: date, report: ReportsOverviewResponse
+) -> None:
+    """Each category of the report links to its movements, which add up to the same."""
+    net: dict[uuid.UUID | None, Decimal] = defaultdict(Decimal)
+    for category in report.income.categories:
+        net[category.category_id] += category.amount
+    for category in report.spending.categories:
+        net[category.category_id] -= category.amount
+
+    for category_id, amount in net.items():
+        listed = await get_transactions(
+            db,
+            user_id,
+            page_size=100,
+            date_from=month,
+            date_to=month + timedelta(days=monthrange(month.year, month.month)[1] - 1),
+            category_id=str(category_id or "uncategorized"),
+        )
+        assert listed.total == len(listed.transactions)
+        assert sum(row.amount_eur or 0 for row in listed.transactions) == amount
+        marks = [row.refund.kind for row in listed.transactions if row.refund]
+        assert "returned" not in marks
