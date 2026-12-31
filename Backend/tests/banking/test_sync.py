@@ -320,6 +320,44 @@ async def test_automatic_endpoints(
     assert (await client.post(url)).status_code == 401
 
 
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_list_of_banks_says_that_a_sync_is_running(
+    client: AsyncClient, db: AsyncSession, bank: Any, fails: bool
+) -> None:
+    connection = await make_connection(db)
+    other = await make_connection(db)
+    headers = {}
+    for user_id in (connection.user_id, other.user_id):
+        token, _ = await create_user_session(db, user_id, label="test")
+        headers[user_id] = {"Authorization": f"Bearer {token}"}
+    await db.commit()
+
+    async def is_syncing(user_id: uuid.UUID) -> bool:
+        url = "/api/v1/banking/connections"
+        (row,) = (await client.get(url, headers=headers[user_id])).json()
+        return row["is_syncing"]
+
+    seen = []
+
+    async def look(*_: Any, **__: Any) -> Any:
+        seen.append(await is_syncing(connection.user_id))
+        seen.append(await is_syncing(other.user_id))
+        raise RuntimeError
+
+    assert not await is_syncing(connection.user_id)
+    if fails:  # Not only the bank: the whole sync
+        with (
+            patch.object(sync.BankingService, "sync_all", look),
+            pytest.raises(RuntimeError),
+        ):
+            await sync_user(db, bank, connection.user_id, Trigger.USER)
+    else:
+        bank.get_all_transactions.side_effect = look
+        await sync_user(db, bank, connection.user_id, Trigger.USER)
+    assert seen == [True, False]
+    assert not await is_syncing(connection.user_id)
+
+
 async def test_two_servers_do_not_exceed_the_limit(bank: Any) -> None:
     """Run on a migrated PostgreSQL test DB. SQLite ignores SELECT FOR UPDATE."""
     url = os.getenv("WALLO_TEST_POSTGRES_URL")

@@ -70,6 +70,12 @@ def _is_attended(trigger: Trigger) -> bool:
 _locks: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
 
 
+def is_syncing(user_id: uuid.UUID) -> bool:
+    """Whether a sync of the user is running. In memory: there is only one server."""
+    lock = _locks.get(user_id)
+    return lock is not None and lock.locked()
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 

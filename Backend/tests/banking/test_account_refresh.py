@@ -20,7 +20,8 @@ from app.banking import service as banking
 from app.banking.client import EnableBankingClient
 from app.banking.exceptions import EnableBankingAPIError
 from app.banking.models import BankAccount, BankConnection
-from app.banking.service import BankingService
+from app.banking.service import BankingService, as_aware
+from app.banking.sync import Trigger, sync_user
 from app.recurring_charges import service as recurring
 from app.transactions.models import Transaction
 from tests.conftest import engine_test
@@ -368,3 +369,89 @@ async def test_connections_are_listed_in_one_query(db: AsyncSession, bank: Any) 
     assert last_synced is not None
     assert last_synced.replace(tzinfo=timezone.utc) == synced
     assert by_name["Empty"].last_synced_at is None
+
+
+async def last_success(db: AsyncSession, user_id: uuid.UUID) -> datetime | None:
+    (connection,) = await BankingService(db).get_connections(user_id)
+    return connection.last_success_at and as_aware(connection.last_success_at)
+
+
+async def test_a_new_balance_with_old_movements_is_not_a_full_update(
+    db: AsyncSession, bank: Any
+) -> None:
+    user_id, [uid] = await make_user(db, 1)
+    assert await last_success(db, user_id) is None
+    await sync_user(db, bank, user_id, Trigger.USER)
+    before = await last_success(db, user_id)
+    synced = (await accounts_by_uid(db))[uid].last_synced_at
+    assert before is not None and synced is not None
+
+    bank.get_all_transactions.side_effect = TimeoutError
+    await sync_user(db, bank, user_id, Trigger.USER)
+
+    again = (await accounts_by_uid(db))[uid].last_synced_at
+    assert again is not None and again > synced
+    # The one of the last time that worked is kept.
+    assert await last_success(db, user_id) == before
+
+
+async def test_a_bank_without_new_movements_is_up_to_date(
+    db: AsyncSession, bank: Any
+) -> None:
+    user_id, _ = await make_user(db, 1)
+    bank.get_all_transactions.side_effect = None
+    bank.get_all_transactions.return_value = []
+    await sync_user(db, bank, user_id, Trigger.USER)
+    assert await last_success(db, user_id) is not None
+
+
+@pytest.mark.parametrize("balances", [[], [{"balance_type": "ITAV", "amount": None}]])
+@pytest.mark.parametrize("had_balance", [True, False])
+async def test_an_unusable_balance_only_matters_if_there_was_one(
+    db: AsyncSession, bank: Any, balances: list[Any], had_balance: bool
+) -> None:
+    user_id, [uid] = await make_user(db, 1)
+    if had_balance:
+        # A balance of zero is a balance too.
+        (await accounts_by_uid(db))[uid].balance_amount = Decimal("0.00")
+        await db.commit()
+    bank.get_account_balances.return_value = balances
+
+    await sync_user(db, bank, user_id, Trigger.USER)
+
+    (connection,) = await BankingService(db).get_connections(user_id)
+    assert connection.sync_error == ("failed" if had_balance else None)
+    assert (connection.last_success_at is None) == had_balance
+    assert await stored_references(db) == {uid}  # The movements are kept
+    stored = (await accounts_by_uid(db))[uid]
+    assert stored.balance_amount == (Decimal("0.00") if had_balance else None)
+    assert stored.last_synced_at is None
+
+
+async def test_one_failing_account_keeps_its_bank_from_being_up_to_date(
+    db: AsyncSession, bank: Any
+) -> None:
+    user_id, [_, broken] = await make_user(db, 2)
+    other = BankConnection(
+        user_id=user_id, bank_name="Other", bank_country="ES", status="active"
+    )
+    db.add(other)
+    await db.flush()
+    db.add(
+        BankAccount(
+            user_id=user_id, connection_id=other.id, external_uid="z", currency="EUR"
+        )
+    )
+    await db.commit()
+
+    async def get_movements(uid: str, **_: Any) -> Any:
+        if uid == broken:
+            raise TimeoutError
+        return [movement(uid)]
+
+    bank.get_all_transactions.side_effect = get_movements
+    await sync_user(db, bank, user_id, Trigger.USER)
+
+    connections = await BankingService(db).get_connections(user_id)
+    updated = {c.bank_name: c.last_success_at is not None for c in connections}
+    assert updated == {"B": False, "Other": True}

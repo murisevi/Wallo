@@ -105,7 +105,12 @@ class BankConnectionResponse(BaseModel):
     bank_logo: str | None
     status: str
     accounts_count: int = 0
+    # The newest balance of its accounts, whatever happened to the movements.
     last_synced_at: datetime | None = None
+    # The last time that everything was downloaded and stored.
+    last_success_at: datetime | None = None
+    # Whether the server is downloading data of this user right now.
+    is_syncing: bool = False
     session_valid_until: datetime | None = None
     # Why the last sync could not bring everything, or None if it did.
     sync_error: SyncError | None = None

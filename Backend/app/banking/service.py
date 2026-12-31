@@ -841,6 +841,12 @@ class BankingService:
             .limit(1)
             .scalar_subquery()
         )
+        success = aliased(BankSyncAttempt)
+        last_success_at = (
+            select(func.max(success.finished_at))
+            .where(success.connection_id == BankConnection.id, success.error.is_(None))
+            .scalar_subquery()
+        )
         is_listed: ColumnElement[bool] = BankConnection.status.in_(
             ("active", "expired")
         )
@@ -861,6 +867,7 @@ class BankingService:
                 BankConnection,
                 func.count(BankAccount.id),
                 func.max(BankAccount.last_synced_at),
+                last_success_at,
                 BankSyncAttempt.error,
             )
             .outerjoin(BankAccount, BankAccount.connection_id == BankConnection.id)
@@ -877,13 +884,14 @@ class BankingService:
                 bank_logo=conn.bank_logo,
                 status="expired" if has_expired(conn, now) else conn.status,
                 accounts_count=accounts_count,
-                last_synced_at=last_synced_at,
+                last_synced_at=synced_at,
+                last_success_at=success_at,
                 session_valid_until=conn.session_valid_until,
                 # A disconnected bank has nothing left to fix.
                 sync_error=None if conn.status == "disconnected" else sync_error,
                 created_at=conn.created_at,
             )
-            for conn, accounts_count, last_synced_at, sync_error in rows
+            for conn, accounts_count, synced_at, success_at, sync_error in rows
         ]
 
     async def check_connect_request(
@@ -1545,7 +1553,14 @@ class BankingService:
                 continue
             changed_at = as_aware(account.updated_at)  # Before writing anything
             if data.balances is not None:
-                self._store_balance(account, data.balances)
+                had_balance = account.balance_amount is not None
+                if not self._store_balance(account, data.balances) and had_balance:
+                    # The old one stays on screen, so the sync is not a success. Some
+                    # banks never give one: those would have a warning for ever.
+                    data.errors.append(ValueError("Unusable balance"))
+                    logger.warning(
+                        "banking_unusable_balance account=%s", opaque_ref(account.id)
+                    )
             if data.transactions is None:
                 continue
             try:
@@ -1712,13 +1727,15 @@ class BankingService:
         return data
 
     @staticmethod
-    def _store_balance(account: BankAccount, balances: list[dict[str, Any]]) -> None:
+    def _store_balance(account: BankAccount, balances: list[dict[str, Any]]) -> bool:
+        """Return whether the bank gave a balance that can be stored."""
         amount, bal_type = _pick_balance(balances)
         if amount is None:
-            return  # Better the last one known, with its date, than none
+            return False  # Better the last one known, with its date, than none
         account.balance_amount = amount
         account.balance_type = bal_type
         account.last_synced_at = datetime.now(timezone.utc)
+        return True
 
     # ── Account queries ───────────────────────────────────────────────────────
 

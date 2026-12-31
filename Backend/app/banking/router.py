@@ -30,7 +30,7 @@ from app.banking.schemas import (
     DisconnectBankResponse,
 )
 from app.banking.service import BankingService
-from app.banking.sync import Trigger, sync_user
+from app.banking.sync import Trigger, is_syncing, sync_user
 from app.config import settings
 from app.core.cache import cached_response, commit_and_invalidate_dashboard
 from app.core.logging_utils import opaque_ref
@@ -314,9 +314,15 @@ async def list_connections(
 
     By default, those in use and those whose consent has expired.
     """
-    return await svc.get_connections(
+    # Asked before reading: if the sync ends in between, whoever waits for it asks
+    # again. The other way round, they would take the old data for its result.
+    syncing = is_syncing(current_user.id)
+    connections = await svc.get_connections(
         current_user.id, include_disconnected=include_disconnected
     )
+    for connection in connections:
+        connection.is_syncing = syncing
+    return connections
 
 
 @router.post("/connect", response_model=ConnectBankResponse)
