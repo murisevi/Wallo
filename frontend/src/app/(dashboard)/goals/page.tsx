@@ -15,7 +15,7 @@ import type { GoalCreate, GoalUpdate, SavingsGoal } from '@/types/goals';
 
 export default function GoalsPage() {
   const { sentence } = useAmountText();
-  const { data: summary, isLoading, isError } = useGoals();
+  const { data: summary, isLoading, isError, isFetching, refetch } = useGoals();
   const createGoal = useCreateGoal();
   const updateGoal = useUpdateGoal();
   const deleteGoal = useDeleteGoal();
@@ -31,8 +31,18 @@ export default function GoalsPage() {
 
   if (isError) {
     return (
-      <div className="py-20 text-center text-sm text-red-500">
-        Error al cargar los objetivos. Inténtalo de nuevo.
+      <div className="rounded-2xl bg-white px-6 py-8 text-center shadow-card-md">
+        <p role="alert" className="text-sm font-medium text-red-600">
+          No se pudieron cargar los objetivos.
+        </p>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          disabled={isFetching}
+          className="mt-3 rounded-full bg-[#0060ad] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] disabled:opacity-60"
+        >
+          {isFetching ? 'Reintentando…' : 'Reintentar'}
+        </button>
       </div>
     );
   }
