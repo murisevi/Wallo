@@ -269,6 +269,13 @@
     "transaction_id": "uuid",
     "match_method": "character varying"
   },
+  "refunds": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "refund_id": "uuid",
+    "charge_id": "uuid",
+    "status": "character varying"
+  },
   "savings_balances": {
     "account_id": "uuid",
     "product": "character varying",
