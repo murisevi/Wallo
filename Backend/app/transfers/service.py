@@ -213,6 +213,8 @@ async def link_transfer(
     other_id: uuid.UUID | None,
 ) -> TransferResponse:
     """Link what the user says is a transfer, whatever the amounts are."""
+    from app.refunds.service import match_refunds  # It imports this module
+
     await lock_transfers(db, user_id)
     ids = {transaction_id} if other_id is None else {transaction_id, other_id}
     rows = await db.execute(
@@ -271,6 +273,7 @@ async def link_transfer(
         db.add(transfer)
     transfer.status, transfer.reason = "active", "manual"
     await db.flush()
+    await match_refunds(db, user_id)
     return (await load_transfers(db, user_id, [transaction_id]))[transaction_id]
 
 
@@ -278,6 +281,8 @@ async def reject_transfer(
     db: AsyncSession, user_id: uuid.UUID, transfer_id: uuid.UUID
 ) -> None:
     """Undo a transfer. Its movements count again and are not linked on their own."""
+    from app.refunds.service import match_refunds  # It imports this module
+
     await lock_transfers(db, user_id)
     transfer = await db.scalar(
         select(Transfer).where(Transfer.id == transfer_id, Transfer.user_id == user_id)
@@ -286,6 +291,7 @@ async def reject_transfer(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Traspaso no encontrado.")
     transfer.status = "rejected"
     await db.flush()
+    await match_refunds(db, user_id)
 
 
 async def find_candidates(

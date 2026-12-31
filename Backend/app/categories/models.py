@@ -140,6 +140,11 @@ def is_special() -> ColumnElement[bool]:
     return _is_system_one_of(NON_SPENDING_CATEGORIES)
 
 
+def is_refunds() -> ColumnElement[bool]:
+    """The category for what is given back. Wallo also puts other income in it."""
+    return and_(Category.type == "income", _is_system_one_of({"Devoluciones"}))
+
+
 def is_budgetable() -> ColumnElement[bool]:
     """The same as ``Category.budgetable``, for a query."""
     left_out = NON_SPENDING_CATEGORIES | FORMER_CATEGORIES

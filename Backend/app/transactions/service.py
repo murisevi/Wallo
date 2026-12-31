@@ -33,6 +33,7 @@ from app.recurring_charges.models import (
     RecurringExclusion,
     RecurringOccurrence,
 )
+from app.refunds.models import Refund
 from app.transactions.models import Transaction
 from app.transactions.reconciliation import (
     Answer,
@@ -160,7 +161,11 @@ async def _find_fingerprint_candidates(
 
 
 async def _find_linked(db: AsyncSession, ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
-    """Those that a transfer or a recurring charge points to, also to rule them out."""
+    """Those that a transfer or a recurring charge points to, also to rule them out.
+
+    Of the refunds, only what the user rejected: the others are linked again on their
+    own.
+    """
     linked: set[uuid.UUID] = set()
     columns = (
         Transfer.outflow_id,
@@ -169,8 +174,11 @@ async def _find_linked(db: AsyncSession, ids: Collection[uuid.UUID]) -> set[uuid
         RecurringExclusion.transaction_id,
     )
     for batch in batched(sorted(ids), _LOOKUP_BATCH_SIZE):
-        links = (select(column).where(column.in_(batch)) for column in columns)
-        linked.update(await db.scalars(union_all(*links)))
+        links = [select(column).where(column.in_(batch)) for column in columns]
+        rejected = select(Refund.refund_id).where(
+            Refund.refund_id.in_(batch), Refund.status == "rejected"
+        )
+        linked.update(await db.scalars(union_all(*links, rejected)))
     return linked
 
 
