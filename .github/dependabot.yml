@@ -10,6 +10,13 @@ updates:
 
   - package-ecosystem: "npm"
     directory: "/frontend"
+    groups:
+      react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
     schedule:
       interval: "weekly"
       day: "monday"
