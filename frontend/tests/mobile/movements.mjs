@@ -338,6 +338,8 @@ async function toConfirm(browser, url) {
     await page.waitForURL('**merchant_of=unknown**');
     await page.getByRole('heading', { name: /Movimientos sin categoría de/ }).waitFor();
     assert.equal(await sheet.count(), 0);
+    // The list of before stays until the one of the shop arrives.
+    await row('bread').waitFor({ state: 'detached' });
     assert.equal(await page.locator('[data-movement]').count(), 1);
     await leave();
     await shopOf('unknown').waitFor();
