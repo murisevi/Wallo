@@ -4,7 +4,6 @@ from app.categories.keyword_rules import match_keyword_rule
 
 
 class TestMatchKeywordRule:
-
     # ── Positive matches ──────────────────────────────────────────────────────
 
     def test_cafeteria_restaurantes(self) -> None:

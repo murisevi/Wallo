@@ -118,6 +118,8 @@ function makeTxn(overrides: Partial<Transaction>): Transaction {
     suggested_categorization_method: 'merchant_suggested',
     suggested_confidence_score: 0.6,
     transfer: null,
+    is_cancelled: false,
+    refund: null,
     recurring_charge_id: null,
     recurring_display_name: null,
     recurring_status: null,
@@ -642,4 +644,119 @@ it('omits Elegir categoría inside the expanded detail of an active transfer', a
   assert.ok(!detail.includes('Cambiar categoría'));
 
   await h.unmount();
+});
+
+it('keeps cancelled and returned movements read-only and stops refund edits while updating', async () => {
+  const refund = {
+    kind: 'refund' as const,
+    refund_id: 'm3',
+    can_reject: true,
+    category: OCIO,
+    is_unassigned: false,
+    other: null,
+  };
+  const transactions = [
+    makeTxn({ id: 'm1', status: 'CNCL', is_cancelled: true }),
+    makeTxn({ id: 'm2', refund: { ...refund, kind: 'returned', refund_id: 'm4', category: null } }),
+    makeTxn({ id: 'm3', amount: '12.40', amount_eur: '12.40', credit_debit_indicator: 'CRDT', refund }),
+  ];
+  const h = await mountTransactionsPage({
+    responder(req) {
+      if (req.path === '/categories/') return void req.resolve(200, [OCIO]);
+      if (req.path === '/banking/accounts') return void req.resolve(200, ACCOUNTS);
+      if (req.path === '/categories/unconfirmed') return void req.resolve(200, []);
+      if (req.path.startsWith('/transactions/?') && !req.path.includes('account_id=acc-dkk')) {
+        req.resolve(200, { ...emptyList(), transactions, total: transactions.length });
+      }
+    },
+  });
+
+  try {
+    const rows = h.document.querySelectorAll('tbody tr');
+    for (const [index, label] of ['Cancelado', 'Devuelto'].entries()) {
+      const row = rows[index];
+      assert.ok(!row.textContent?.includes('Editar'));
+      const mark = [...row.querySelectorAll('span')].find((span) => span.textContent === label);
+      assert.ok(mark);
+      await act(async () => mark.click());
+      await h.flush();
+      const detail = h.document.querySelector('tbody tr td[colspan]');
+      const text = detail?.textContent ?? '';
+      assert.ok(text.includes(label));
+      assert.doesNotMatch(text, /Elegir categoría|Cambiar categoría/);
+      if (label === 'Cancelado') {
+        const mobileAmount = detail?.querySelector('.md\\:hidden.tabular-nums');
+        assert.ok(mobileAmount?.className.includes('text-[#5d605f]'));
+        assert.ok(mobileAmount?.className.includes('line-through'));
+        assert.ok(!mobileAmount?.className.includes('text-red-500'));
+      }
+    }
+
+    assert.ok(findButton(rows[2], 'Devolución'));
+    await act(async () => (rows[2] as HTMLElement).click());
+    await h.flush();
+    const refundDetail = h.document.querySelector('tbody tr td[colspan]')!;
+    const changeBtn = findButton(refundDetail as unknown as ParentNode, 'Cambiar categoría');
+    assert.ok(changeBtn.className.includes('bg-[#f3f4f3]'));
+    assert.ok(!changeBtn.className.includes('bg-[#0060ad]'));
+    assert.ok(!refundDetail.textContent?.includes('Elegir categoría'));
+
+    await act(async () => findButton(h.document, 'Banco Danés').click());
+    await h.flush();
+    assert.ok(rows[2].textContent?.includes('Devolución'));
+    assert.equal(rows[2].querySelector('button[title^="Devolución"]'), null);
+  } finally {
+    await h.unmount();
+  }
+});
+
+it('labels a matched bonus as Bonificación in the mark, detail and reject button', async () => {
+  const bonus = {
+    kind: 'refund' as const,
+    refund_id: 'm-bonus',
+    can_reject: true,
+    category: OCIO,
+    is_unassigned: false,
+    is_bonus: true,
+    other: { transaction_id: 'm-renting', amount: '-250.00', currency: 'EUR', date: '2026-11-20' },
+  };
+  const transactions = [
+    makeTxn({ id: 'm-renting', description: 'Cuota renting', amount: '-250.00', amount_eur: '-250.00', category_id: OCIO.id, category: OCIO }),
+    makeTxn({
+      id: 'm-bonus',
+      description: 'Bonificación renting',
+      amount: '250.00',
+      amount_eur: '250.00',
+      credit_debit_indicator: 'CRDT',
+      refund: bonus,
+    }),
+  ];
+  const h = await mountTransactionsPage({
+    responder(req) {
+      if (req.path === '/categories/') return void req.resolve(200, [OCIO]);
+      if (req.path === '/banking/accounts') return void req.resolve(200, ACCOUNTS);
+      if (req.path === '/categories/unconfirmed') return void req.resolve(200, []);
+      if (req.path.startsWith('/transactions/?')) {
+        req.resolve(200, { ...emptyList(), transactions, total: transactions.length });
+      }
+    },
+  });
+
+  try {
+    const rows = h.document.querySelectorAll('tbody tr');
+    assert.ok(!rows[0].textContent?.includes('Devuelto'));
+    assert.ok(findButton(rows[1], 'Bonificación: Ocio y deporte'));
+    assert.ok(!rows[1].textContent?.includes('Devolución'));
+
+    await act(async () => (rows[1] as HTMLElement).click());
+    await h.flush();
+    const detail = h.document.querySelector('tbody tr td[colspan]')!;
+    assert.ok(detail.querySelector('section[aria-label="Bonificación"]'));
+    assert.ok(detail.textContent?.includes('cobro al que bonifica'));
+    assert.ok(findButton(detail as unknown as ParentNode, 'No es una bonificación'));
+    assert.ok(!detail.textContent?.includes('Devolución'));
+    assert.ok(!detail.textContent?.includes('devolución'));
+  } finally {
+    await h.unmount();
+  }
 });

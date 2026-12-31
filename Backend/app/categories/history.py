@@ -52,6 +52,7 @@ from app.config import settings
 from app.core.cache import commit_and_invalidate_dashboard
 from app.database import AsyncSessionLocal
 from app.exchange_rates.service import converted
+from app.refunds.service import match_refunds
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
 
@@ -129,7 +130,9 @@ async def load_rows(
     )
     if lock:
         # What the user is correcting right now is theirs: skip it, do not wait.
-        statement = statement.with_for_update(of=Transaction, skip_locked=True)
+        statement = statement.with_for_update(
+            of=Transaction, key_share=True, skip_locked=True
+        )
     found = (await db.execute(statement)).all()
     labels = _label_accounts(
         {
@@ -331,7 +334,7 @@ async def undo(sessions: Sessions, number: int, redis: Any | None = None) -> Non
             await db.execute(
                 changes.where(CategoryRunChange.run_id == number)
                 .order_by(Transaction.id)
-                .with_for_update(of=Transaction)
+                .with_for_update(of=Transaction, key_share=True)
             )
         ).all()
         kept = 0
@@ -363,6 +366,9 @@ def _was_decided_later(movement: Transaction, old: CategoryRunChange) -> bool:
 async def commit_for(
     db: AsyncSession, redis: Any | None, user_ids: Collection[uuid.UUID]
 ) -> None:
+    """Commit new categories, and what follows from them."""
+    for user_id in sorted(user_ids):
+        await match_refunds(db, user_id)
     await db.commit()  # Also if the users are gone
     for user_id in user_ids:
         await commit_and_invalidate_dashboard(db, redis, user_id)

@@ -10,11 +10,11 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import Subquery, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.banking.models import BankAccount, BankConnection
+from app.accounting import classify
 from app.budgets.models import Budget
 from app.budgets.schemas import (
     BudgetCreate,
@@ -23,16 +23,12 @@ from app.budgets.schemas import (
     BudgetUpdate,
     CopySourceResponse,
 )
-from app.categories.models import Category, is_budgetable, is_special
+from app.categories.models import Category, is_budgetable
 from app.categories.schemas import CategoryResponse
 from app.categories.service import get_user_categories
 from app.core.formatting import format_money
-from app.exchange_rates.service import converted, currencies_without_rate
+from app.exchange_rates.service import currencies_without_rate
 from app.transactions.models import Transaction
-from app.transfers.service import is_transfer
-
-# Budgets are in euros. Movements in other currencies use the rate of their day.
-_IN_EUROS = converted(Transaction.amount, Transaction.currency, Transaction.date)
 
 # ---------------------------------------------------------------------------
 # Category queries
@@ -58,9 +54,18 @@ def _date_range_for_month(month: int, year: int) -> tuple[date, date]:
     return date(year, month, 1), date(year, month, last_day)
 
 
+def _classify_period(user_id: uuid.UUID, start: date, end: date) -> Subquery:
+    return classify(user_id, Transaction.date >= start, Transaction.date <= end)
+
+
+# What was given back is taken off, so a category may be negative.
+_SPENDING = ("expense", "refund")
+
+
 class _CategorySpending(NamedTuple):
     month: Decimal = Decimal("0")
     through_cutoff: Decimal = Decimal("0")
+    pending: int = 0
 
 
 async def _amount_spent_by_category(
@@ -71,42 +76,42 @@ async def _amount_spent_by_category(
     year: int,
     cutoff: date | None = None,
 ) -> dict[uuid.UUID, _CategorySpending]:
-    """Sum DBIT transactions of the month for each given category, in one query.
+    """What was spent in the month in each given category, in one query.
 
-    Transactions from disconnected bank connections and transfers between accounts of
-    the user are excluded. Matches on the category_id of each movement. Categories
-    without spending are missing from the result. Track the comparable part of the month
-    separately so future debits never affect the pace comparison.
+    The same as in the reports: see ``app.accounting``. Categories without spending are
+    missing from the result. Track the comparable part of the month separately so future
+    debits never affect the pace comparison.
     """
     if not category_ids:
         return {}
     start, end = _date_range_for_month(month, year)
 
-    amount = func.abs(_IN_EUROS, type_=Transaction.amount.type)
+    counted = _classify_period(user_id, start, end)
+    spent = -counted.c.euros
     stmt = (
         select(
-            Transaction.category_id,
-            func.sum(amount),
-            func.sum(amount).filter(Transaction.date <= (cutoff or end)),
+            counted.c.category_id,
+            func.sum(spent),
+            func.sum(spent).filter(counted.c.date <= (cutoff or end)),
+            func.count(spent).filter(counted.c.is_pending),
         )
-        .join(BankAccount, Transaction.account_id == BankAccount.id)
-        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .where(
-            Transaction.user_id == user_id,
-            Transaction.credit_debit_indicator == "DBIT",
-            Transaction.date >= start,
-            Transaction.date <= end,
-            BankConnection.status != "disconnected",
-            ~is_transfer(),
-            Transaction.category_id.in_(category_ids),
+            or_(
+                counted.c.kind.in_(_SPENDING),
+                # They have no budget now, but there may be an old one.
+                and_(counted.c.kind == "investment", counted.c.amount < 0),
+            ),
+            counted.c.category_id.in_(category_ids),
         )
-        .group_by(Transaction.category_id)
+        .group_by(counted.c.category_id)
     )
     rows = (await db.execute(stmt)).all()
     # "or": a zero total keeps the plain "0" the API has always returned.
     return {
-        category_id: _CategorySpending(spent or Decimal("0"), pace or Decimal("0"))
-        for category_id, spent, pace in rows
+        category_id: _CategorySpending(
+            spent or Decimal("0"), pace or Decimal("0"), pending
+        )
+        for category_id, spent, pace, pending in rows
     }
 
 
@@ -133,25 +138,10 @@ async def _total_spent_for_period(
 
     Investments and transfers between accounts of the user are not spending.
     """
-    amount = func.abs(_IN_EUROS, type_=Transaction.amount.type)
-    stmt = (
-        select(func.sum(amount))
-        .select_from(Transaction)
-        .join(BankAccount, Transaction.account_id == BankAccount.id)
-        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-        .outerjoin(Category, Transaction.category_id == Category.id)
-        .where(
-            Transaction.user_id == user_id,
-            Transaction.credit_debit_indicator == "DBIT",
-            Transaction.date >= date_from,
-            Transaction.date <= date_to,
-            BankConnection.status != "disconnected",
-            ~is_transfer(),
-            ~is_special(),
-        )
-    )
+    counted = _classify_period(user_id, date_from, date_to)
+    stmt = select(func.sum(-counted.c.euros)).where(counted.c.kind.in_(_SPENDING))
     if category_ids is not None:
-        stmt = stmt.where(Transaction.category_id.in_(category_ids))
+        stmt = stmt.where(counted.c.category_id.in_(category_ids))
     result = await db.execute(stmt)
     return result.scalar_one() or Decimal("0")
 
@@ -162,7 +152,8 @@ def _build_comparison_message(
     last_spent: Decimal,
 ) -> str:
     """Compare equal periods, or project this month's spending if no baseline."""
-    if last_spent == Decimal("0"):
+    total_spent = max(total_spent, Decimal("0"))  # What is given back has no pace
+    if last_spent <= 0:
         days_in_month = calendar.monthrange(today.year, today.month)[1]
         projected = total_spent / today.day * days_in_month
         return (
@@ -226,7 +217,7 @@ async def get_monthly_summary(
             comparable_ids,
         )
         # Without a baseline the projection uses all days through today.
-        cutoff = today.replace(day=day) if last_spent else today
+        cutoff = today.replace(day=day) if last_spent > 0 else today
 
     spent_by_category = await _amount_spent_by_category(
         db, user_id, [budget.category_id for budget, _ in rows], month, year, cutoff
@@ -267,7 +258,10 @@ async def get_monthly_summary(
     global_status = _budget_status(global_pct)
 
     comparison = "Revisa tus gastos del mes seleccionado."
-    if cutoff is not None:
+    # Less than a euro may only be the exchange rate of a refund.
+    if total_spent <= -1:
+        comparison = "Las devoluciones y bonificaciones superan lo gastado."
+    elif cutoff is not None:
         comparison = _build_comparison_message(today, comparable_spent, last_spent)
 
     return BudgetSummaryResponse(
@@ -281,6 +275,7 @@ async def get_monthly_summary(
         budgets=budget_responses,
         comparison_message=comparison,
         unconverted_currencies=await currencies_without_rate(db, user_id),
+        pending_count=sum(spending.pending for spending in spent_by_category.values()),
     )
 
 
@@ -410,7 +405,8 @@ async def find_copy_source(
 ) -> CopySourceResponse | None:
     """Return CopySourceResponse for the most recent previous month with budgets.
 
-    Only those that can be created again count. Searches back up to max_lookback months. Returns None if nothing is found.
+    Only those that can be created again count. Searches back up to
+    max_lookback months. Returns None if nothing is found.
     """
     # Months counted from year 0, so that the window can cross a new year.
     target = target_year * 12 + target_month

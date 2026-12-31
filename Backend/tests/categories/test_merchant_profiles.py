@@ -35,6 +35,8 @@ from app.categories.merchant_profiles import (
 from app.categories.models import Category, Merchant
 from app.categories.seed import seed_default_categories
 from app.categories.service import correct_category
+from app.refunds.models import Refund
+from app.refunds.service import match_refunds
 from app.transactions.models import Transaction
 from app.transactions.schemas import TransactionCategoryUpdate
 from app.transactions.service import store_transactions, update_transaction_category
@@ -171,6 +173,42 @@ async def test_a_new_shop_gets_its_category_after_the_sync(
     assert await look(db, later) == SOLVED
     await run_round(TestSessionLocal, model)
     assert len(model.asked) == 1
+
+
+@pytest.mark.parametrize("by", ["the model", "the user"])
+async def test_what_the_shops_give_back_is_linked_with_their_new_category(
+    db: AsyncSession, account: BankAccount, by: str
+) -> None:
+    """If not, the figures would change with a sync that brings nothing."""
+    refund = {"credit_debit_indicator": "CRDT", "bank_transaction_code": "CARD_REFUND"}
+    *charges, money, other = await sync(
+        db,
+        account,
+        raw("Kiosk Inventado"),
+        raw("Kiosk Inventado"),
+        raw("Movimiento", booking_date="2025-03-06", **refund),
+        raw("Kiosk Inventado", "1.00"),
+    )
+    if by == "the user":
+        await correct_category(
+            db,
+            account.user_id,
+            other,
+            await db.scalar(select(Category.id).where(Category.name == "Educación")),
+        )
+        # As if they had come while the user was correcting the other one.
+        gap = {"category_id": None, "categorization_method": None}
+        await db.execute(
+            update(Transaction).where(Transaction.id.in_(charges)).values(gap)
+        )
+    await match_refunds(db, account.user_id)  # Without a category it is in doubt
+    await db.commit()
+    link = select(Refund.charge_id).where(Refund.refund_id == money)
+    assert (await db.execute(link)).scalar_one() is None
+
+    await run_round(TestSessionLocal, FakeModel() if by == "the model" else None)
+
+    assert (await db.execute(link)).scalar_one() == min(charges)
 
 
 async def test_a_direct_debit_is_asked_as_such(

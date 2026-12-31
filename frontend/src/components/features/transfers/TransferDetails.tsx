@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { Transaction } from '@/types';
 import { useRejectTransfer } from '@/hooks/useTransfers';
+import { activeRefund } from '@/lib/refunds';
 import { SAVINGS_NAMES } from '@/lib/savings';
 import { activeTransfer, otherHalf, transferReason, transferRoute } from '@/lib/transfers';
 import { LinkTransferDialog } from './LinkTransferDialog';
@@ -66,7 +67,10 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
   }
 
   // The bank checks that a card works with a movement of zero.
-  if (Number(transaction.amount) === 0) return null;
+  if (Number(transaction.amount) === 0 || transaction.is_cancelled) return null;
+
+  // What a refund counts as is told by RefundDetails.
+  const now = activeRefund(transaction) ? null : `cuenta como ${kind}`;
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -79,8 +83,8 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
       </button>
       <p className="text-xs text-[#5d605f]">
         {transaction.transfer
-          ? `Indicaste que no es un traspaso: cuenta como ${kind}.`
-          : `Ahora cuenta como ${kind}.`}
+          ? `Indicaste que no es un traspaso${now ? `: ${now}` : ''}.`
+          : now && `Ahora ${now}.`}
       </p>
       {linking && (
         <LinkTransferDialog

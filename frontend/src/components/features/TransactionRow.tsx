@@ -7,8 +7,10 @@ import { categoryLabel } from '@/lib/categories';
 import { CategoryBadge } from './CategoryBadge';
 import { CategoryIcon } from './categories/CategoryIcon';
 import { MovementAmount } from './MovementAmount';
+import { MovementMark } from './refunds/MovementMark';
 import { TransferBadge } from './transfers/TransferBadge';
 import { formatDate } from '@/lib/format';
+import { activeRefund } from '@/lib/refunds';
 import { activeTransfer } from '@/lib/transfers';
 
 interface TransactionRowProps {
@@ -33,14 +35,21 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
 
   const transfer = activeTransfer(transaction);
 
-  const category = transfer ? null : transaction.category;
+  const refund = activeRefund(transaction);
+  const isMarked = transaction.is_cancelled || refund !== null;
+
+  const category = isMarked
+    ? (refund?.category ?? null)
+    : transfer
+      ? null
+      : transaction.category;
   const categoryName = transaction.category_display_name ?? transaction.category_name;
   const suggestedName =
     transaction.suggested_category_display_name ?? transaction.suggested_category_name;
 
   return (
     <div className="flex items-center gap-3 py-3 rounded-xl px-2 hover:bg-[#faf9f8] transition-colors">
-      {isCredit && !category ? (
+      {isCredit && !category && !isMarked ? (
         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#d1fae5]">
           <TrendingUp size={17} className="text-[#216c36]" />
         </div>
@@ -52,9 +61,11 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-[#303333]">{label}</p>
         <div
-          className={`mt-0.5 flex items-center gap-x-1.5 gap-y-0.5 ${transfer ? 'flex-wrap' : ''}`}
+          className={`mt-0.5 flex items-center gap-x-1.5 gap-y-0.5 ${transfer || isMarked ? 'flex-wrap' : ''}`}
         >
-          {transfer ? (
+          {isMarked ? (
+            <MovementMark transaction={transaction} />
+          ) : transfer ? (
             <TransferBadge transfer={transfer} isShort />
           ) : transaction.category ? (
             <CategoryBadge
@@ -84,7 +95,11 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
       {/* Amount */}
       <span
         className={`shrink-0 text-right text-sm font-bold tabular-nums ${
-          isCredit ? 'text-[#216c36]' : 'text-red-500'
+          transaction.is_cancelled
+            ? 'text-[#5d605f] line-through'
+            : isCredit
+              ? 'text-[#216c36]'
+              : 'text-red-500'
         }`}
       >
         <MovementAmount transaction={transaction} />

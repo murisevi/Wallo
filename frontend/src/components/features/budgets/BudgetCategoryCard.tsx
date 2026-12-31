@@ -4,6 +4,7 @@ import Link from 'next/link';
 import type { Budget } from '@/types/budget';
 import { Amount } from '@/components/features/amounts';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
+import { barPercentage, isMoreGivenBack } from '@/lib/refunds';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -27,7 +28,7 @@ interface BudgetCategoryCardProps {
 }
 
 export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
-  const pct = Math.min(budget.percentage, 100);
+  const pct = barPercentage(budget.percentage);
 
   const dateFrom = `${budget.year}-${String(budget.month).padStart(2, '0')}-01`;
   const dateTo = lastDayOfMonth(budget.year, budget.month);
@@ -74,9 +75,15 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
           />
         </div>
         <span className="w-10 shrink-0 text-right text-xs font-semibold text-[#5d605f]">
-          {budget.percentage.toFixed(0)}%
+          {Math.max(budget.percentage, 0).toFixed(0)}%
         </span>
       </div>
+
+      {isMoreGivenBack(budget.amount_spent) && (
+        <p className="mt-2 text-xs text-[#5d605f]">
+          Devoluciones y bonificaciones superan lo gastado
+        </p>
+      )}
     </Link>
   );
 }

@@ -214,8 +214,9 @@ async def test_accepting_many_does_what_was_suggested_for_each_one(
     await db.commit()
 
     assert summary == {"accepted": 7, "skipped": 1, "also_updated": 2}
-    # The categories, the transfers, the rules, and then the movements that follow.
-    assert len([sql for sql in log.statements if sql.startswith("SELECT")]) == 9
+    # The categories, the transfers, the rules, the movements that follow, and then the
+    # refunds: their lock, the movements and the links.
+    assert len([sql for sql in log.statements if sql.startswith("SELECT")]) == 12
     for tx in (*same, *different, *unknown):
         await db.refresh(tx)
     assert {tx.id: tx.category_id for tx in (*same, *different, *unknown)} == {

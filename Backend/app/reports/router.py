@@ -1,4 +1,7 @@
-"""Reports API router — spending analytics, income/expense comparison, and CSV export."""
+"""Reports API router.
+
+Spending analytics, income/expense comparison, and CSV export.
+"""
 
 from __future__ import annotations
 

@@ -20,7 +20,7 @@ interface TransactionRecurringActionProps {
 
 /**
  * Action bar rendered inside the expanded transaction details row.
- * Hidden for active transfers and 0.00 authorizations.
+ * Hidden for active transfers, 0.00 authorizations and what the bank cancelled.
  */
 export function TransactionRecurringAction({
   transaction,
@@ -42,7 +42,7 @@ export function TransactionRecurringAction({
     linking,
   );
 
-  if (isTransfer || isZero) return null;
+  if (isTransfer || isZero || transaction.is_cancelled) return null;
 
   if (transaction.recurring_charge_id) {
     const chargeId = transaction.recurring_charge_id;

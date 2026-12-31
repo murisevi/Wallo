@@ -133,7 +133,7 @@ async def test_every_list_tells_the_other_half(
     assert changed["transfer"] == transfer
 
 
-async def test_transfers_cost_one_query_however_many_they_are(
+async def test_the_list_costs_the_same_however_many_transfers_it_has(
     db: AsyncSession, books: Books
 ) -> None:
     async def cost() -> int:
@@ -141,8 +141,8 @@ async def test_transfers_cost_one_query_however_many_they_are(
             await get_transactions(db, books.user_id, page_size=100)
         return len(log.statements)
 
-    # The total, the movements and their transfers.
-    assert await cost() == 3
+    # The total, the movements, their transfers and their refunds.
+    assert await cost() == 4
     for days in range(20):
         day = DAY + timedelta(days=10 * days)
         db.add_all(
@@ -150,7 +150,7 @@ async def test_transfers_cost_one_query_however_many_they_are(
         )
     assert len(await match_transfers(db, books.user_id)) == 21
     await db.commit()
-    assert await cost() == 3
+    assert await cost() == 4
 
 
 async def test_the_filter_of_transfers(

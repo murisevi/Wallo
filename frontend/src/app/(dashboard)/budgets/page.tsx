@@ -11,6 +11,7 @@ import { BudgetSummaryCard } from '@/components/features/budgets/BudgetSummaryCa
 import { BudgetCategoryCard } from '@/components/features/budgets/BudgetCategoryCard';
 import { CopyBudgetBanner } from '@/components/features/budgets/CopyBudgetBanner';
 import { NewBudgetModal } from '@/components/features/budgets/NewBudgetModal';
+import { PendingNotice } from '@/components/features/PendingNotice';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import { EditBudgetsModal } from '@/components/features/budgets/EditBudgetsModal';
@@ -143,6 +144,7 @@ export default function BudgetsPage() {
 
             {/* Resumen global */}
             {data.budgets.length > 0 && <BudgetSummaryCard data={data} />}
+            <PendingNotice count={data.pending_count} />
 
             {/* Banner copiar mes anterior */}
             {showCopyBanner && copySource && (
