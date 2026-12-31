@@ -685,10 +685,10 @@ it('keeps cancelled and returned movements read-only and stops refund edits whil
       assert.ok(text.includes(label));
       assert.doesNotMatch(text, /Elegir categoría|Cambiar categoría/);
       if (label === 'Cancelado') {
-        const mobileAmount = detail?.querySelector('.md\\:hidden.tabular-nums');
-        assert.ok(mobileAmount?.className.includes('text-[#5d605f]'));
-        assert.ok(mobileAmount?.className.includes('line-through'));
-        assert.ok(!mobileAmount?.className.includes('text-red-500'));
+        const amount = row.querySelector('td.tabular-nums');
+        assert.ok(amount?.className.includes('text-[#5d605f]'));
+        assert.ok(amount?.className.includes('line-through'));
+        assert.ok(!amount?.className.includes('text-red-500'));
       }
     }
 
