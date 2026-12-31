@@ -2,8 +2,9 @@
  * Filter transitions, empty-state copy, per-entry history memory and focus helpers
  * for the Transactions page.
  *
- * Only an opaque numeric key (`walloView`) goes into `history.state`; private search
- * text and shop names stay strictly in JS memory for the current tab (T3.2).
+ * Only an opaque per-load string key (`walloView`) goes into `history.state`;
+ * private search text and shop names stay strictly in JS memory for the current
+ * session and page load (T3.2).
  */
 import { transactionsHref, type TransactionFilters } from '@/lib/transaction-filters';
 
@@ -89,33 +90,56 @@ export interface HistoryLikeWindow {
   };
 }
 
-export function readViewKey(state: unknown): number | undefined {
+/** Opaque per-load token that works over plain HTTP as well as HTTPS (no randomUUID). */
+function randomLoadId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(8);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function readViewKey(state: unknown): string | undefined {
   if (typeof state !== 'object' || state === null) return undefined;
   const key = (state as { walloView?: unknown }).walloView;
-  return typeof key === 'number' ? key : undefined;
+  return typeof key === 'string' && key.length > 0 ? key : undefined;
 }
 
 export function createViewHistory() {
+  let prefix = `${randomLoadId()}:`;
   let nextId = 1;
-  const entries = new Map<number, ViewMemory>();
+  const entries = new Map<string, ViewMemory>();
 
-  function ensureKey(win: HistoryLikeWindow): number {
-    const existing = readViewKey(win.history.state);
+  function ownKey(state: unknown): string | undefined {
+    const key = readViewKey(state);
+    return key && key.startsWith(prefix) ? key : undefined;
+  }
+
+  function ensureKey(win: HistoryLikeWindow): string {
+    const existing = ownKey(win.history.state);
     if (existing !== undefined) return existing;
-    const key = nextId++;
+    const key = `${prefix}${nextId++}`;
     const currentHref = win.location.pathname + win.location.search;
     win.history.replaceState({ walloView: key }, '', currentHref);
     return key;
   }
 
   return {
-    readKey: readViewKey,
+    readKey: ownKey,
 
-    get(key: number | undefined): ViewMemory | undefined {
-      return key !== undefined ? entries.get(key) : undefined;
+    get(key: string | undefined): ViewMemory | undefined {
+      return key !== undefined && key.startsWith(prefix) ? entries.get(key) : undefined;
     },
 
-    patchCurrent(win: HistoryLikeWindow, partial: Partial<ViewMemory>): number {
+    /** Drop every saved search, shop name and scroll position (on session change or logout). */
+    clear(): void {
+      entries.clear();
+      prefix = `${randomLoadId()}:`;
+      nextId = 1;
+    },
+
+    patchCurrent(win: HistoryLikeWindow, partial: Partial<ViewMemory>): string {
       const key = ensureKey(win);
       entries.set(key, { ...entries.get(key), ...partial });
       return key;
@@ -130,7 +154,7 @@ export function createViewHistory() {
       filters: TransactionFilters,
       nextMemory: ViewMemory,
       departingPatch?: Partial<ViewMemory>,
-    ): { pushed: boolean; key: number } {
+    ): { pushed: boolean; key: string } {
       const currentKey = ensureKey(win);
       if (departingPatch) {
         entries.set(currentKey, { ...entries.get(currentKey), ...departingPatch });
@@ -141,14 +165,14 @@ export function createViewHistory() {
         entries.set(currentKey, { ...entries.get(currentKey), ...nextMemory });
         return { pushed: false, key: currentKey };
       }
-      const nextKey = nextId++;
+      const nextKey = `${prefix}${nextId++}`;
       entries.set(nextKey, nextMemory);
       win.history.pushState({ walloView: nextKey }, '', href);
       return { pushed: true, key: nextKey };
     },
 
     resolve(state: unknown, merchantOf: string | undefined) {
-      const key = readViewKey(state);
+      const key = ownKey(state);
       const saved = key !== undefined ? entries.get(key) : undefined;
       return {
         key,
@@ -163,6 +187,13 @@ export function createViewHistory() {
       };
     },
   };
+}
+
+/** Shared per-tab history memory for Transactions, cleared whenever the session changes. */
+export const transactionsViewHistory = createViewHistory();
+
+export function clearTransactionViewHistory(): void {
+  transactionsViewHistory.clear();
 }
 
 export interface FocusableElement {

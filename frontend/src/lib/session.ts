@@ -11,6 +11,7 @@ import {
 import { clearLoginSyncState } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
 import { newsFromTab } from '@/lib/tabs';
+import { clearTransactionViewHistory } from '@/lib/transactions-view';
 
 /** Only the most recent authentication attempt may update this provider. */
 export function createAuthAttempts() {
@@ -44,6 +45,7 @@ export function createAuthAttempts() {
 /** Someone signs in. */
 export function startSession(queryClient: QueryClient, token: string): void {
   clearPendingBankStates();
+  clearTransactionViewHistory();
   queryClient.clear();
   setToken(token);
 }
@@ -62,6 +64,7 @@ export function rotateSession(queryClient: QueryClient, token: string): void {
 export function endSession(queryClient: QueryClient): void {
   clearPendingBankStates();
   clearLoginSyncState();
+  clearTransactionViewHistory();
   clearToken();
   queryClient.clear();
 }
@@ -92,6 +95,7 @@ export function watchSession(
 
   function handleChange() {
     clearPendingBankStates();
+    clearTransactionViewHistory();
     queryClient.clear();
     onChanged();
   }

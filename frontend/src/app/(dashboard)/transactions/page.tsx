@@ -34,9 +34,9 @@ import {
 } from '@/lib/transaction-filters';
 import {
   applyTransactionFilters,
-  createViewHistory,
   emptyTransactionsMessage,
   restoreReturnFocus,
+  transactionsViewHistory as viewHistory,
   type ViewMemory,
 } from '@/lib/transactions-view';
 import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
@@ -594,15 +594,13 @@ function draftOf(filters: TransactionFilters) {
   };
 }
 
-const viewHistory = createViewHistory();
-
 export default function TransactionsPage() {
   const { user } = useAuth();
   const { shop } = useAmountText();
   const searchParams = useSearchParams();
 
   // URL-safe filters come from the address; free-text search and per-entry selection
-  // stay in JS memory (T3.2) keyed by an opaque numeric id in history.state.
+  // stay in JS memory (T3.2) keyed by an opaque per-load id in history.state.
   const urlFilters = readTransactionFilters(searchParams);
   const { page, accountId, merchantOf } = urlFilters;
   const urlKey = searchParams.toString();
