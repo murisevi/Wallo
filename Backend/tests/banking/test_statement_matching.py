@@ -82,7 +82,9 @@ def test_unique_booked_can_have_different_description():
     m = payment(description="Texto del banco")
     result = match([row()], [m], booked=1)
     assert result.recover == (Pair(row(), m),)
+    assert result.recover[0].different_text
     assert result.originals == (Pair(VISIBLE, ORIGINAL),)
+    assert not result.originals[0].different_text
     assert result.create == result.hidden == result.later == ()
 
 
@@ -186,14 +188,60 @@ def test_cancelled_never_recovered(status):
         row(2, text="Café Sur", amount="-11"),
     ],
 )
-def test_nearby_free_row_stops(extra):
-    with pytest.raises(StatementError, match="libre"):
-        match([row(), extra], [payment()], booked=1, created=1)
+def test_free_row_near_an_unexplained_movement_stops(extra):
+    booked = payment()
+    copy = payment(2, status="PDNG")
+    with pytest.raises(DoubtError, match="libre") as error:
+        match([row(), extra], [booked, copy], booked=1, created=1)
+    assert error.value.doubts == (Doubt((2,), (copy,)),)
+    # Without the copy, the only movement has its own row and explains nothing else.
+    result = match([row(), extra], [booked], booked=1, created=1)
+    assert result.create == (extra,)
+
+    # The movement keeps a row with another text, so its own could be the free one.
+    pair = row(text="Libreria Sol")
+    with pytest.raises(DoubtError, match="libre") as error:
+        match([pair, extra], [booked], booked=1, created=1)
+    assert error.value.doubts == (Doubt((2,), (booked,)),)
+
+
+@pytest.mark.parametrize(
+    "stored, free",
+    [
+        (row(1, "Bizum a Ana", "-10"), row(2, "Bizum a Luis", "-25")),
+        (row(1, "Bus", "-2"), row(2, "Bus", "-2", OLD + 3 * DAY)),
+        (row(1, "Panaderia", "-10"), row(2, "Libreria", "-10", OLD + 4 * DAY)),
+        (row(1, "Transferencia", "-90"), row(2, "Comision transferencia", "-3")),
+        (row(1, "Hotel Mar", "-50"), row(2, "Devolucion Hotel Mar", "50")),
+        (row(1), row(2)),
+    ],
+    ids=["bizum", "ticket", "round amount", "fee", "refund", "identical"],
+)
+@pytest.mark.parametrize("status", ["BOOK", "PDNG"])
+def test_free_row_near_an_explained_movement_is_another_payment(stored, free, status):
+    m = payment(
+        date=stored.date,
+        amount=stored.amount,
+        description=stored.description,
+        status=status,
+        entry_reference="bank",
+    )
+    twin = replace(m, id=UUID(int=2), account_id=SECOND)
+    count = {"booked": 1} if m.booked else {"pending": 1}
+    result = match([stored, free], [m, twin], created=1, **count)
+    assert result.recover == (Pair(stored, m),)
+    assert result.create == (free,)
+    assert result.hidden == (Hidden(twin, "connection_copy", m),)
 
 
 def test_doubts_name_every_row_only_in_the_private_details():
     m = payment()
-    rows = [row(), row(2, day=OLD + DAY), row(3, day=OLD + 9 * DAY), row(4, "Café")]
+    rows = [
+        row(1, "Libreria"),
+        row(2, day=OLD + DAY),
+        row(3, day=OLD + 9 * DAY),
+        row(4, "Café", "-5"),
+    ]
     with pytest.raises(DoubtError, match="libre") as error:
         match(rows, [m], booked=1, created=3)
     assert error.value.code == "doubt"

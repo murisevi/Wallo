@@ -247,6 +247,11 @@ class Pair:
     row: Row
     movement: Movement
 
+    @property
+    def different_text(self) -> bool:
+        """Only the day and the amount join them. To be shown in the list."""
+        return _text(self.row) != _text(self.movement)
+
 
 @dataclass(frozen=True)
 class Hidden:
@@ -512,10 +517,14 @@ def match_statement(
     )
     recover, create, copies = _pair_groups(old, candidates, visible=False)
     hidden.extend(copies)
+    # A movement whose row has the same text is explained, and so is its copy from
+    # another connection: a free row is then another payment. Only these are not.
+    unexplained = [h.movement for h in copies]
+    unexplained += [p.movement for p in recover if p.different_text]
     doubts = [
         Doubt((row.number,), near)
         for row in create
-        if (near := tuple(m for m in candidates if _near_hidden(row, m)))
+        if (near := tuple(m for m in unexplained if _near_hidden(row, m)))
     ]
     if doubts:
         raise DoubtError("Una fila libre podría duplicar un oculto.", *doubts)
