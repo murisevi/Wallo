@@ -39,7 +39,7 @@ export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: ()
       aria-labelledby={titleId}
       onClose={onClose}
       {...backdropProps}
-      className="sheet m-auto w-full max-w-md rounded-2xl bg-[#faf9f8] p-0 shadow-xl backdrop:bg-black/40"
+      className="sheet m-auto w-full max-w-md rounded-2xl bg-[#faf9f8] p-0 shadow-xl [--sheet-color:#faf9f8] backdrop:bg-black/40"
     >
       <div>
         <div className="sheet-head flex items-center justify-between">

@@ -56,7 +56,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
       ref={dialogRef}
       aria-labelledby={titleId}
       onClose={onClose}
-      className="mx-auto mt-auto mb-4 sm:my-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+      className="sheet mx-auto mt-auto mb-4 sm:my-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <form
         onSubmit={(e) => {
@@ -65,7 +65,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
         }}
         className="p-4 sm:p-6"
       >
-        <div className="mb-5 flex items-center justify-between">
+        <div className="sheet-head mb-5 flex items-center justify-between">
           <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">Editar Presupuestos</h2>
           <button
             type="button"
@@ -77,7 +77,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
           </button>
         </div>
 
-        <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
+        <div className="sheet-body max-h-[60vh] space-y-3 overflow-y-auto pr-1">
           {budgets.length === 0 && (
             <p className="py-4 text-center text-sm text-[#5d605f]">
               No hay presupuestos para editar.
@@ -123,7 +123,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
 
         {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{error}</p>}
 
-        <div className="mt-5 flex gap-3">
+        <div className="sheet-actions mt-5 flex gap-3">
           <button
             type="button"
             onClick={close}

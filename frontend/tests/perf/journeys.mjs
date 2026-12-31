@@ -352,7 +352,8 @@ async function checkDisconnection(browser) {
   const staleBalance = await firstBalance(other).innerText();
   await button.first().click();
   await measure(session, 'settings: disconnect', async () => {
-    await menuLink(page, '/dashboard').focus(); // Asks for it before the disconnection.
+    // Asks for it before the disconnection. By hand: it is behind the dialog.
+    await menuLink(page, '/dashboard').dispatchEvent('pointerdown');
     await button.last().click();
   });
   check('the bank is no longer among the connected ones', (await button.count()) === before - 1);

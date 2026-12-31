@@ -71,10 +71,10 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
         event.stopPropagation();
         if (event.target === dialogRef.current) onClose();
       }}
-      className="m-auto w-[calc(100vw-2rem)] max-w-md whitespace-normal rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+      className="sheet m-auto w-[calc(100vw-2rem)] max-w-md whitespace-normal rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <div className="p-5 sm:p-6">
-        <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="sheet-head mb-4 flex items-start justify-between gap-3">
           <div>
             <h2 id="link-transfer-title" className="text-base font-bold text-[#303333]">
               {isOutflow ? '¿Adónde fueron' : '¿De dónde vinieron'} estos{' '}
@@ -95,7 +95,7 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
           </button>
         </div>
 
-        <div className="max-h-[50vh] space-y-4 overflow-y-auto p-0.5">
+        <div className="sheet-body max-h-[50vh] space-y-4 overflow-y-auto p-0.5">
           {candidates.isPending && (
             <div className="h-24 animate-pulse rounded-xl bg-[#f3f4f3]" />
           )}
@@ -137,36 +137,38 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
             )}
         </div>
 
-        <div className="mt-5 flex gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              link.mutate(
-                {
-                  transactionId: transaction.id,
-                  otherId: selected === NOT_IN_WALLO ? null : selected,
-                },
-                { onSuccess: onLinked },
-              )
-            }
-            disabled={selected === null || link.isPending}
-            className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
-          >
-            {link.isPending ? 'Guardando…' : 'Es un traspaso'}
-          </button>
+        <div className="sheet-actions mt-5">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                link.mutate(
+                  {
+                    transactionId: transaction.id,
+                    otherId: selected === NOT_IN_WALLO ? null : selected,
+                  },
+                  { onSuccess: onLinked },
+                )
+              }
+              disabled={selected === null || link.isPending}
+              className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
+            >
+              {link.isPending ? 'Guardando…' : 'Es un traspaso'}
+            </button>
+          </div>
+          {link.isError && (
+            <p role="alert" className="mt-2 text-center text-xs text-red-600">
+              {link.error.message}
+            </p>
+          )}
         </div>
-        {link.isError && (
-          <p role="alert" className="mt-2 text-center text-xs text-red-600">
-            {link.error.message}
-          </p>
-        )}
       </div>
     </dialog>
   );

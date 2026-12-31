@@ -12,7 +12,6 @@ import {
   Search,
   SlidersHorizontal,
   Pencil,
-  X,
   Repeat,
   TrendingUp,
   Calendar,
@@ -57,6 +56,7 @@ import { TransferDetails } from '@/components/features/transfers/TransferDetails
 import { TransactionRecurringAction } from '@/components/features/recurring/TransactionRecurringAction';
 import { recurringLinkLabel } from '@/lib/recurring';
 import { UnconfirmedMerchants } from '@/components/features/UnconfirmedMerchants';
+import { Toast } from '@/components/features/Toast';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import type { Transaction } from '@/types';
 import type { UnconfirmedMerchant } from '@/types/categories';
@@ -101,26 +101,6 @@ function formatSuggestionMethod(method: Transaction['suggested_categorization_me
 interface ToastState {
   message: string;
   type: 'success' | 'error';
-}
-
-function Toast({ toast, onDismiss }: { toast: ToastState; onDismiss: () => void }) {
-  useEffect(() => {
-    const t = setTimeout(onDismiss, 3000);
-    return () => clearTimeout(t);
-  }, [onDismiss]);
-
-  return (
-    <div
-      className={`fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-xl px-5 py-3 shadow-lg text-sm font-semibold text-white transition-all ${
-        toast.type === 'success' ? 'bg-[#1a6b3c]' : 'bg-red-600'
-      }`}
-    >
-      {toast.message}
-      <button onClick={onDismiss} className="opacity-70 hover:opacity-100">
-        <X size={14} />
-      </button>
-    </div>
-  );
 }
 
 // ─── Category ────────────────────────────────────────────────────────────────
@@ -749,6 +729,11 @@ export default function TransactionsPage() {
 
   // ── Toast ──────────────────────────────────────────────────────────────────
   const [toast, setToast] = useState<ToastState | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   // ── Data ───────────────────────────────────────────────────────────────────
   const { data, isLoading, isError, isPlaceholderData, refetch } = useTransactions({
@@ -849,7 +834,14 @@ export default function TransactionsPage() {
   return (
     <>
       {/* Toast notification */}
-      {toast && <Toast toast={toast} onDismiss={() => setToast(null)} />}
+      {toast && (
+        <Toast
+          message={toast.message}
+          type={toast.type}
+          onClose={() => setToast(null)}
+          look="movements"
+        />
+      )}
 
       {editing && categories && (
         <CategoryDialog

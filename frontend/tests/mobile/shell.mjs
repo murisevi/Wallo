@@ -42,12 +42,15 @@ function covered(page, safe) {
       if (!element.checkVisibility()) continue;
       const box = element.getBoundingClientRect();
       if (box.width <= 1 || box.height <= 1) continue;
-      let isStuck = false;
+      let isStuck;
       let isInRow = false;
       for (let node = element; node; node = node.parentElement) {
-        const { position, overflowX } = getComputedStyle(node);
-        isStuck ||= position === 'fixed' || position === 'sticky';
-        isInRow ||= node !== document.documentElement && /auto|scroll/.test(overflowX);
+        const { position, overflowX, overflowY } = getComputedStyle(node);
+        // The nearest one says: what a list moves is not stuck, even in a dialog.
+        if (position === 'sticky') isStuck ??= true;
+        if (/auto|scroll/.test(overflowY) && node.scrollHeight > node.clientHeight) isStuck ??= false;
+        if (position === 'fixed') isStuck ??= true;
+        isInRow ||= /auto|scroll/.test(overflowX) && node.scrollWidth > node.clientWidth;
       }
       // The rest of the page moves up and down, and a row with its own scroll, sideways.
       const isOut =
@@ -59,21 +62,44 @@ function covered(page, safe) {
   }, safe);
 }
 
+/** The controls that end up behind the header or the menu when they take the focus. */
+function behindTheBars(page) {
+  return page.evaluate(async () => {
+    const menu = document.querySelector('nav[aria-label="Secciones"]').getBoundingClientRect().top;
+    const found = [];
+    for (const from of [0, document.documentElement.scrollHeight]) {
+      for (const control of document.querySelectorAll('main :is(a, button, input, select)')) {
+        if (!control.checkVisibility() || control.disabled) continue;
+        window.scrollTo(0, from);
+        control.focus();
+        // WebKit moves the page a moment later.
+        await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+        const box = control.getBoundingClientRect();
+        const header = [...document.querySelectorAll('header.sticky')].find((bar) => bar.checkVisibility()).getBoundingClientRect().bottom;
+        if (box.height > menu - header) continue;
+        if (box.top < header - 1 || box.bottom > menu + 1) found.push([from, box.top, box.bottom, header, menu, control.tagName, control.textContent.slice(0, 20)].join(' '));
+      }
+    }
+    return found;
+  });
+}
+
 async function nothingIsCovered(browser, url) {
   await Promise.all(Object.entries(SCREENS).map(async ([name, screen]) => {
     const { page } = await openPhone(browser, url, screen);
     for (const section of SECTIONS) {
-      await page.goto(`${url}/${section}`);
+      await page.goto(`${url}/${section}`, { waitUntil: 'networkidle' });
       await page.locator('main :is(h1, h2, p)').first().waitFor({ state: 'attached' });
       const where = `${section}, ${name}`;
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), where);
       assert.deepEqual(await covered(page, screen.safe), [], where);
-      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-      const last = await page.evaluate(() => {
-        const box = document.querySelector('main').lastElementChild.getBoundingClientRect();
-        return innerHeight - box.bottom;
-      });
-      assert.ok(last >= screen.safe[2], `the end of ${where}`);
+      // The page may grow while it goes down: some charts wait until they are near.
+      await page.waitForFunction(() => {
+        window.scrollTo(0, document.documentElement.scrollHeight);
+        const end = document.querySelector('main').lastElementChild.getBoundingClientRect().bottom;
+        return end <= document.querySelector('nav[aria-label="Secciones"]').getBoundingClientRect().top;
+      }, null, { timeout: 5000 }).catch(() => assert.fail(`the end of ${where}`));
+      assert.deepEqual(await behindTheBars(page), [], `focus in ${where}`);
     }
     await page.context().close();
   }));
@@ -131,6 +157,80 @@ async function menuAndHeader(browser, url) {
   await page.context().close();
 }
 
+/** What the user can open with these answers: how, its name, and its main button. */
+const SHEETS = [
+  ['budgets', 'Nuevo presupuesto', 'Nuevo Presupuesto', 'Crear Presupuesto'],
+  ['budgets', 'Editar presupuestos', 'Editar Presupuestos', 'Guardar Cambios'],
+  ['goals', 'Nuevo objetivo', 'Nuevo objetivo', null],
+  ['settings', 'Añadir banco', 'Añadir banco', null],
+  ['settings', 'Desvincular', 'Desvincular Demo', 'Desvincular'],
+  ['settings', 'Más', 'Más', null],
+];
+/** They hold what the user has written, so a touch outside does not close them. */
+const KEPT = ['Editar Presupuestos', 'Nuevo objetivo'];
+const KEYBOARD = 300;
+
+async function sheets(browser, url) {
+  await Promise.all(Object.entries(SCREENS).map(async ([where, screen]) => {
+    const { page } = await openPhone(browser, url, screen);
+    // No browser here has a keyboard on the screen: this one opens when the test says so.
+    await page.addInitScript(() => {
+      const fake = Object.assign(new EventTarget(), { height: innerHeight, offsetTop: 0, scale: 1 });
+      Object.defineProperty(window, 'visualViewport', { value: fake });
+      window.showKeyboard = (height) => {
+        fake.height = innerHeight - height;
+        fake.dispatchEvent(new Event('resize'));
+      };
+    });
+    const [width, height] = screen.size;
+    const [top, , bottom] = screen.safe;
+    for (const [section, button, name, main] of SHEETS) {
+      const what = `${name}, ${where}`;
+      await page.goto(`${url}/${section}`);
+      const opener = page.getByRole('button', { name: button, exact: true });
+      const sheet = page.getByRole('dialog', { name, exact: true });
+      const open = async () => {
+        await opener.tap();
+        await sheet.waitFor();
+        assert.ok(await sheet.evaluate((it) => it.contains(document.activeElement)), `focus in ${what}`);
+      };
+      await open();
+      const box = await sheet.boundingBox();
+      assert.ok(Math.abs(box.y + box.height - height) < 1 && box.y >= top, `at the bottom: ${what}`);
+      assert.equal(box.width, Math.min(width, 512), what);
+      if (name === 'Más' && where === 'portrait') assert.ok(box.height < height / 2, 'only as tall as it needs');
+      assert.deepEqual(await covered(page, screen.safe), [], what);
+      const inSight = async (locator, limit) => {
+        const { y, height: tall } = await locator.boundingBox();
+        assert.ok(y >= top && y + tall <= limit, `in sight: ${what}`);
+      };
+      if (main) await inSight(sheet.getByRole('button', { name: main, exact: true }), height - bottom);
+      await sheet.evaluate((it) => it.scrollTo(0, it.scrollHeight));
+      await inSight(sheet.getByRole('button', { name: 'Cerrar' }).or(sheet.getByRole('heading')).first(), height);
+
+      const field = sheet.getByRole('spinbutton').last();
+      if (main && (await field.count())) {
+        await field.focus();
+        const room = Math.min(KEYBOARD, height - 200);
+        await page.evaluate((tall) => window.showKeyboard(tall), room);
+        await inSight(field, height - room);
+        await inSight(sheet.getByRole('button', { name: main, exact: true }), height - room);
+        await page.evaluate(() => window.showKeyboard(0));
+        assert.equal((await sheet.boundingBox()).y, box.y, `without keyboard: ${what}`);
+      }
+
+      await page.keyboard.press('Escape');
+      await sheet.waitFor({ state: 'detached' });
+      assert.ok(await opener.evaluate((it) => it === document.activeElement), `focus back: ${what}`);
+      await open();
+      await page.touchscreen.tap(width / 2, Math.max(2, box.y - 8));
+      if (KEPT.includes(name)) assert.ok(await sheet.isVisible(), what);
+      else await sheet.waitFor({ state: 'detached' });
+    }
+    await page.context().close();
+  }));
+}
+
 /** On a computer, the menu of always at the top and nothing of this. */
 async function computer(browser, url) {
   const { page } = await newPage(browser, url, { viewport: { width: 1024, height: 700 } });
@@ -149,7 +249,7 @@ try {
   const results = await Promise.allSettled(names.map(async (name) => {
     const browser = await playwright[name].launch();
     try {
-      await Promise.all([nothingIsCovered, menuAndHeader, computer].map((test) => test(browser, app.url)));
+      await Promise.all([nothingIsCovered, menuAndHeader, sheets, computer].map((test) => test(browser, app.url)));
     } finally {
       await browser.close();
     }

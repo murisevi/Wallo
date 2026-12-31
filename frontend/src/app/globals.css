@@ -70,6 +70,13 @@ body {
 
 /* ── The app on a phone ── */
 @media (width < 48rem), ((pointer: coarse) and (width < 64rem)) {
+  /* What the browser brings into view, such as a field with the focus, stays clear of the
+     header and of the menu. */
+  html {
+    scroll-padding: calc(var(--safe-top) + 4rem) 0
+      calc(var(--tab-bar) + var(--safe-bottom) + 1rem);
+  }
+
   /* The green of Inicio goes on from its header (MobileHeader), to the sides of the screen.
      It starts with the same colour, so that the two look like one. */
   .home-hero {
@@ -80,6 +87,103 @@ body {
     border-radius: 0 0 1.75rem 1.75rem;
     background-image: linear-gradient(#e8f5ee, #ddf0e5 55%, #cce8d7);
     box-shadow: none;
+  }
+
+  /* A <dialog className="sheet"> comes up from the bottom of a phone. Inside: "sheet-head"
+     and "sheet-actions" stay in sight, and "sheet-body" is a part that on a computer scrolls
+     by itself, which here moves with the rest. It is out of the layers to win over the
+     classes for a computer. */
+  dialog.sheet {
+    --sheet-x: 1.25rem;
+    /* Below the keyboard there is no home indicator. */
+    --sheet-bottom: max(0px, var(--safe-bottom) - var(--keyboard, 0px));
+    width: 100%;
+    max-width: 32rem;
+    height: fit-content;
+    max-height: calc(var(--visible-height, 100dvh) - var(--safe-top) - 0.5rem);
+    margin: auto auto var(--keyboard, 0px);
+    border-radius: 1.5rem 1.5rem 0 0;
+    overscroll-behavior: contain;
+    scroll-padding: 4.5rem 0 5.5rem;
+    animation: sheet-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  dialog.sheet > :only-child {
+    padding: 0 var(--sheet-x);
+  }
+  dialog.sheet > :only-child:not(:has(.sheet-actions)) {
+    padding-bottom: calc(1.25rem + var(--sheet-bottom));
+  }
+
+  dialog.sheet .sheet-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    margin: 0 calc(-1 * var(--sheet-x)) 0.5rem;
+    padding: 1.25rem calc(var(--sheet-x) - 0.625rem) 0.5rem var(--sheet-x);
+    border: 0;
+    background: var(--sheet-color, #ffffff);
+  }
+  dialog.sheet > .sheet-head {
+    margin: 0;
+  }
+  dialog.sheet .sheet-head::before {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    left: calc(50% - 1.1875rem);
+    width: 2.375rem;
+    height: 0.3125rem;
+    border-radius: 1rem;
+    background: #c9cdca;
+  }
+  dialog.sheet .sheet-head button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  dialog.sheet .sheet-body {
+    max-height: none;
+    padding: 0;
+    overflow: visible;
+  }
+
+  dialog.sheet .sheet-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 10;
+    margin: 1rem calc(-1 * var(--sheet-x)) 0;
+    padding: 0.75rem var(--sheet-x) calc(0.75rem + var(--sheet-bottom));
+    background: var(--sheet-color, #ffffff);
+    box-shadow: 0 -1px 0 #30333314;
+  }
+  dialog.sheet .sheet-actions button {
+    min-height: 2.75rem;
+  }
+
+  /* The page behind stays where it was. */
+  html:has(dialog.sheet[open]) {
+    overflow: hidden;
+  }
+
+  /* Safari outlines what a dialog focuses when it opens, also after a touch. */
+  @media (hover: none) and (pointer: coarse) {
+    dialog.sheet .sheet-head button {
+      outline: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    dialog.sheet {
+      animation: none;
+    }
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
   }
 }
 

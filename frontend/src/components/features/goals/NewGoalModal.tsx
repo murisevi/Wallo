@@ -119,10 +119,10 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
       ref={dialogRef}
       aria-labelledby={titleId}
       onClose={onCancel}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+      className="sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div>
-        <div className="flex items-center justify-between border-b border-[#f3f4f3] px-5 py-4">
+        <div className="sheet-head flex items-center justify-between border-b border-[#f3f4f3] px-5 py-4">
           <h2 id={titleId} className="font-semibold text-[#303333]">
             {step === 'preset' ? 'Nuevo objetivo' : 'Configurar objetivo'}
           </h2>
@@ -137,7 +137,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
         </div>
 
         {step === 'preset' ? (
-          <div className="p-5">
+          <div className="sheet-body p-5">
             <p className="mb-4 text-sm text-[#5d605f]">¿Para qué quieres ahorrar?</p>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {PRESETS.map((preset, index) => {
@@ -161,7 +161,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="max-h-[70vh] overflow-y-auto p-5 space-y-4">
+          <form onSubmit={handleSubmit} className="sheet-body max-h-[70vh] overflow-y-auto p-5 space-y-4">
             <div>
               <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[#5d605f]">
                 Nombre del objetivo *
@@ -260,7 +260,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
                 ))}
               </div>
             </fieldset>
-            <div className="flex gap-3 pt-2">
+            <div className="sheet-actions flex gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => {

@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { useProfile, useUpdateProfile } from '@/hooks/useProfile';
 import { useAllConnections, useDisconnectBank, useRenewConsent } from '@/hooks/useConnections';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
@@ -53,22 +54,37 @@ function SectionCard({ title, children }: { title: string; children: React.React
 
 // ─── Add Bank Modal ──────────────────────────────────────────────────────────
 
+const MODAL =
+  'sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-black/40';
+
 function AddBankModal({ onClose }: { onClose: () => void }) {
+  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
-          <h3 className="text-base font-bold text-[#1a1a1a]">Añadir banco</h3>
-          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      {...backdropProps}
+      className={MODAL}
+    >
+      <div>
+        <div className="sheet-head flex items-center justify-between border-b border-gray-100 px-6 py-4">
+          <h3 id={titleId} className="text-base font-bold text-[#1a1a1a]">Añadir banco</h3>
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Cerrar"
+            className="text-gray-400 hover:text-gray-600"
+          >
             <X size={18} />
           </button>
         </div>
 
-        <div className="px-6 py-4">
+        <div className="sheet-body px-6 py-4">
           <BankPicker variant="list" returnTo="/settings" />
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -89,10 +105,17 @@ function DisconnectModal({
   isPending: boolean;
   isExporting: boolean;
 }) {
+  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-        <h3 className="text-base font-bold text-[#1a1a1a]">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onCancel}
+      {...backdropProps}
+      className={MODAL}
+    >
+      <div className="p-6">
+        <h3 id={titleId} className="sheet-head text-base font-bold text-[#1a1a1a]">
           Desvincular {connection.bank_name}
         </h3>
         <p className="mt-1.5 text-xs text-gray-500">
@@ -129,10 +152,10 @@ function DisconnectModal({
           Descargar copia privada del historial (CSV)
         </button>
 
-        <div className="mt-4 flex gap-3">
+        <div className="sheet-actions mt-4 flex gap-3">
           <button
             type="button"
-            onClick={onCancel}
+            onClick={close}
             className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors"
           >
             Cancelar
@@ -147,7 +170,7 @@ function DisconnectModal({
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }
 

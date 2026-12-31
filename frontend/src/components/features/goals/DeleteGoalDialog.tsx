@@ -28,10 +28,10 @@ export function DeleteGoalDialog({
       aria-labelledby={titleId}
       aria-describedby={descId}
       onClose={onCancel}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-sm overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+      className="sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-sm overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div className="p-6">
-        <h2 id={titleId} className="text-lg font-semibold text-[#303333]">Eliminar objetivo</h2>
+        <h2 id={titleId} className="sheet-head text-lg font-semibold text-[#303333]">Eliminar objetivo</h2>
         <p id={descId} className="mt-2 text-sm text-[#5d605f]">
           {hasSavings ? (
             <>
@@ -43,7 +43,7 @@ export function DeleteGoalDialog({
             `¿Eliminar "${goal.name}"? Esta acción no se puede deshacer.`
           )}
         </p>
-        <div className="mt-5 flex gap-3">
+        <div className="sheet-actions mt-5 flex gap-3">
           <button
             type="button"
             onClick={close}

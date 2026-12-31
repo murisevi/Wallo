@@ -137,10 +137,10 @@ export function RecurringCreateModal({
         event.stopPropagation();
         if (event.target === dialogRef.current) close();
       }}
-      className="m-auto max-h-[92vh] w-[calc(100vw-2rem)] max-w-md overflow-y-auto whitespace-normal rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+      className="sheet m-auto max-h-[92vh] w-[calc(100vw-2rem)] max-w-md overflow-y-auto whitespace-normal rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <div className="p-6">
-        <div className="mb-5 flex items-start justify-between">
+        <div className="sheet-head mb-5 flex items-start justify-between">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-widest text-[#9ca3af]">
               {initialValues?.seed_transaction_id
@@ -375,7 +375,7 @@ export function RecurringCreateModal({
             </p>
           )}
 
-          <div className="flex gap-2 pt-2">
+          <div className="sheet-actions flex gap-2 pt-2">
             <button
               type="button"
               onClick={close}

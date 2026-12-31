@@ -9,10 +9,9 @@ import {
   List,
   Plus,
   RefreshCw,
-  RotateCcw,
   Sparkles,
-  X,
 } from 'lucide-react';
+import { Toast } from '@/components/features/Toast';
 import { HeaderAction } from '@/components/features/mobile/MobileHeader';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
@@ -143,32 +142,13 @@ function RecurringContent() {
 
   // 6 seconds to undo
   const notice = toast && (
-    <div
-      role={toast.isError ? 'alert' : 'status'}
-      className={`fixed bottom-6 left-6 right-6 z-50 flex items-center gap-3 rounded-2xl px-5 py-3.5 text-sm font-medium text-white shadow-lg sm:left-auto ${
-        toast.isError ? 'bg-red-700' : 'bg-[#1a3a1a]'
-      }`}
-    >
-      <span>{toast.message}</span>
-      {toast.undoChargeId && (
-        <button
-          type="button"
-          onClick={handleUndo}
-          className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/25"
-        >
-          <RotateCcw size={12} />
-          Deshacer
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={() => setToast(null)}
-        aria-label="Cerrar aviso"
-        className="opacity-70 hover:opacity-100"
-      >
-        <X size={14} />
-      </button>
-    </div>
+    <Toast
+      message={toast.message}
+      type={toast.isError ? 'error' : 'success'}
+      onClose={() => setToast(null)}
+      onUndo={toast.undoChargeId ? handleUndo : undefined}
+      look="recurring"
+    />
   );
 
   return (

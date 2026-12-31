@@ -14,6 +14,7 @@ import {
 } from '@/components/features/mobile/MobileHeader';
 import { MoreSheet } from '@/components/features/mobile/MoreSheet';
 import { TabBar } from '@/components/features/mobile/TabBar';
+import { useKeyboardRoom } from '@/hooks/useKeyboardRoom';
 import { isBankCallback } from '@/lib/banking-state';
 import { activeTab, isInSection, pageTitle, TOP_MENU } from '@/lib/navigation';
 
@@ -23,6 +24,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
+
+  useKeyboardRoom();
 
   useEffect(() => {
     if (status === 'anonymous') router.replace('/login');

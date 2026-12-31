@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { AlertCircle, Trash2, X } from 'lucide-react';
 import {
   useDisconnectBroker,
   useSyncInvestments,
   useUpdateConnection,
 } from '@/hooks/useInvestments';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import type { InvestmentConnectionResponse } from '@/types/investments';
 import { BrokerDisconnectNotice } from './BrokerDisconnectNotice';
 import { formatFullDate, validateQueryId, validateToken } from './format';
@@ -20,6 +21,7 @@ export function ManageConnectionDialog({
   connection,
   onClose,
 }: ManageConnectionDialogProps) {
+  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
   const [token, setToken] = useState('');
   const [queryId, setQueryId] = useState(connection.query_id);
   const [expiresAt, setExpiresAt] = useState(connection.token_expires_at ?? '');
@@ -29,14 +31,6 @@ export function ManageConnectionDialog({
   const updateConnection = useUpdateConnection();
   const disconnectBroker = useDisconnectBroker();
   const syncInvestments = useSyncInvestments();
-
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
 
   function handleSave(e: FormEvent) {
     e.preventDefault();
@@ -63,7 +57,7 @@ export function ManageConnectionDialog({
     const expiryChanged = (expiresAt || null) !== connection.token_expires_at;
 
     if (!trimmedToken && !queryChanged && !expiryChanged) {
-      onClose();
+      close();
       return;
     }
 
@@ -88,14 +82,14 @@ export function ManageConnectionDialog({
         if (shouldResync) {
           syncInvestments.mutate();
         }
-        onClose();
+        close();
       },
     });
   }
 
   function handleDisconnect() {
     disconnectBroker.mutate(undefined, {
-      onSuccess: () => onClose(),
+      onSuccess: close,
     });
   }
 
@@ -112,20 +106,18 @@ export function ManageConnectionDialog({
         : null);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="manage-connection-title"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#303333]/35 p-4 backdrop-blur-sm"
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      {...backdropProps}
+      className="sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-3xl bg-white p-0 shadow-card-lg backdrop:bg-[#303333]/35 backdrop:backdrop-blur-sm"
     >
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-3xl bg-white p-6 shadow-card-lg">
-        <div className="flex items-start justify-between gap-4">
+      <div className="p-6">
+        <div className="sheet-head flex items-start justify-between gap-4">
           <div>
             <h2
-              id="manage-connection-title"
+              id={titleId}
               className="text-lg font-bold text-[#303333]"
             >
               Gestionar conexión
@@ -138,7 +130,7 @@ export function ManageConnectionDialog({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             aria-label="Cerrar"
             className="rounded-full p-1.5 text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] transition-colors"
           >
@@ -220,7 +212,7 @@ export function ManageConnectionDialog({
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
-              onClick={onClose}
+              onClick={close}
               className="rounded-full bg-[#f3f4f3] px-5 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors"
             >
               Cancelar
@@ -270,6 +262,6 @@ export function ManageConnectionDialog({
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

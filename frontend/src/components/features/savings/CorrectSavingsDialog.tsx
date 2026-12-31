@@ -42,7 +42,7 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
       onClick={(event) => {
         if (event.target === dialogRef.current) onClose();
       }}
-      className="m-auto w-[calc(100vw-2rem)] max-w-sm rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+      className="sheet m-auto w-[calc(100vw-2rem)] max-w-sm rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <form
         onSubmit={(event) => {
@@ -51,7 +51,7 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
         }}
         className="p-5 sm:p-6"
       >
-        <h2 id="correct-savings-title" className="text-base font-bold text-[#303333]">
+        <h2 id="correct-savings-title" className="sheet-head text-base font-bold text-[#303333]">
           Corregir saldo
         </h2>
         <p className="mt-1 text-xs text-[#5d605f]">
@@ -91,7 +91,7 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
               : null}
         </p>
 
-        <div className="mt-4 flex gap-2">
+        <div className="sheet-actions mt-4 flex gap-2">
           <button
             ref={cancelRef}
             type="button"

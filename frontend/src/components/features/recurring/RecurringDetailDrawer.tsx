@@ -202,10 +202,10 @@ export function RecurringDetailDrawer({
       onClick={(event) => {
         if (event.target === dialogRef.current) close();
       }}
-      className="m-0 ml-auto h-dvh max-h-none w-full max-w-lg flex-col bg-white p-0 shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm open:flex"
+      className="sheet m-0 ml-auto h-dvh max-h-none w-full max-w-lg flex-col bg-white p-0 shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm open:flex"
     >
       {/* Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-[#f3f4f3] px-6 py-5">
+      <div className="sheet-head flex items-start justify-between gap-3 border-b border-[#f3f4f3] px-6 py-5">
         <div className="min-w-0">
           <p className="text-[11px] font-bold uppercase tracking-widest text-[#9ca3af]">
             {detail ? statusLabel(detail.status) : 'Detalle'}
@@ -247,7 +247,7 @@ export function RecurringDetailDrawer({
       )}
 
       {/* Scrollable body */}
-      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
+      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 movil:px-5 movil:pb-[calc(1.25rem+var(--safe-bottom))]">
         {isLoading && (
           <div className="space-y-3">
             <div className="h-20 animate-pulse rounded-2xl bg-[#f3f4f3]" />

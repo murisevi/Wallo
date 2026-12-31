@@ -45,6 +45,10 @@ const ANSWERS = {
   '/budgets/categories': [CATEGORY],
   '/categories/': [CATEGORY],
   '/banking/connections/closures': [],
+  '/goals/': {
+    goals: [], total_saved: '0', total_target: '0', total_balance: '1', reserved_for_goals: '0',
+    available_to_reserve: '1', active_count: 0, completed_count: 0,
+  },
   '/investments/connection': null,
   '/investments/sync/automatic': null,
 };

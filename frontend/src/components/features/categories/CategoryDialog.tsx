@@ -112,10 +112,10 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
       onClick={(event) => {
         if (event.target === dialogRef.current) close();
       }}
-      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+      className="sheet m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <div className="p-4 sm:p-6">
-        <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="sheet-head mb-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2
               id={titleId}
@@ -183,28 +183,30 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
           </fieldset>
         )}
 
-        <div className="mt-4 flex gap-2">
-          <button
-            type="button"
-            onClick={close}
-            className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={mutation.isPending || selected === undefined}
-            className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
-          >
-            {mutation.isPending ? 'Guardando…' : 'Guardar'}
-          </button>
+        <div className="sheet-actions mt-4">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={close}
+              className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={mutation.isPending || selected === undefined}
+              className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
+            >
+              {mutation.isPending ? 'Guardando…' : 'Guardar'}
+            </button>
+          </div>
+          {mutation.isError && (
+            <p role="alert" className="mt-2 text-center text-xs text-red-600">
+              {mutation.error.message}
+            </p>
+          )}
         </div>
-        {mutation.isError && (
-          <p role="alert" className="mt-2 text-center text-xs text-red-600">
-            {mutation.error.message}
-          </p>
-        )}
       </div>
     </dialog>
   );

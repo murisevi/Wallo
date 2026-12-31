@@ -54,10 +54,10 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
       aria-labelledby={titleId}
       onClose={onClose}
       {...backdropProps}
-      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+      className="sheet m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div className="p-4 sm:p-6">
-        <div className="mb-5 flex items-center justify-between">
+        <div className="sheet-head mb-5 flex items-center justify-between">
           <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">
             Nuevo Presupuesto
           </h2>
@@ -111,7 +111,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
 
           {error && <p role="alert" className="text-xs font-medium text-red-600">{error}</p>}
 
-          <div className="flex gap-3 pt-1">
+          <div className="sheet-actions flex gap-3 pt-1">
             <button
               type="button"
               onClick={close}

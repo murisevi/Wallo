@@ -30,6 +30,8 @@ export function useModalDialog() {
         openerRef.current = active;
       }
       dialog.showModal();
+      // The first control may be far below: start at the beginning all the same.
+      dialog.scrollTop = 0;
     }
 
     return () => {
