@@ -13,7 +13,7 @@ interface CategoryBadgeProps {
  * Pill badge for a transaction category.
  *
  * - Background: 12% opacity tint of `color` (CSS hex + "20").
- * - Text: `color` at full opacity.
+ * - Keep the hue, darkening even very light custom colours for readable text.
  * - Suggestion: dashed border + "?" suffix to signal the user should confirm or correct.
  */
 export function CategoryBadge({
@@ -28,6 +28,7 @@ export function CategoryBadge({
 
   return (
     <Tag
+      type={onClick ? 'button' : undefined}
       onClick={onClick}
       title={
         isSuggested
@@ -35,23 +36,27 @@ export function CategoryBadge({
           : undefined
       }
       className={[
-        'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold',
+        'inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold text-[#303333]',
         isSuggested ? 'border border-dashed' : '',
-        onClick ? 'cursor-pointer transition-opacity hover:opacity-75' : '',
+        onClick
+          ? 'cursor-pointer hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/50'
+          : '',
       ]
         .filter(Boolean)
         .join(' ')}
       style={{
         backgroundColor: `${color}20`,
-        color,
-        borderColor: isSuggested ? color : undefined,
+        color: `color-mix(in srgb, ${color} 38%, black)`,
       }}
     >
       {name}
       {isSuggested && (
-        <span className="font-bold opacity-60" aria-label="sugerida">
-          ?
-        </span>
+        <>
+          <span className="font-bold" aria-hidden="true">
+            ?
+          </span>
+          <span className="sr-only"> (sugerida)</span>
+        </>
       )}
     </Tag>
   );

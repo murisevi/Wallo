@@ -96,19 +96,23 @@ export default function BudgetsPage() {
         {/* Month selector */}
         <div className="flex shrink-0 items-center gap-2 rounded-full border border-[#e8e9e8] bg-white px-3 py-2 shadow-sm">
           <button
+            type="button"
+            aria-label="Mes anterior"
             onClick={prevMonthNav}
             className="flex h-7 w-7 items-center justify-center rounded-full text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
-            <ChevronLeft size={16} />
+            <ChevronLeft size={16} aria-hidden="true" />
           </button>
           <span className="min-w-[130px] text-center text-sm font-semibold text-[#303333]">
             {MONTH_NAMES[month - 1]} {year}
           </span>
           <button
+            type="button"
+            aria-label="Mes siguiente"
             onClick={nextMonthNav}
             className="flex h-7 w-7 items-center justify-center rounded-full text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
-            <ChevronRight size={16} />
+            <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
       </div>

@@ -71,16 +71,20 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
           </div>
           <div className="flex shrink-0 gap-1">
             <button
+              type="button"
+              aria-label={`Editar objetivo ${goal.name}`}
               onClick={() => onEdit(goal)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#9ca3af] hover:bg-[#f3f4f3] hover:text-[#5d605f] transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 transition-colors"
             >
-              <Pencil size={13} />
+              <Pencil size={13} aria-hidden="true" />
             </button>
             <button
+              type="button"
+              aria-label={`Eliminar objetivo ${goal.name}`}
               onClick={() => onDelete(goal)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#9ca3af] hover:bg-red-50 hover:text-red-500 transition-colors"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 transition-colors"
             >
-              <Trash2 size={13} />
+              <Trash2 size={13} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -127,10 +131,11 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
               />
             ) : (
               <button
+                type="button"
                 onClick={() => setShowPanel(true)}
                 className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-[#cce8d7] py-2 text-sm font-medium text-[#0060ad] hover:border-[#0060ad] hover:bg-[#f0f7ff] transition-colors"
               >
-                <Plus size={14} />
+                <Plus size={14} aria-hidden="true" />
                 Reservar
               </button>
             )}
