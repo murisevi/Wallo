@@ -7,6 +7,8 @@ import pytest
 
 from app.banking.statement import (
     Baseline,
+    Doubt,
+    DoubtError,
     Hidden,
     Movement,
     Pair,
@@ -187,6 +189,24 @@ def test_cancelled_never_recovered(status):
 def test_nearby_free_row_stops(extra):
     with pytest.raises(StatementError, match="libre"):
         match([row(), extra], [payment()], booked=1, created=1)
+
+
+def test_doubts_name_every_row_only_in_the_private_details():
+    m = payment()
+    rows = [row(), row(2, day=OLD + DAY), row(3, day=OLD + 9 * DAY), row(4, "Café")]
+    with pytest.raises(DoubtError, match="libre") as error:
+        match(rows, [m], booked=1, created=3)
+    assert error.value.code == "doubt"
+    assert error.value.doubts == (Doubt((4,), (m,)), Doubt((2,), (m,)))
+    assert str(error.value) == "Una fila libre podría duplicar un oculto."
+
+    other = payment(2, description="Libro")
+    with pytest.raises(DoubtError, match="inequívoca") as error:
+        match([row(), row(2)], [m, other], booked=2)
+    assert error.value.doubts == (Doubt((1, 2), (m, other)),)
+    with pytest.raises(DoubtError, match="Sobran") as error:
+        match(recent=[VISIBLE, row(7, day=RECENT)])
+    assert error.value.doubts == (Doubt((7,)),)
 
 
 def test_free_rows_outside_collision_window_and_signed_amounts():

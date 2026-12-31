@@ -5,7 +5,7 @@ from io import StringIO
 
 import pytest
 
-from app.banking.statement import Statement, StatementError, read_statement
+from app.banking.statement import Doubt, Statement, StatementError, read_statement
 
 HEADER = ["Fecha operación", "Fecha valor", "Concepto", "Importe (EUR)", "Saldo €"]
 FIRST = ["08/03/2031", "9-3-2031", "Té, frío", "\u22121.000,25 €", "9.000,00"]
@@ -58,21 +58,23 @@ def test_wrong_columns(header):
 
 
 @pytest.mark.parametrize(
-    "rows, reason",
+    "rows, reason, where",
     [
-        ([], "número"),
-        ([SECOND, THIRD, LAST], "número"),
-        ([FIRST, FIRST, THIRD, LAST], "repetida"),
-        ([FIRST, SECOND, LAST, THIRD], "desordenadas"),
-        ([FIRST, SECOND, THIRD, [*LAST[:-1], "100"]], "encadenan"),
-        ([FIRST, SECOND, THIRD, [*LAST[:3], "-5", "8999"]], "final"),
-        ([FIRST, SECOND, THIRD, LAST[:-1]], "ilegible"),
-        ([FIRST, SECOND, THIRD, [*LAST, "extra"]], "ilegible"),
+        ([], "número", ()),
+        ([SECOND, THIRD, LAST], "número", ()),
+        ([THIRD, FIRST, FIRST, LAST], "repetida", (2, 3)),
+        ([FIRST, SECOND, LAST, THIRD], "desordenadas", ()),
+        ([FIRST, SECOND, THIRD, [*LAST[:-1], "100"]], "encadenan", (4,)),
+        ([FIRST, SECOND, THIRD, [*LAST[:3], "-5", "8999"]], "final", ()),
+        ([FIRST, SECOND, LAST[:-1], THIRD], "ilegible", (3,)),
+        ([FIRST, SECOND, THIRD, [*LAST, "extra"]], "ilegible", (4,)),
     ],
 )
-def test_invalid_statement(rows, reason):
-    with pytest.raises(StatementError, match=reason):
+def test_invalid_statement(rows, reason, where):
+    with pytest.raises(StatementError, match=reason) as error:
         read(*rows)
+    assert error.value.code == "statement"
+    assert error.value.doubts == ((Doubt(where),) if where else ())
 
 
 @pytest.mark.parametrize(

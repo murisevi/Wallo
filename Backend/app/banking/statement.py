@@ -14,8 +14,34 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 
+@dataclass(frozen=True)
+class Doubt:
+    """Rows (by number) and movements that cannot be told apart. Private report only."""
+
+    rows: tuple[int, ...] = ()
+    movements: tuple[Movement, ...] = ()
+
+
 class StatementError(ValueError):
-    """Only fixed messages, safe to report without the underlying bank data."""
+    """Fixed message and code, safe to show. The bank data is only in doubts."""
+
+    code = "statement"
+
+    def __init__(self, message: str, *doubts: Doubt) -> None:
+        super().__init__(message)
+        self.doubts = doubts
+
+
+class MeasurementError(StatementError):
+    """What Wallo holds is not what was measured."""
+
+    code = "baseline"
+
+
+class DoubtError(StatementError):
+    """A row or a movement could belong to more than one payment, or to none."""
+
+    code = "doubt"
 
 
 @dataclass(frozen=True)
@@ -78,10 +104,10 @@ def _money(value: str, currency: str) -> Decimal:
 
 def _read_rows(source: Iterable[str], currency: str) -> tuple[Row, ...]:
     reader = csv.reader(source, strict=True)
+    rows: list[Row] = []
+    seen: dict[tuple[Date, Date, str, Decimal, Decimal], int] = {}
     try:
         _check_header(next(reader, []), currency)
-        rows = []
-        seen = set()
         for number, record in enumerate(reader, 1):
             day, value_day, text, amount, balance = (s.strip() for s in record)
             if not text or "\x00" in text:
@@ -94,14 +120,16 @@ def _read_rows(source: Iterable[str], currency: str) -> tuple[Row, ...]:
                 _money(balance, currency),
             )
             if fields in seen:
-                raise StatementError("Fila repetida.")
-            seen.add(fields)
+                raise StatementError("Fila repetida.", Doubt((seen[fields], number)))
+            seen[fields] = number
             rows.append(Row(number, *fields))
         return tuple(rows)
     except StatementError:
         raise
     except (csv.Error, ValueError, InvalidOperation):
-        raise StatementError("Hay una fila ilegible.") from None
+        raise StatementError(
+            "Hay una fila ilegible.", Doubt((len(rows) + 1,))
+        ) from None
 
 
 def _starts(rows: list[Row]) -> set[Decimal]:
@@ -152,7 +180,9 @@ def _balances(rows: tuple[Row, ...]) -> tuple[Decimal, Decimal]:
         starts = {s - delta for s in _starts(days[day])}
         openings = starts if openings is None else openings & starts
         if not openings:
-            raise StatementError("Los saldos no encadenan.")
+            raise StatementError(
+                "Los saldos no encadenan.", Doubt(tuple(r.number for r in days[day]))
+            )
         delta += sum(row.amount for row in days[day])
     if not openings or len(openings) != 1:
         raise StatementError("El saldo inicial no es único.")
@@ -245,7 +275,9 @@ class Review:
 class ReviewRequired(StatementError):
     """The details are for the private report only. Count later IDs, not pairs."""
 
-    def __init__(self, review: tuple[Review, ...]):
+    code = "review"
+
+    def __init__(self, review: tuple[Review, ...]) -> None:
         super().__init__("Hay que revisar las altas posteriores a la medición.")
         self.review = review
 
@@ -278,7 +310,7 @@ def _check_scope(
         or len({m.id for m in movements}) != len(movements)
         or len({r.number for r in statement.rows}) != len(statement.rows)
     ):
-        raise StatementError("Medición o identificadores no válidos.")
+        raise MeasurementError("Medición o identificadores no válidos.")
     for m in movements:
         if (
             m.currency != statement.currency
@@ -289,7 +321,9 @@ def _check_scope(
                 and m.account_id not in baseline.hidden_account_ids
             )
         ):
-            raise StatementError("Movimiento fuera del ámbito de la medición.")
+            raise MeasurementError(
+                "Movimiento fuera del ámbito de la medición.", Doubt(movements=(m,))
+            )
 
 
 def _assign(
@@ -301,6 +335,7 @@ def _assign(
     if not visible and len(rows) == len(movements) == 1 and movements[0].booked:
         return [Pair(rows[0], movements[0])], [], []
 
+    doubt = Doubt(tuple(r.number for r in rows), tuple(movements))
     available: dict[str, list[Row]] = defaultdict(list)
     for row in reversed(rows):
         available[_text(row)].append(row)
@@ -311,12 +346,12 @@ def _assign(
     for m in sorted(movements, key=lambda m: not m.booked):
         text = _text(m)
         if not text:
-            raise StatementError("Falta el concepto para identificar el movimiento.")
+            raise DoubtError("Falta el concepto para identificar el movimiento.", doubt)
         if available[text]:
             if m.booked:
                 confirmed[text].append(m)
             elif pending[text] > len(available[text]):
-                raise StatementError("No se distinguen los pendientes.")
+                raise DoubtError("No se distinguen los pendientes.", doubt)
             else:
                 pending[text] -= 1
             paired.append(Pair(available[text].pop(), m))
@@ -325,10 +360,10 @@ def _assign(
             if m.is_manually_corrected and (
                 not kept.is_manually_corrected or m.category_id != kept.category_id
             ):
-                raise StatementError("Un pendiente oculto tiene otra corrección.")
+                raise DoubtError("Un pendiente oculto tiene otra corrección.", doubt)
             copies.append(Hidden(m, "pending_copy", kept))
         else:
-            raise StatementError("No hay fila inequívoca para un movimiento.")
+            raise DoubtError("No hay fila inequívoca para un movimiento.", doubt)
     used = {p.row.number for p in paired}
     return paired, [row for row in rows if row.number not in used], copies
 
@@ -366,8 +401,7 @@ def _near_hidden(row: Row, movement: Movement) -> bool:
     if row.amount == movement.amount or row.date != movement.date:
         return _possible_copy(row, movement)
     a, b = _text(row), _text(movement)
-    if not a or not b:
-        raise StatementError("Falta el concepto para descartar una copia.")
+    # A missing text is in any other: it cannot rule out a copy.
     if a in b or b in a:
         return True
     left = set(re.findall(r"[^\W_]+", _plain(row.description)))
@@ -383,10 +417,13 @@ def _visible(rows: list[Row], active: list[Movement], baseline: Baseline) -> lis
         or any(m.cancelled for m in originals)
         or any(m.date < baseline.visible_from for m in active)
     ):
-        raise StatementError("Han cambiado los originales o su periodo.")
+        raise MeasurementError("Han cambiado los originales o su periodo.")
     pairs, extra, _ = _pair_groups(rows, originals, visible=True)
     if extra:
-        raise StatementError("Sobran filas en el periodo visible.")
+        raise DoubtError(
+            "Sobran filas en el periodo visible.",
+            Doubt(tuple(r.number for r in extra)),
+        )
     return pairs
 
 
@@ -409,12 +446,13 @@ def _winner(group: list[Movement]) -> Movement:
         return group[0]
     if len(corrected) == 1:
         return corrected[0]
+    doubt = Doubt(movements=tuple(group))
     times = [m.corrected_at for m in corrected if m.corrected_at is not None]
     if len(times) != len(corrected) or any(t.utcoffset() is None for t in times):
-        raise StatementError("Falta la fecha de una corrección.")
+        raise DoubtError("Falta la fecha de una corrección.", doubt)
     latest = max(times)
     if times.count(latest) != 1:
-        raise StatementError("No se distingue la última corrección.")
+        raise DoubtError("No se distingue la última corrección.", doubt)
     return next(m for m in corrected if m.corrected_at == latest)
 
 
@@ -438,7 +476,10 @@ def _deduplicate(movements: list[Movement]) -> tuple[list[Movement], list[Hidden
             unique.extend(group)
             continue
         if len(accounts) != len(group) or not _text(group[0]):
-            raise StatementError("Referencia repetida ambigua entre conexiones.")
+            raise DoubtError(
+                "Referencia repetida ambigua entre conexiones.",
+                Doubt(movements=tuple(group)),
+            )
         winner = _winner(group)
         unique.append(winner)
         hidden.extend(
@@ -471,16 +512,20 @@ def match_statement(
     )
     recover, create, copies = _pair_groups(old, candidates, visible=False)
     hidden.extend(copies)
-    for row in create:
-        if any(_near_hidden(row, m) for m in candidates):
-            raise StatementError("Una fila libre podría duplicar un oculto.")
+    doubts = [
+        Doubt((row.number,), near)
+        for row in create
+        if (near := tuple(m for m in candidates if _near_hidden(row, m)))
+    ]
+    if doubts:
+        raise DoubtError("Una fila libre podría duplicar un oculto.", *doubts)
     booked = sum(p.movement.booked for p in recover)
     if (booked, len(recover) - booked, len(create)) != (
         baseline.booked,
         baseline.pending,
         baseline.created,
     ):
-        raise StatementError("No coinciden los recuentos de la medición.")
+        raise MeasurementError("No coinciden los recuentos de la medición.")
     later = tuple(m for m in active if m.created_at > baseline.measured_at)
     review = _review(later, active, old)
     # Last, so that nobody reviews payments when something else stops anyway.
