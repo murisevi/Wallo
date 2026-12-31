@@ -2,9 +2,10 @@
 
 Without the user asking for it, a bank serves each account 4 times a day at most
 (article 36(5) of the EU Regulation 2018/389). Opening the app does not count as asking,
-according to the European Banking Authority, but pressing "Actualizar" does. So the
-automatic syncs share those 4: one early every day, so that the figures of the morning
-are ready, and the rest when the user opens the app and the data is no longer recent.
+according to the European Banking Authority, but pressing "Actualizar" does. Wallo also
+counts signing in, when the user has just typed their password. So the automatic syncs
+share those 4: one early every day, so that the figures of the morning are ready, and
+the rest when the user opens the app and the data is no longer recent.
 """
 
 from __future__ import annotations
@@ -42,7 +43,10 @@ MAX_UNATTENDED_SYNCS = 4
 # Slightly over a day: the requests go out a little after the sync starts.
 LIMIT_WINDOW = timedelta(hours=24, minutes=10)
 # Data newer than this is recent enough for someone who opens the app.
-RECENT = timedelta(hours=2)
+# With 4 syncs a day, this also spreads them over it.
+RECENT = timedelta(hours=5)
+# Signing in twice in a row, or in two browsers, asks the banks once.
+LOGIN_COOLDOWN = timedelta(minutes=3)
 # What Enable Banking recommends waiting after a bank reaches its limit.
 AFTER_LIMIT_REACHED = timedelta(hours=6)
 # 5 or 6 in the morning in Spain, once the banks have closed the day.
@@ -52,8 +56,14 @@ CHECK_EVERY = timedelta(minutes=15)
 
 class Trigger(Enum):
     USER = auto()  # Pressed the button
+    LOGIN = auto()  # Signed in
     VISIT = auto()  # Opened the app
     DAILY = auto()  # Nobody did anything
+
+
+def _is_attended(trigger: Trigger) -> bool:
+    """Whether the user is there asking for it: the daily limit does not apply."""
+    return trigger in (Trigger.USER, Trigger.LOGIN)
 
 
 # One sync at a time for each user. An entry disappears when nobody holds its lock.
@@ -78,7 +88,8 @@ def is_due(
     """
     if trigger is Trigger.USER:
         return True
-    if sum(not attempt.is_attended for attempt in attempts) >= MAX_UNATTENDED_SYNCS:
+    unattended = sum(not attempt.is_attended for attempt in attempts)
+    if not _is_attended(trigger) and unattended >= MAX_UNATTENDED_SYNCS:
         return False
     if not attempts:
         return True
@@ -86,7 +97,10 @@ def is_due(
     last_start = as_aware(last.started_at)
     if trigger is Trigger.DAILY and last_start >= _last_daily_sync_time(now):
         return False
-    wait = AFTER_LIMIT_REACHED if last.error == "rate_limited" else RECENT
+    if last.error == "rate_limited":
+        wait = AFTER_LIMIT_REACHED
+    else:
+        wait = LOGIN_COOLDOWN if trigger is Trigger.LOGIN else RECENT
     return now - last_start >= wait
 
 
@@ -131,7 +145,7 @@ async def _claim(
     db.add_all(
         BankSyncAttempt(
             connection_id=connection_id,
-            is_attended=trigger is Trigger.USER,
+            is_attended=_is_attended(trigger),
             started_at=now,
         )
         for connection_id in claimed
@@ -169,9 +183,9 @@ async def sync_user(
     """Bring the user's banks up to date, if it is time to. Commits.
 
     Returns whether there may be new data since the call. The PSU headers tell the bank
-    that the user is asking, so only that trigger may send them.
+    that the user is asking, so only the attended triggers may send them.
     """
-    if trigger is not Trigger.USER:
+    if not _is_attended(trigger):
         psu_ip = psu_user_agent = None
     requested_at = _now()
     await db.commit()  # No transaction stays open while it waits for its turn

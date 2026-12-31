@@ -136,20 +136,26 @@ def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
 
 
+def claim_expired(conn: BrokerConnection, now: datetime) -> bool:
+    return conn.sync_status == "running" and (
+        conn.sync_started_at is None
+        or _aware(conn.sync_started_at) < now - CLAIM_EXPIRES_AFTER
+    )
+
+
 def needs_sync(conn: BrokerConnection, now: datetime) -> bool:
-    """Whether opening the section should start a sync."""
+    """Whether opening the app should start a sync."""
     # Repeating rejected credentials makes IBKR block the user.
     if conn.status == "error":
         return False
-    started_at = _aware(conn.sync_started_at) if conn.sync_started_at else None
     if conn.sync_status == "running":
-        return started_at is None or started_at < now - CLAIM_EXPIRES_AFTER
+        return claim_expired(conn, now)
     if conn.last_report_date and conn.last_report_date >= previous_business_day(
         now.date()
     ):
         return False
     attempts = [
-        started_at,
+        _aware(conn.sync_started_at) if conn.sync_started_at else None,
         _aware(conn.last_synced_at) if conn.last_synced_at else None,
     ]
     last_attempt = max((at for at in attempts if at), default=None)
@@ -427,6 +433,9 @@ class _Sync:
         values: dict[str, Any] = {
             "last_error_code": code,
             "last_error_message": message,
+            # A restart after this commit must not leave the error running.
+            "sync_status": "idle",
+            "sync_claim_id": None,
         }
         if blocking:
             values["status"] = "error"

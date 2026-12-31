@@ -146,8 +146,9 @@ def get_psu_headers(request: Request) -> PsuHeaders:
     """What tells the bank that the user is asking for the data right now.
 
     With them, the limit of 4 downloads a day does not apply. Use them only for what
-    the user asks for explicitly. Trust X-Forwarded-For ONLY when the direct peer
-    matches ``TRUSTED_PROXY_IPS`` (T2.7, T3.9).
+    the user asks for explicitly, or when they have just signed in. Trust
+    X-Forwarded-For ONLY when the direct peer matches ``TRUSTED_PROXY_IPS`` (T2.7,
+    T3.9).
     """
     client_host = request.client.host if request.client else None
     forwarded_for = ""
@@ -447,6 +448,27 @@ async def sync_automatically(
         return AutomaticSyncResponse(updated=False)
     updated = await sync_user(
         db, eb_client, current_user.id, Trigger.VISIT, redis=redis
+    )
+    return AutomaticSyncResponse(updated=updated)
+
+
+@router.post("/sync/login", response_model=AutomaticSyncResponse)
+async def sync_on_login(
+    current_user: CurrentUser,
+    eb_client: EBClient,
+    db: DbSession,
+    redis: RedisClient,
+    psu: Psu,
+) -> AutomaticSyncResponse:
+    """Refresh everything because the user has just signed in.
+
+    It forwards the PSU headers, so it does not spend the daily limit of the banks. A
+    short cooldown keeps several logins in a row from repeating it.
+    """
+    if not settings.banking_auto_sync:
+        return AutomaticSyncResponse(updated=False)
+    updated = await sync_user(
+        db, eb_client, current_user.id, Trigger.LOGIN, redis=redis, **psu
     )
     return AutomaticSyncResponse(updated=updated)
 
