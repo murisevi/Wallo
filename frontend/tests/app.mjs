@@ -69,7 +69,7 @@ const ANSWERS = {
   '/investments/sync/automatic': null,
 };
 
-/** A page with the session open. `asked` are the requests, and `answers` can be changed. */
+/** A page with the session open. `asked` are the requests, and `answer` can give another one. */
 export async function newPage(browser, url, options) {
   const context = await browser.newContext({ viewport: { width: 390, height: 780 }, ...options });
   await context.addInitScript(() => {
@@ -80,7 +80,7 @@ export async function newPage(browser, url, options) {
   await page.route('http://localhost:8000/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace(/^\/api\/v1/, '');
-    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*, authorization, content-type' };
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*, authorization, content-type', 'Access-Control-Allow-Methods': '*' };
     if (request.method() === 'OPTIONS') return route.fulfill({ headers });
     app.asked.push(path);
     if (path === '/banking/connections') {
@@ -95,6 +95,8 @@ export async function newPage(browser, url, options) {
       const answer = await app.sync();
       return answer ? route.fulfill({ headers, ...answer }) : route.abort();
     }
+    const own = await app.answer?.(path, request);
+    if (own) return route.fulfill({ headers, ...own });
     const json = ANSWERS[path];
     return json === undefined ? route.fulfill({ headers, status: 404, json: {} }) : route.fulfill({ headers, json });
   });

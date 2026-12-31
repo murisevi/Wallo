@@ -26,7 +26,7 @@ export function TransferHalfSummary({ half }: { half: TransferHalf }) {
       </span>
       <span
         className={`shrink-0 text-sm font-bold tabular-nums ${
-          amount > 0 ? 'text-[#1a6b3c]' : 'text-red-500'
+          amount > 0 ? 'text-[#1a6b3c]' : 'text-red-500 movil:text-[#303333]'
         }`}
       >
         {amount > 0 ? '+ ' : '- '}

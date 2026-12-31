@@ -1,0 +1,293 @@
+/**
+ * The movements on a phone: the list by days, the sheets, and going back from them. After
+ * npm run build, with Playwright and its browsers installed:
+ *   node tests/mobile/movements.mjs [webkit|chromium ...]
+ * The bank is invented (bank.mjs): no backend is required.
+ */
+import assert from 'node:assert/strict';
+import { newPage, playwright, startApp } from '../app.mjs';
+import { createBank } from './bank.mjs';
+
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['webkit', 'chromium'];
+const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' };
+
+async function openPhone(browser, url, { count = 200, path = '/transactions', ...options } = {}) {
+  const app = await newPage(browser, url, { ...PHONE, ...options });
+  const bank = createBank(count);
+  app.answer = bank.answer;
+  await app.page.goto(`${url}${path}`);
+  await app.page.locator('[data-movement]').first().waitFor();
+  const row = (id) => app.page.locator(`[data-movement="${id}"]`);
+  const sheet = app.page.getByRole('dialog', { name: 'Movimiento' });
+  return { ...app, bank, row, sheet, close: () => app.page.context().close() };
+}
+
+const scrollOf = (page) => page.evaluate(() => Math.round(window.scrollY));
+const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 2, `${what}: ${a} and ${b}`);
+
+/** Everything of each row is in sight, whatever its length, and nothing moves sideways. */
+async function list(browser, url) {
+  for (const [width, height] of [[320, 568], [390, 844], [402, 874], [844, 390]]) {
+    const { page, row, close } = await openPhone(browser, url, { viewport: { width, height } });
+    const where = `${width} px`;
+    assert.equal(await page.getByRole('table').count(), 0, where);
+    assert.ok((await page.evaluate(() => document.documentElement.scrollWidth)) <= width, where);
+    const cut = await page.locator('[data-movement]').evaluateAll((rows) => rows.flatMap((one) => {
+      const amount = one.lastElementChild.lastElementChild;
+      const title = one.lastElementChild.firstElementChild;
+      const [a, t, r] = [amount, title, one].map((node) => node.getBoundingClientRect());
+      const isWhole = amount.scrollWidth <= Math.ceil(a.width) && a.right <= r.right && t.right <= a.left && t.width >= 40;
+      return isWhole && r.height >= 44 ? [] : [one.textContent];
+    }));
+    assert.deepEqual(cut, [], where);
+    if (width === 390) {
+      const text = async (id) => (await row(id).innerText()).replace(/[\s\u00a0]+/g, ' ');
+      assert.match(await text('metro'), /Metro Billete Transporte · Pendiente - 12,20 €/);
+      assert.match(await text('havn'), /- 86,00 DKK ≈ 11,53 €/);
+      assert.match(await text('lumen'), /¿Ocio y deporte\?/);
+      assert.match(await text('moved'), /Traspaso: Banco Norte → Nordbank/);
+      assert.match(await text('refund'), /Devolución: Ropa y calzado \+ 39,90 €/);
+      assert.match(await text('cancelled'), /Cancelado/);
+      assert.match(await text('unknown'), /Sin categoría/);
+      assert.deepEqual((await page.locator('main h2[id^="day-"]').allInnerTexts()).slice(0, 2), ['Hoy', 'Ayer']);
+      const color = (id) => row(id).locator('.tabular-nums').evaluate((it) => getComputedStyle(it).color);
+      assert.equal(await color('olivo'), 'rgb(48, 51, 51)', 'expenses in black');
+      assert.equal(await color('payroll'), 'rgb(26, 107, 60)', 'incomes in green');
+    }
+    await close();
+  }
+}
+
+/** Opening a movement is one step: going back, the cross and Escape close it, all the same. */
+async function sheetAndBack(browser, url) {
+  const { page, row, sheet, asked, close } = await openPhone(browser, url);
+  const steps = () => page.evaluate(() => history.length);
+  await row('refund').evaluate((it) => it.scrollIntoView({ block: 'center' }));
+  const at = await scrollOf(page);
+  const before = await steps();
+  const address = page.url();
+  const requests = asked.length;
+  const ways = {
+    'going back': () => page.goBack(),
+    'the cross': () => sheet.getByRole('button', { name: 'Cerrar' }).tap(),
+    Escape: () => page.keyboard.press('Escape'),
+    'a touch outside': () => page.touchscreen.tap(195, 20),
+  };
+  for (const [way, leave] of Object.entries(ways)) {
+    await row('refund').tap();
+    await sheet.locator('p', { hasText: 'Zapatería Paso' }).waitFor();
+    assert.equal(page.url(), address, 'the address does not say what is open');
+    await leave();
+    await sheet.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => !history.state.walloSheet);
+    assert.equal(await steps(), before + 1, `only one step, with ${way}`);
+    near(await scrollOf(page), at, `the same place after ${way}`);
+  }
+  assert.equal(asked.length, requests, 'nothing is asked again');
+
+  // Forward opens it again, and a second touch while it closes does not open two.
+  await page.goForward();
+  await sheet.waitFor();
+  await page.evaluate(() => {
+    document.querySelector('dialog').close();
+    document.querySelector('[data-movement="olivo"]').click();
+  });
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(await steps(), before + 1);
+  await close();
+}
+
+/** To another section and back: the same sheet over the same place of the list. */
+async function elsewhereAndBack(browser, url) {
+  const { page, row, sheet, close } = await openPhone(browser, url);
+  await page.getByRole('button', { name: 'Ver más' }).tap();
+  await row('m20').waitFor();
+  assert.equal(new URL(page.url()).search, '?page=2');
+  await row('music').scrollIntoViewIfNeeded();
+  const at = await scrollOf(page);
+  await row('music').tap();
+  await sheet.getByRole('link', { name: 'Recurrente: Música Onda' }).tap();
+  await page.waitForURL('**/recurring?id=r1');
+  await page.goBack();
+  await sheet.getByText('Música Onda').first().waitFor();
+  near(await scrollOf(page), at, 'the list behind the sheet');
+  await page.goBack();
+  await sheet.waitFor({ state: 'detached' });
+  near(await scrollOf(page), at, 'the list');
+  assert.equal(await row('m20').count(), 1, 'what was loaded is still there');
+
+  // One more step leaves the list, and not only its second page.
+  await page.getByRole('navigation', { name: 'Secciones' }).getByRole('link', { name: 'Inicio' }).tap();
+  await page.waitForURL('**/dashboard');
+  await page.goBack();
+  await row('m20').waitFor();
+  near(await scrollOf(page), at, 'the list after Inicio');
+  await close();
+}
+
+/** What the sheet showed is forgotten: neither it nor an empty step is left. */
+async function reloadWithSheet(browser, url) {
+  const { page, row, sheet, close } = await openPhone(browser, url, { path: '/transactions?account_id=norte' });
+  await row('olivo').tap();
+  await sheet.waitFor();
+  await page.reload();
+  await row('olivo').waitFor();
+  await page.waitForFunction(() => !history.state?.walloSheet);
+  assert.equal(await sheet.count(), 0);
+  assert.equal(new URL(page.url()).search, '?account_id=norte');
+  await row('olivo').tap();
+  await sheet.waitFor();
+  await page.goBack();
+  await sheet.waitFor({ state: 'detached' });
+  await row('olivo').waitFor();
+  await close();
+}
+
+/** What a computer can do with a movement, from the sheet. */
+async function changes(browser, url) {
+  const { page, row, sheet, bank, close } = await openPhone(browser, url);
+  const said = (text) => sheet.getByRole('status').getByText(text).waitFor();
+  const hasCategory = (name) =>
+    sheet.getByRole('button', { name: 'Cambiar categoría' }).filter({ hasText: name }).waitFor();
+  await row('lumen').tap();
+  await sheet.getByRole('button', { name: 'Confirmar Ocio y deporte' }).tap();
+  await said('Categoría actualizada en 4 movimientos');
+  await hasCategory('Ocio y deporte');
+
+  await sheet.getByRole('button', { name: 'Cambiar categoría' }).tap();
+  const picker = page.getByRole('dialog', { name: 'Editar categoría' });
+  await picker.getByText('Transporte').tap();
+  await picker.getByText('Solo este movimiento').tap();
+  await picker.getByRole('button', { name: 'Guardar' }).tap();
+  await picker.waitFor({ state: 'detached' });
+  await hasCategory('Transporte');
+  assert.ok(await sheet.isVisible());
+
+  // Going back with the categories over the sheet closes both.
+  await sheet.getByRole('button', { name: 'Cambiar categoría' }).tap();
+  await picker.waitFor();
+  await page.goBack();
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(await picker.count(), 0);
+
+  await row('refund').tap();
+  await sheet.getByRole('button', { name: 'No es una devolución' }).tap();
+  await said('Hecho: ahora cuenta como ingreso');
+  await sheet.getByRole('button', { name: 'Deshacer' }).waitFor();
+  await sheet.getByRole('button', { name: 'Es un traspaso' }).tap();
+  const link = page.getByRole('dialog', { name: /De dónde vinieron/ });
+  await link.getByRole('button', { name: 'Cancelar' }).tap();
+  await link.waitFor({ state: 'detached' });
+  await sheet.getByRole('button', { name: 'Marcar como recurrente' }).tap();
+  const recurring = page.getByRole('dialog', { name: 'Nuevo pago o cobro recurrente' });
+  await recurring.waitFor();
+  await page.keyboard.press('Escape');
+  await recurring.waitFor({ state: 'detached' });
+  assert.ok(await sheet.isVisible(), 'only the one on top is closed');
+  await page.goBack();
+
+  // In a list of what has no category, a movement leaves it when it gets one.
+  bank.setCategory('unknown', null);
+  await page.goto(`${url}/transactions?category_id=uncategorized`);
+  await row('unknown').tap();
+  await sheet.getByRole('button', { name: 'Elegir categoría' }).tap();
+  await picker.getByText('Transporte').tap();
+  await picker.getByRole('button', { name: 'Guardar' }).tap();
+  await row('unknown').waitFor({ state: 'detached' });
+  await sheet.waitFor({ state: 'detached' });
+  await page.getByRole('status').getByText('Categoría actualizada').waitFor();
+  await page.waitForFunction(() => !history.state.walloSheet);
+  await close();
+}
+
+/** A movement arrives between two pages: none is shown twice, and none is lost. */
+async function pages(browser, url) {
+  const { page, row, bank, asked, sheet, close } = await openPhone(browser, url);
+  bank.add('new', 0, { description: 'Recién llegado', category: 'food' });
+  await page.getByRole('button', { name: 'Ver más' }).tap();
+  await row('new').waitFor();
+  const ids = await page.locator('[data-movement]').evaluateAll((all) => all.map((one) => one.dataset.movement));
+  assert.deepEqual(ids, bank.movements.slice(0, 40).map(({ id }) => id));
+  await page.getByText('40 de 201 movimientos').waitFor();
+  assert.equal(asked.filter((path) => path === '/transactions/').length, 3, 'the first page, twice');
+
+  // On the second page, and what was loaded is still there.
+  await row('m20').tap();
+  await sheet.getByRole('button', { name: 'Cambiar categoría' }).tap();
+  const picker = page.getByRole('dialog', { name: 'Editar categoría' });
+  await picker.getByText('Ocio y deporte').tap();
+  await picker.getByRole('button', { name: 'Guardar' }).tap();
+  await sheet.getByRole('button', { name: 'Cambiar categoría' }).filter({ hasText: 'Ocio y deporte' }).waitFor();
+  await page.goBack();
+  assert.match(await row('m20').innerText(), /Ocio y deporte/);
+  assert.equal(await page.locator('[data-movement]').count(), 40);
+
+  // Without a page in the middle, the list ends there and says so.
+  const answer = bank.answer;
+  const { page: broken, ...rest } = await newPage(browser, url, PHONE).then((app) => {
+    app.answer = (path, request) =>
+      new URL(request.url()).searchParams.get('page') === '2' ? { status: 400, json: { detail: 'No' } } : answer(path, request);
+    return app;
+  });
+  await broken.goto(`${url}/transactions?page=3`);
+  await broken.getByText('No se pudieron cargar las transacciones.').waitFor();
+  assert.equal(await broken.locator('[data-movement]').count(), 20);
+  assert.ok(rest.asked.length);
+  await broken.context().close();
+  await close();
+}
+
+/** Twelve thousand movements, and a thousand of them loaded. */
+async function many(browser, url) {
+  const { page, row, sheet, close } = await openPhone(browser, url, { count: 12_000, path: '/transactions?page=50' });
+  await page.waitForFunction(() => document.querySelectorAll('[data-movement]').length === 1000);
+  assert.equal(await page.getByRole('button', { name: 'Ver más' }).count(), 0);
+  await page.getByText('1000 de 12000 movimientos').waitFor();
+  const { slowest, frames } = await page.evaluate(async () => {
+    const times = [];
+    let last = performance.now();
+    for (let y = 0; y < document.documentElement.scrollHeight; y += 700) {
+      window.scrollTo(0, y);
+      await new Promise(requestAnimationFrame);
+      const now = performance.now();
+      times.push(now - last);
+      last = now;
+    }
+    times.sort((a, b) => a - b);
+    return { slowest: Math.round(times[Math.floor(times.length * 0.95)]), frames: times.length };
+  });
+  const started = Date.now();
+  await row('m900').tap();
+  await sheet.waitFor();
+  const opening = Date.now() - started;
+  console.log(`  1000 rows: 95 % of ${frames} frames under ${slowest} ms; a sheet opens in ${opening} ms`);
+  assert.ok(slowest < 50, `${slowest} ms for a frame`);
+  assert.ok(opening < 1500, `${opening} ms to open a sheet`);
+  await close();
+}
+
+const TESTS = { list, sheetAndBack, elsewhereAndBack, reloadWithSheet, changes, pages };
+
+const only = process.env.ONLY?.split(',');
+const app = await startApp();
+try {
+  await Promise.all(names.map(async (name) => {
+    const browser = await playwright[name].launch();
+    const run = async ([title, test]) => {
+      if (only && !only.includes(title)) return;
+      try {
+        await test(browser, app.url);
+        console.log(name, title, 'ok');
+      } catch (error) {
+        console.log(name, title, error.stack ?? error);
+        process.exitCode = 1;
+      }
+    };
+    await Promise.all(Object.entries(TESTS).map(run));
+    // Alone: it measures time.
+    await run(['many', many]);
+    await browser.close();
+  }));
+} finally {
+  app.stop();
+}

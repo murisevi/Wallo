@@ -47,7 +47,7 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
               )
             }
             disabled={setRejected.isPending}
-            className="rounded-lg bg-[#e8f0f8] px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
+            className="rounded-lg bg-[#e8f0f8] px-4 py-2 movil:min-h-11 movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
           >
             {setRejected.isPending ? 'Guardando…' : 'Deshacer'}
           </button>
@@ -88,7 +88,7 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
             </span>
             <span
               className={`shrink-0 font-bold tabular-nums ${
-                isIncome ? 'text-red-500' : 'text-[#1a6b3c]'
+                isIncome ? 'text-red-500 movil:text-[#303333]' : 'text-[#1a6b3c]'
               }`}
             >
               {isIncome ? '- ' : '+ '}
@@ -114,7 +114,7 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
             )
           }
           disabled={setRejected.isPending}
-          className="mt-3 rounded-lg bg-white px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
+          className="mt-3 rounded-lg bg-white px-4 py-2 movil:min-h-11 movil:w-full movil:rounded-xl movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
         >
           {setRejected.isPending
             ? 'Guardando…'

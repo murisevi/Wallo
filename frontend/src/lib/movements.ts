@@ -42,6 +42,13 @@ export function dayLabel(date: string, now = new Date()): string {
   return label.charAt(0).toUpperCase() + label.slice(1) + year;
 }
 
+/** For the sheet of a movement, e.g. "Ayer, 30 dic" or "Lunes, 28 dic". */
+export function fullDayLabel(date: string, now = new Date()): string {
+  const label = dayLabel(date, now);
+  if (label !== 'Hoy' && label !== 'Ayer') return label;
+  return `${label}, ${formatDate(parseLocalDate(date), { day: 'numeric', month: 'short' })}`;
+}
+
 /** The part that matters here of the answer to each page. */
 export interface MovementPage {
   data: TransactionList | undefined;

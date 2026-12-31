@@ -1,14 +1,13 @@
 'use client';
 
-import { memo, useMemo, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Repeat, TrendingUp } from 'lucide-react';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useMinuteTick } from '@/hooks/useMinuteTick';
-import { useMovementPages } from '@/hooks/useTransactions';
+import { useMovementPages } from '@/hooks/useMovementPages';
 import { categoryLabel, NO_CATEGORY_LABEL } from '@/lib/categories';
 import { dayLabel, groupByDay, movementTitle, type MovementDay } from '@/lib/movements';
 import { recurringLinkLabel } from '@/lib/recurring';
@@ -177,6 +176,10 @@ interface MovementListProps {
   onMore: (page: number) => void;
   /** Back to an account that exists. */
   onReset: () => void;
+  /** The movement whose sheet is open, how to show it, and what to do if it is no longer here. */
+  openedId?: string;
+  renderOpened: (transaction: Transaction) => ReactNode;
+  onOpenedGone: () => void;
 }
 
 /** The movements on a phone, by days. A computer has TransactionTable. */
@@ -186,34 +189,30 @@ export function MovementList({
   onOpen,
   onMore,
   onReset,
+  openedId,
+  renderOpened,
+  onOpenedGone,
 }: MovementListProps) {
-  const queryClient = useQueryClient();
   useMinuteTick(); // What was "Hoy" may be "Ayer" when the phone is unlocked.
-  const pages = Math.min(filters.page, MAX_PAGES);
-  const wanted = useMovementPages(filters, pages);
-
-  // Until those of another account or filter arrive, the ones of before stay. They are asked
-  // to the cache again, and not kept here, so that nothing of a disconnected bank is left.
-  const wantedKey = JSON.stringify([filters, pages]);
-  const [settled, setSettled] = useState({ key: wantedKey, filters, pages });
-  if (!wanted.isPending && settled.key !== wantedKey) {
-    setSettled({ key: wantedKey, filters, pages });
-  }
-  const before = useMovementPages(settled.filters, settled.pages);
-  const isUpdating =
-    wanted.isPending && !wanted.hasFailed && !before.isPending && settled.key !== wantedKey;
-  const list = isUpdating ? before : wanted;
+  const { list, isUpdating, isOutOfDate, retry } = useMovementPages(
+    filters,
+    Math.min(filters.page, MAX_PAGES),
+  );
   const days = useMemo(() => groupByDay(list.movements), [list.movements]);
 
-  function handleRetry() {
-    void queryClient.refetchQueries({
-      queryKey: ['transactions'],
-      type: 'active',
-      predicate: ({ state }) => state.status === 'error',
-    });
-  }
+  // While the pages are read again, a movement that changes of page may be in none.
+  const found = openedId ? list.movements.find(({ id }) => id === openedId) : undefined;
+  const [lastFound, setLastFound] = useState<Transaction | null>(null);
+  if (found && found !== lastFound) setLastFound(found);
+  const isSettled = !list.isFetching && !list.isPending && !list.hasFailed;
+  const opened = found ?? (lastFound?.id === openedId && !isSettled ? lastFound : null);
+  // For example, it now has a category and the list is of those without one.
+  const isGone = Boolean(openedId) && !found && isSettled;
+  useEffect(() => {
+    if (isGone) onOpenedGone();
+  }, [isGone, onOpenedGone]);
 
-  if (list.isPending) return list.hasFailed ? <LoadError onRetry={handleRetry} /> : <SkeletonList />;
+  if (list.isPending) return list.hasFailed ? <LoadError onRetry={retry} /> : <SkeletonList />;
 
   if (days.length === 0) {
     return (
@@ -225,17 +224,16 @@ export function MovementList({
 
   const shown = days.reduce((count, { movements }) => count + movements.length, 0);
   const hasMore = list.loaded < list.totalPages;
-  // All of them are there, but one could not be asked for again.
-  const isOutOfDate = list.hasFailed && list.loaded === (isUpdating ? settled.pages : pages);
   return (
     <UpdatingArea updating={isUpdating}>
+      {opened && renderOpened(opened)}
       <div className="space-y-4">
-        {isOutOfDate && <LoadError onRetry={handleRetry} />}
+        {isOutOfDate && <LoadError onRetry={retry} />}
         {days.map((day) => (
           <DaySection key={day.date} day={day} label={dayLabel(day.date)} onOpen={onOpen} />
         ))}
         {list.hasFailed && !isOutOfDate ? (
-          <LoadError onRetry={handleRetry} />
+          <LoadError onRetry={retry} />
         ) : (
           <div className="space-y-2 text-center text-[13px] text-[#5d605f]">
             {hasMore && list.loaded < MAX_PAGES && (

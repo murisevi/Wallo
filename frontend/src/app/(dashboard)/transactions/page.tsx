@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useReducer, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Calendar, ChevronLeft, Repeat, Search, SlidersHorizontal } from 'lucide-react';
@@ -10,8 +10,6 @@ import { useAccounts } from '@/hooks/useAccounts';
 import { useIsPhone } from '@/hooks/useIsPhone';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
-import { scopeOf } from '@/lib/category-scope';
-import { movementTitle } from '@/lib/movements';
 import { queries } from '@/lib/queries';
 import {
   readTransactionFilters,
@@ -22,6 +20,7 @@ import {
   applyTransactionFilters,
   restoreReturnFocus,
   transactionsViewHistory as viewHistory,
+  type Sheet,
   type ViewMemory,
 } from '@/lib/transactions-view';
 import { TRANSFERS_FILTER } from '@/lib/transfers';
@@ -32,9 +31,10 @@ import { CategoryDialog, type CategoryTarget } from '@/components/features/categ
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { MovementList } from '@/components/features/transactions/MovementList';
 import { TransactionTable } from '@/components/features/transactions/TransactionTable';
+import { MovementSheet } from '@/components/features/transactions/MovementSheet';
+import { targetOf, targetOfShop } from '@/components/features/transactions/category-target';
 import { UnconfirmedMerchants } from '@/components/features/UnconfirmedMerchants';
 import { Toast } from '@/components/features/Toast';
-import type { Transaction } from '@/types';
 import type { UnconfirmedMerchant } from '@/types/categories';
 
 // ─── Toast ───────────────────────────────────────────────────────────────────
@@ -42,34 +42,6 @@ import type { UnconfirmedMerchant } from '@/types/categories';
 interface ToastState {
   message: string;
   type: 'success' | 'error';
-}
-
-// ─── Category ────────────────────────────────────────────────────────────────
-
-function targetOf(txn: Transaction): CategoryTarget {
-  return {
-    transactionId: txn.id,
-    title: movementTitle(txn),
-    isIncome: txn.credit_debit_indicator === 'CRDT',
-    scope: scopeOf(txn),
-    categoryId: txn.category_id,
-    suggestedId: txn.category_id ? null : txn.suggested_category_id,
-    movement: { date: txn.date, amount: txn.amount, currency: txn.currency },
-  };
-}
-
-function targetOfShop(merchant: UnconfirmedMerchant): CategoryTarget {
-  const { date, amount, currency } = merchant;
-  return {
-    transactionId: merchant.transaction_id,
-    title: merchant.name,
-    isIncome: false,
-    scope: merchant.correction_scope ?? 'merchant_default',
-    categoryId: null,
-    suggestedId: merchant.suggested_category?.id ?? null,
-    movement: date && amount && currency ? { date, amount, currency } : undefined,
-    isShop: true,
-  };
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -99,6 +71,31 @@ export default function TransactionsPage() {
   const entry = viewHistory.resolve(historyState, merchantOf);
   const navKey = `${entry.key ?? ''}|${urlKey}`;
 
+  // Neither opening a sheet nor closing it changes the address, so Next says nothing then.
+  const [, readHistory] = useReducer((count: number) => count + 1, 0);
+  useEffect(() => {
+    viewHistory.leaveForgottenSheet(window);
+  }, []);
+  useEffect(() => {
+    function handlePopState() {
+      const { pathname, search } = window.location;
+      const isHere = pathname === '/transactions';
+      if (isHere && new URLSearchParams(search).toString() === urlKey) readHistory();
+    }
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [urlKey]);
+  const openSheet = useCallback((sheet: Sheet) => {
+    viewHistory.openSheet(window, sheet);
+    readHistory();
+  }, []);
+  const openMovement = useCallback((movement: string) => openSheet({ movement }), [openSheet]);
+  const closeSheet = useCallback(() => viewHistory.closeSheet(window), []);
+  const sheet = isPhone ? entry.sheet : undefined;
+
+  // ── Editing modal ──────────────────────────────────────────────────────────
+  const [editing, setEditing] = useState<CategoryTarget | null>(null);
+
   const [lastNavKey, setLastNavKey] = useState(navKey);
   const [appliedSearch, setAppliedSearch] = useState(entry.search);
   const [expandedTxnId, setExpandedTxnId] = useState<string | null>(entry.expandedTxnId);
@@ -106,6 +103,8 @@ export default function TransactionsPage() {
     setLastNavKey(navKey);
     setAppliedSearch(entry.search);
     setExpandedTxnId(entry.expandedTxnId);
+    // Going back closes the sheet, and with it what was open over it.
+    if (isPhone) setEditing(null);
   }
 
   const filters: TransactionFilters & { page: number } = appliedSearch
@@ -122,9 +121,6 @@ export default function TransactionsPage() {
     setDraftKey(appliedKey);
     setDraft(applied);
   }
-
-  // ── Editing modal ──────────────────────────────────────────────────────────
-  const [editing, setEditing] = useState<CategoryTarget | null>(null);
 
   // ── Scroll & focus across shop views ───────────────────────────────────────
   const pageHeading = useRef<HTMLHeadingElement>(null);
@@ -298,6 +294,11 @@ export default function TransactionsPage() {
     viewHistory.patchCurrent(window, { expandedTxnId: next });
   }
 
+  /** More of the same list: going back leaves it, and not only its last page. */
+  function handleMore(next: number) {
+    viewHistory.replace(window, { ...urlFilters, page: next });
+  }
+
   function handleReset() {
     navigateKeepingShop({ ...filters, accountId: account?.id, page: 1 });
   }
@@ -306,19 +307,25 @@ export default function TransactionsPage() {
     setToast({ message, type: 'success' });
   }
 
-  // ── Render ─────────────────────────────────────────────────────────────────
-
-  return (
-    <>
-      {/* Toast notification */}
-      {toast && (
+  function renderNotice(isInSheet: boolean) {
+    return (
+      toast && (
         <Toast
           message={toast.message}
           type={toast.type}
           onClose={() => setToast(null)}
           look="movements"
+          isInSheet={isInSheet}
         />
-      )}
+      )
+    );
+  }
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+
+  return (
+    <>
+      {!sheet && renderNotice(false)}
 
       {editing && categories && (
         <CategoryDialog
@@ -535,8 +542,21 @@ export default function TransactionsPage() {
           <MovementList
             filters={filters}
             isAccountGone={isAccountGone}
-            onOpen={setExpandedTxnId}
-            onMore={(next) => navigateKeepingShop({ ...filters, page: next })}
+            onOpen={openMovement}
+            onMore={handleMore}
+            openedId={typeof sheet === 'object' ? sheet.movement : undefined}
+            onOpenedGone={closeSheet}
+            renderOpened={(txn) => (
+              <MovementSheet
+                transaction={txn}
+                bankName={accounts?.find(({ id }) => id === txn.account_id)?.bank_name}
+                onEdit={() => setEditing(targetOf(txn))}
+                onCategorySaved={handleCategorySaved}
+                onDone={handleDone}
+                onClose={closeSheet}
+                notice={renderNotice(true)}
+              />
+            )}
             onReset={handleReset}
           />
         ) : (

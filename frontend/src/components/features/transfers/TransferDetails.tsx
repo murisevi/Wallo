@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { ArrowLeftRight } from 'lucide-react';
 import type { Transaction } from '@/types';
 import { useRejectTransfer } from '@/hooks/useTransfers';
 import { activeRefund } from '@/lib/refunds';
@@ -53,7 +54,7 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
             })
           }
           disabled={reject.isPending}
-          className="mt-3 rounded-lg bg-white px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
+          className="mt-3 rounded-lg bg-white px-4 py-2 movil:min-h-11 movil:w-full movil:rounded-xl movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
         >
           {reject.isPending ? 'Guardando…' : 'No es un traspaso'}
         </button>
@@ -73,15 +74,16 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
   const now = activeRefund(transaction) ? null : `cuenta como ${kind}`;
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 movil:gap-0 movil:has-[p:not(:empty)]:pb-3">
       <button
         type="button"
         onClick={() => setLinking(true)}
-        className="rounded-lg bg-[#e8f0f8] px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40"
+        className="rounded-lg bg-[#e8f0f8] px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 movil:flex movil:min-h-12 movil:w-full movil:items-center movil:gap-3 movil:rounded-none movil:bg-transparent movil:px-0 movil:text-left movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f]"
       >
+        <ArrowLeftRight aria-hidden="true" className="hidden movil:block" />
         Es un traspaso
       </button>
-      <p className="text-xs text-[#5d605f]">
+      <p className="text-xs text-[#5d605f] movil:-mt-2 movil:pl-[1.875rem] movil:empty:hidden">
         {transaction.transfer
           ? `Indicaste que no es un traspaso${now ? `: ${now}` : ''}.`
           : now && `Ahora ${now}.`}

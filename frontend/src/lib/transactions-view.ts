@@ -2,7 +2,8 @@
  * Filter transitions, empty-state copy, per-entry history memory and focus helpers
  * for the Transactions page.
  *
- * Only an opaque per-load string key (`walloView`) goes into `history.state`;
+ * Only an opaque per-load string key (`walloView`) goes into `history.state`, and whether
+ * the entry is the one of a sheet (`walloSheet`);
  * private search text and shop names stay strictly in JS memory for the current
  * session and page load (T3.2).
  */
@@ -64,7 +65,14 @@ export function emptyTransactionsMessage({
   return 'Aún no hay transacciones. Conecta un banco para empezar.';
 }
 
+/** What is open over the list on a phone. */
+export type Sheet = 'filters' | 'unconfirmed' | { movement: string };
+
 export interface ViewMemory {
+  /** On a phone, this entry is only for that sheet: going back closes it. */
+  sheet?: Sheet;
+  /** The entry before this shop is the sheet that it was opened from. */
+  cameFromSheet?: boolean;
   /** Private free-text search (memory only, T3.2). */
   search?: string;
   /** Row expanded in this entry (`undefined` means default: `merchantOf ?? null`). */
@@ -87,6 +95,7 @@ export interface HistoryLikeWindow {
     state: unknown;
     pushState: (data: unknown, unused: string, url?: string | URL | null) => void;
     replaceState: (data: unknown, unused: string, url?: string | URL | null) => void;
+    back?: () => void;
   };
 }
 
@@ -104,6 +113,11 @@ export function readViewKey(state: unknown): string | undefined {
   if (typeof state !== 'object' || state === null) return undefined;
   const key = (state as { walloView?: unknown }).walloView;
   return typeof key === 'string' && key.length > 0 ? key : undefined;
+}
+
+/** Whether the entry is the one of a sheet, also when what it showed is forgotten. */
+function isOfSheet(state: unknown): boolean {
+  return typeof state === 'object' && state !== null && 'walloSheet' in state;
 }
 
 export function createViewHistory() {
@@ -146,6 +160,48 @@ export function createViewHistory() {
     },
 
     /**
+     * Open a sheet as one more step, with the address of the list, so that going back closes
+     * it. Next does not draw the page again for that: whoever calls it has to.
+     */
+    openSheet(win: HistoryLikeWindow, sheet: Sheet): void {
+      const currentKey = ensureKey(win);
+      const current = entries.get(currentKey);
+      // The one that is closing is still there until the browser has gone back.
+      if (current?.sheet) return;
+      const key = `${prefix}${nextId++}`;
+      const expandedTxnId = typeof sheet === 'object' ? sheet.movement : null;
+      entries.set(key, { ...current, sheet, expandedTxnId, cameFromSheet: false });
+      win.history.pushState(
+        { walloView: key, walloSheet: true },
+        '',
+        win.location.pathname + win.location.search,
+      );
+    },
+
+    /** Close it from the page, as going back does. */
+    closeSheet(win: HistoryLikeWindow): void {
+      if (this.get(ownKey(win.history.state))?.sheet) win.history.back?.();
+    },
+
+    /** After a reload, what the sheet showed is forgotten: leave its step, which is empty. */
+    leaveForgottenSheet(win: HistoryLikeWindow): void {
+      const { state } = win.history;
+      if (!isOfSheet(state) || this.get(ownKey(state))) return;
+      win.history.replaceState({}, '', win.location.pathname + win.location.search);
+      win.history.back?.();
+    },
+
+    /**
+     * Take the place of the current entry, which keeps what it remembers but its sheet. For
+     * what is not worth a step back: more of the same list, or the filters of a sheet.
+     */
+    replace(win: HistoryLikeWindow, filters: TransactionFilters): void {
+      const key = ensureKey(win);
+      entries.set(key, { ...entries.get(key), sheet: undefined });
+      win.history.replaceState({ walloView: key }, '', transactionsHref(filters));
+    },
+
+    /**
      * Navigate to `filters` and associate `nextMemory` with the destination entry.
      * Stamps the departing entry first so Back/Forward can restore it.
      */
@@ -184,6 +240,8 @@ export function createViewHistory() {
         focusShopId: saved?.focusShopId,
         returnScrollY: saved?.returnScrollY,
         returnShopId: saved?.returnShopId,
+        sheet: saved?.sheet,
+        cameFromSheet: saved?.cameFromSheet ?? false,
       };
     },
   };
