@@ -493,6 +493,105 @@ async def test_a_shop_to_confirm_opens_its_movements(
         assert await opened(nothing) == set()
 
 
+async def test_shop_waiting_list_excludes_manual_gaps_while_uncategorized_keeps_them(
+    db: AsyncSession, account: BankAccount, owner: AsyncClient
+) -> None:
+    [pending, cleared] = await pay(db, account, "Kiosk Zurbax", "Kiosk Zurbax")
+    pending.date = pending.date - timedelta(days=2)
+    await update_transaction_category(
+        db,
+        account.user_id,
+        cleared.id,
+        TransactionCategoryUpdate(category_id=None),
+    )
+    await db.commit()
+
+    [shop] = (await owner.get("/api/v1/categories/unconfirmed")).json()
+    assert shop["movements"] == 1
+    assert shop["transaction_id"] == str(pending.id)
+
+    params = {"merchant_of": shop["transaction_id"], "category_id": "uncategorized"}
+    listed = (await owner.get("/api/v1/transactions/", params=params)).json()
+    searched = (await owner.post("/api/v1/transactions/search", json=params)).json()
+    assert listed == searched
+    assert listed["total"] == 1
+    assert [each["id"] for each in listed["transactions"]] == [str(pending.id)]
+
+    # Plain "uncategorized" (used by Reports) still shows manual gaps too.
+    all_uncategorized = (
+        await owner.get(
+            "/api/v1/transactions/", params={"category_id": "uncategorized"}
+        )
+    ).json()
+    assert {each["id"] for each in all_uncategorized["transactions"]} == {
+        str(pending.id),
+        str(cleared.id),
+    }
+
+    # Once the pending movement is categorized, the shop view is empty too.
+    await update_transaction_category(
+        db,
+        account.user_id,
+        pending.id,
+        TransactionCategoryUpdate(category_id=await category(db, "Ocio")),
+    )
+    await db.commit()
+    assert (await owner.get("/api/v1/categories/unconfirmed")).json() == []
+    after = (await owner.get("/api/v1/transactions/", params=params)).json()
+    assert after["total"] == 0
+    assert after["transactions"] == []
+
+
+async def test_announced_movement_lands_on_first_page_without_repeating(
+    db: AsyncSession, account: BankAccount, owner: AsyncClient
+) -> None:
+    same_day = datetime(2026, 12, 10, 10, 0, tzinfo=timezone.utc)
+    purchases = [movement(account, "Glovo", code="CARD_PAYMENT") for _ in range(21)]
+    for i, txn in enumerate(purchases):
+        txn.id = uuid.UUID(int=i + 1)
+        txn.date = same_day.date()
+        txn.created_at = same_day + timedelta(seconds=i)
+    await categorize_batch(db, purchases, account.user_id)
+    db.add_all(purchases)
+    await db.commit()
+
+    [shop] = (await owner.get("/api/v1/categories/unconfirmed")).json()
+    assert shop["movements"] == 21
+    announced_id = shop["transaction_id"]
+    all_ids = {str(txn.id) for txn in purchases}
+
+    for ref_id in (announced_id, str(purchases[0].id)):
+        p1 = (
+            await owner.get(
+                "/api/v1/transactions/",
+                params={
+                    "merchant_of": ref_id,
+                    "category_id": "uncategorized",
+                    "page": 1,
+                    "page_size": 20,
+                },
+            )
+        ).json()
+        p2 = (
+            await owner.get(
+                "/api/v1/transactions/",
+                params={
+                    "merchant_of": ref_id,
+                    "category_id": "uncategorized",
+                    "page": 2,
+                    "page_size": 20,
+                },
+            )
+        ).json()
+        ids1 = [each["id"] for each in p1["transactions"]]
+        ids2 = [each["id"] for each in p2["transactions"]]
+        assert p1["total"] == p2["total"] == 21
+        assert ids1[0] == ref_id
+        assert len(ids1) == 20 and len(ids2) == 1
+        assert set(ids1).isdisjoint(ids2)
+        assert set(ids1) | set(ids2) == all_ids
+
+
 async def confirm(owner: AsyncClient, *shops: dict[str, Any]) -> dict[str, int]:
     """As the web does, with the suggestions that it shows."""
     response = await owner.post(

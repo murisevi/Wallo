@@ -13,7 +13,7 @@ from itertools import batched
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, or_, select, tuple_, union_all
+from sqlalchemy import and_, case, func, or_, select, tuple_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -26,6 +26,7 @@ from app.categories.service import (
     read_merchant,
     scope_of,
 )
+from app.categories.unconfirmed import MOVEMENT_ORDER, waiting_for_confirmation
 from app.core.logging_utils import opaque_ref
 from app.exchange_rates.service import converted
 from app.recurring_charges.models import (
@@ -450,6 +451,8 @@ async def get_transactions(
         )
     if category_id == "transfers":
         filters.append(is_transfer())
+    elif category_id == "uncategorized" and merchant_of is not None:
+        filters.extend(waiting_for_confirmation())
     elif category_id is not None:
         # As in the reports, which link here: a transfer is in no category.
         filters.append(~is_transfer())
@@ -508,11 +511,13 @@ async def get_transactions(
         )
         .where(*filters, disconnected_filter)
         .order_by(
-            # A sync stores many movements at once: the id settles the ties, so
-            # that no movement shows on two pages or on none.
-            Transaction.date.desc(),
-            Transaction.created_at.desc(),
-            Transaction.id,
+            # Put the announced movement on page 1; ties follow the shared list order
+            # so that no movement shows on two pages or on none.
+            *(
+                (case((Transaction.id == merchant_of, 0), else_=1), *MOVEMENT_ORDER)
+                if merchant_of is not None
+                else MOVEMENT_ORDER
+            ),
         )
         .offset(offset)
         .limit(page_size)
