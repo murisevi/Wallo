@@ -51,6 +51,12 @@ _TYPE_BY_CODE: list[tuple[re.Pattern[str], TransactionType]] = [
     )
 ]
 
+STARTS_AS_TRANSFER = re.compile(
+    r"^TRANSFERENCIA\b|^TRANSF\b|^TRF\b|^TRANSFER\b|^SEPA CREDIT"
+    r"|^FASTER PAYMENT|^VIREMENT\b|^VIR\b|^UE?BERWEISUNG|^BONIFICO"
+    r"|^OVERBOEKING|^OVERFOR(?:SEL|ING)|^PRZELEW|\bTILISIIRTO\b"
+)
+
 # What banks write when they send no code. Uppercase ASCII; the first match wins.
 _TYPE_BY_SENTENCE: list[tuple[re.Pattern[str], TransactionType]] = [
     (re.compile(pattern), tx_type)
@@ -88,12 +94,7 @@ _TYPE_BY_SENTENCE: list[tuple[re.Pattern[str], TransactionType]] = [
             r"|^DIRECT DEBIT|^DD\b|^D/D\b|^POLECENIE ZAPLATY|^INKASO",
             "direct_debit",
         ),
-        (
-            r"^TRANSFERENCIA\b|^TRANSF\b|^TRF\b|^TRANSFER\b|^SEPA CREDIT"
-            r"|^FASTER PAYMENT|^VIREMENT\b|^VIR\b|^UE?BERWEISUNG|^BONIFICO"
-            r"|^OVERBOEKING|^OVERFOR(?:SEL|ING)|^PRZELEW|\bTILISIIRTO\b",
-            "transfer",
-        ),
+        (STARTS_AS_TRANSFER.pattern, "transfer"),
     )
 ]
 

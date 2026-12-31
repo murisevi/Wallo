@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Literal
 
 from app.categories.merchant_name import (
+    STARTS_AS_TRANSFER,
     TransactionType,
     clean_name,
     detect_transaction_type,
@@ -51,8 +52,8 @@ _NEVER_A_PURCHASE: frozenset[TransactionType] = frozenset(
     {"cash", "person", "transfer"}
 )
 _OTHER_INCOME = re.compile(
-    r"\b(?:NOMINA|SALARIO|SALARY|PAYROLL|WAGES|FINIQUITO|INTERES|INTERESES|INTEREST"
-    r"|RENTE|RENTER|IRPF|AEAT|HACIENDA|TRIBUTARIA|SKAT|DIVIDENDO)\b"
+    r"\b(?:NOMINA|SALARIO|SALARY|SALARIES|PAYROLL|WAGE|FINIQUITO|INTERES(?:ES)?"
+    r"|INTEREST|RENTER?|IRPF|AEAT|HACIENDA|TRIBUTARIA|SKAT|DIVIDENDO?)S?\b"
 )
 
 _RETURNED_CODE = re.compile(r"UPDD|PRDD")
@@ -68,8 +69,14 @@ _SURELY_A_REFUND = re.compile(
     r"(?:(?:COMPRA|RECIBO|ADEUDO|PAGO MOVIL)\b|PAGO CON TARJ)"
 )
 # They go before the name of the shop, which the charge has without them.
-_REFUND_WORDS = re.compile(rf"(?:{_REFUND.pattern}|{_BONUS.pattern})(?: DEL?\b)?")
-_STARTS_AS_REFUND = re.compile(rf"^{_REFUND.pattern}(?: DEL?\b)? ")
+_REFUND_WORDS = re.compile(
+    rf"(?:{_REFUND.pattern}|{_BONUS.pattern})(?:\W+DEL?\b)?[\W_]*"
+)
+# And before what was sent, with as many small words as the bank likes.
+_STARTS_AS_REFUND = re.compile(
+    rf"^(?:{_REFUND.pattern}|\b(?:DEL?|LA|EL|LAS|LOS|UNA?|SU|OF|THE|FOR|A)\b|\s)+"
+)
+_SIGNS = re.compile(r"[\W_]+")
 
 
 @dataclass(frozen=True, slots=True, eq=False)  # Compared by identity, which is faster
@@ -98,11 +105,11 @@ class Movement:
 
     @property
     def type(self) -> TransactionType:
-        return detect_transaction_type(self.description or "", self.code, self.mcc)
+        return _type_of(self.description or "", self.code, self.mcc)
 
     @property
     def text(self) -> str:
-        return " ".join(fold(self.description or "").split())
+        return _words(self.description)
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +160,26 @@ def find_refunds(movements: Iterable[Movement]) -> list[Result]:
     return results
 
 
+# ── What the bank writes ──────────────────────────────────────────────────────
+
+
+def _words(text: str | None) -> str:
+    """Without signs, so that "DEVOLUCION: BIZUM" is read as "DEVOLUCION BIZUM"."""
+    return _SIGNS.sub(" ", fold(text or "")).strip()
+
+
+def _type_of(text: str, code: str | None, mcc: str | None) -> TransactionType:
+    """The type, but a transfer about a bill is not a bill if only the text says so."""
+    found = detect_transaction_type(text, code, mcc)
+    if (
+        found == "direct_debit"
+        and STARTS_AS_TRANSFER.search(fold(text))
+        and detect_transaction_type("", code, mcc) != "direct_debit"
+    ):
+        return "transfer"
+    return found
+
+
 # ── The refund ────────────────────────────────────────────────────────────────
 
 
@@ -162,12 +189,12 @@ def _read(movement: Movement) -> tuple[Kind | None, Reason | None]:
     if kind is None:
         by_category = movement.category_kind in ("refunds", "expense")
         return None, "no_signal" if by_category else None
-    texts = (movement.description, movement.creditor, movement.debtor)
+    texts = map(_words, (movement.description, movement.creditor, movement.debtor))
     if not movement.is_booked:
         return kind, "not_booked"
     if movement.type in _NEVER_A_REFUND or _is_sent_money(movement):
         return kind, "type"
-    if any(_OTHER_INCOME.search(fold(text or "")) for text in texts):
+    if any(_OTHER_INCOME.search(text) for text in texts):
         return kind, "word"
     return kind, "category" if movement.category_kind == "other_income" else None
 
@@ -200,8 +227,7 @@ def _is_sent_money(movement: Movement) -> bool:
     if _is_surely_a_refund(movement):
         return False
     text = _STARTS_AS_REFUND.sub("", movement.text)
-    sent = detect_transaction_type(text, movement.code, movement.mcc)
-    return sent in ("person", "transfer")
+    return _type_of(text, movement.code, movement.mcc) in ("person", "transfer")
 
 
 def _is_surely_a_refund(movement: Movement) -> bool:

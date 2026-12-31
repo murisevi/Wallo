@@ -129,6 +129,23 @@ INCOMES = {
             "DEVOLUCION TRANSFERENCIA A JUAN LOPEZ",
             "ANULACION TRANSFERENCIA INMEDIATA",
             "Refund Transfer to Juan Lopez",
+            "DEVOLUCION: BIZUM DE JUAN LOPEZ",
+            "DEVOLUCION - TRANSFERENCIA JUAN LOPEZ",
+            "Devolución/transferencia de Juan Lopez",
+            "REEMBOLSO DE LA TRANSFERENCIA DE JUAN LOPEZ",
+            "*ANULACION* - DEL BIZUM A JUAN LOPEZ",
+            "Refund of the transfer to Juan Lopez",
+        )
+    },
+    **{
+        text: ("word", [purchase(20, 1), in_refunds(20, 1, text)])
+        for text in (
+            "LIQUIDACION DIVIDENDOS ACCIONES",
+            "REEMBOLSO DIVIDENDOS",
+            "Refund dividend",
+            "REEMBOLSO_DIVIDENDO_2025",
+            "LIQUIDACION DE NOMINAS",
+            "LIQUIDACION SALARIOS",
         )
     },
     "friend with a shared expense by hand": (
@@ -143,6 +160,17 @@ INCOMES = {
         [
             purchase(20, 1),
             move(20, 3, "DEVOLUCION TIENDA INVENTADA", category_kind="other_income"),
+        ],
+    ),
+    "transfer about a bill, without the code of the bank": (
+        None,
+        [bill(1), move(500, 3, "TRANSFERENCIA DE JUAN LOPEZ CONCEPTO ADEUDO")],
+    ),
+    "a transfer about a bill does not come from a company": (
+        "other_type",
+        [
+            move(-500, 1, "TRANSFERENCIA A JUAN LOPEZ CONCEPTO ADEUDO"),
+            move(500, 3, "RECIBO RESIDENCIA INVENTADA"),
         ],
     ),
     "the shop has a word of refunds in its name": (
@@ -324,6 +352,22 @@ LINKED = {
         "returned",
         0,
         [bill(4), move(500, 6, "DEVOLUCION TRANSFERENCIA", code="UPDD")],
+    ),
+    "bill that the bank says in a transfer": (
+        "bill",
+        "returned",
+        0,
+        [bill(4), move(500, 6, "TRANSFERENCIA ADEUDO DEVUELTO", code="PMDD")],
+    ),
+    "shop after a sign": (
+        "purchase",
+        "refund",
+        0,
+        [
+            purchase(20, 1),
+            move(-20, 2, "COMPRA EN BAR INVENTADO, MADRID", category_id=FOOD),
+            move(20, 3, "DEVOLUCION: TIENDA INVENTADA"),
+        ],
     ),
     "purchase paid by Bizum in a shop": (
         "purchase",
