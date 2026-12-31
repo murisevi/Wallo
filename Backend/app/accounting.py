@@ -22,6 +22,7 @@ from sqlalchemy.orm import aliased
 from app.banking.models import BankAccount, BankConnection
 from app.categories.models import Category, is_refunds, is_special
 from app.exchange_rates.service import converted
+from app.refunds.matching import OPEN
 from app.refunds.models import Refund
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
@@ -36,6 +37,15 @@ Kind = Literal[
     "income",
     "expense",
 ]
+
+# What the category of an income says about being a refund. With one of ``OPEN``, the
+# links decide. Here and where they are made it has to be the same.
+CATEGORY_KIND = case(
+    (Category.id.is_(None), "none"),
+    (is_refunds(), "refunds"),
+    (Category.type == "expense", "expense"),
+    else_="other_income",
+)
 
 
 def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
@@ -60,8 +70,6 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
     charge, charge_category = aliased(Transaction), aliased(Category)
     returned = aliased(Refund)
 
-    # A refund, unless it is in the category of an expense or of another income.
-    is_open = or_(Transaction.category_id.is_(None), is_refunds())
     by_user = and_(
         is_refunds(),
         or_(
@@ -72,9 +80,9 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
     link = func.coalesce(Refund.status, "")
     gives_back = and_(
         amount > 0,
-        is_open,
         or_(
-            link.in_(("refund", "returned")),
+            link == "returned",  # Whatever its category is
+            and_(CATEGORY_KIND.in_(OPEN), link == "refund"),
             and_(by_user, link != "rejected"),
         ),
     )
@@ -93,7 +101,11 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
         (is_transfer(), "transfer"),
         (is_returned, "returned"),
         (is_investment, "investment"),
-        (and_(amount > 0, Category.type == "expense"), "refund"),
+        # What the user rejected is an income, also in the category of an expense.
+        (
+            and_(amount > 0, Category.type == "expense", link != "rejected"),
+            "refund",
+        ),
         (gives_back, "refund"),
         (amount > 0, "income"),
     ]

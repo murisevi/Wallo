@@ -3,6 +3,7 @@
 import asyncio
 import os
 import sys
+import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 
@@ -201,3 +202,49 @@ async def test_correcting_a_category_during_a_sync(
         assert (linked, status) == (charge.id, "refund")
         corrected = select(func.count()).where(Transaction.category_id == category.id)
         assert await db.scalar(corrected) == 2
+
+
+async def test_a_correction_and_a_sync_never_wait_for_each_other(
+    shared: Shared, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The sync links the charge that the user is correcting, and goes first.
+
+    The correction has already locked it, and needs what the sync locks to link too.
+    """
+    account = shared.one
+    charge = movement(account, "-20.00")
+    async with shared.sessions.begin() as db:
+        category = Category(
+            name="Inventada",
+            type="expense",
+            icon="x",
+            is_custom=True,
+            user_id=account.user_id,
+        )
+        db.add_all([charge, category])
+    is_locked, may_link = asyncio.Event(), asyncio.Event()
+
+    async def match(db: AsyncSession, user_id: uuid.UUID) -> object:
+        is_locked.set()
+        await may_link.wait()
+        return await service.match_refunds(db, user_id)
+
+    monkeypatch.setattr("app.categories.service.match_refunds", match)
+
+    async def correct() -> None:
+        async with shared.sessions.begin() as db:
+            await correct_category(db, account.user_id, charge.id, category.id)
+
+    async with asyncio.timeout(10), asyncio.TaskGroup() as tasks:
+        tasks.create_task(correct())
+        await is_locked.wait()
+        async with shared.sessions() as db:
+            await sync(db, account, answer("20.00", 2, "refund"))
+            may_link.set()
+            await db.commit()
+
+    assert "failed" not in caplog.text
+    async with shared.sessions() as db:
+        [(_, linked, status)] = await links(db, account.user_id)
+        assert (linked, status) == (charge.id, "refund")
+        assert (await db.get_one(Transaction, charge.id)).category_id == category.id

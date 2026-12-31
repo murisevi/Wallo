@@ -36,7 +36,7 @@ _REASONS: dict[Reason | None, str] = {
     "not_booked": "sin confirmar",
     "type": "es transferencia, persona, nómina, intereses, efectivo o recarga",
     "word": "su texto habla de nómina, intereses o impuestos",
-    "category": "tiene otra categoría de ingreso",
+    "category": "ya tiene otra categoría",
     "no_signal": "solo su categoría dice que es una devolución",
     "no_charge": "no hay un cobro igual antes en esa cuenta",
     "too_old": "hay un cobro igual, pero fuera de plazo",

@@ -5,13 +5,13 @@ from collections.abc import Collection
 from typing import Any, NamedTuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.accounting import classify
+from app.accounting import CATEGORY_KIND, classify
 from app.banking.models import BankAccount, BankConnection
-from app.categories.models import Category, is_refunds, is_special
+from app.categories.models import Category, is_special
 from app.categories.schemas import CategoryResponse
 from app.refunds.matching import Movement, Result, find_refunds
 from app.refunds.models import Refund
@@ -44,12 +44,7 @@ async def look_for_refunds(db: AsyncSession, user_id: uuid.UUID) -> list[Result]
         Transaction.merchant_category_code,
         Transaction.status,
         Transaction.category_id,
-        case(
-            (Category.id.is_(None), "none"),
-            (is_refunds(), "refunds"),
-            (Category.type == "expense", "expense"),
-            else_="other_income",
-        ),
+        CATEGORY_KIND,
         is_special(),
     ]
     rows = await db.execute(
@@ -70,8 +65,11 @@ async def look_for_refunds(db: AsyncSession, user_id: uuid.UUID) -> list[Result]
 async def match_refunds(db: AsyncSession, user_id: uuid.UUID) -> list[Result]:
     """Link the refunds, and remove the links that no longer hold.
 
-    What the user rejected is never touched.
+    What the user rejected is never touched. Whoever changes the category of a movement
+    calls it before the commit: if not, the next sync would change the figures alone.
+    Lock the movements first, and with ``key_share``: a sync does it in that order.
     """
+    await db.flush()  # The categories that the caller has changed
     await lock_transfers(db, user_id)  # A transfer is not a refund: both change at once
     results = await look_for_refunds(db, user_id)
     wanted = {
@@ -192,7 +190,10 @@ async def load_standings(
         .outerjoin(Category, Category.id == counted.c.category_id)
         .where(
             counted.c.kind.in_(("cancelled", "returned", "refund"))
-            | ((counted.c.kind == "income") & (counted.c.link == "rejected"))
+            | (
+                counted.c.kind.in_(("income", "investment"))
+                & (counted.c.link == "rejected")
+            )
         )
     )
     found = {}
@@ -204,7 +205,7 @@ async def load_standings(
         is_linked = kind == "returned" or (kind == "refund" and gives_back)
         found[id_] = Standing(
             refund=RefundResponse(
-                kind="rejected" if kind == "income" else kind,
+                kind="rejected" if kind in ("income", "investment") else kind,
                 refund_id=refund_id or id_,
                 can_reject=is_linked,
                 category=CategoryResponse.model_validate(category)

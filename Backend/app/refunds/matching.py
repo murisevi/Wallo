@@ -27,6 +27,9 @@ from app.categories.merchant_name import (
 # What was given back: a bill, a fee, a purchase, or a charge that the bank pays itself.
 Kind = Literal["bill", "fee", "purchase", "bonus"]
 CategoryKind = Literal["none", "refunds", "expense", "other_income"]
+# With another one, the user has already said where the money counts. Wallo never gives
+# the category of an expense to what comes in.
+OPEN: frozenset[CategoryKind] = frozenset({"none", "refunds"})
 Status = Literal["returned", "refund"]
 
 # Why an income that could be a refund has no charge, or is not a refund.
@@ -34,7 +37,7 @@ Reason = Literal[
     "not_booked",
     "type",  # It is a transfer, a salary, cash…
     "word",  # It says that it is a salary, a tax, an interest…
-    "category",  # The one of another income
+    "category",  # The one of an expense or of another income
     "no_signal",  # Only its category says that it is a refund
     "no_charge",
     "too_old",  # There is a charge, but from long before
@@ -100,6 +103,11 @@ class Movement:
     is_investment: bool = False
 
     @property
+    def is_open(self) -> bool:
+        """Whether its category leaves Wallo decide if it is a refund."""
+        return self.category_kind in OPEN
+
+    @property
     def is_booked(self) -> bool:
         return self.status.strip().upper() == "BOOK"
 
@@ -137,7 +145,7 @@ def find_refunds(movements: Iterable[Movement]) -> list[Result]:
     refunds: list[tuple[Movement, Kind]] = []
     for movement in sorted(movements, key=lambda m: (m.booked_on, m.id)):
         if movement.amount < 0:
-            if movement.is_booked and not movement.is_investment:
+            if movement.is_booked:
                 key = movement.account_id, movement.currency, -movement.amount
                 charges[key].append(movement)
         elif movement.amount > 0:
@@ -147,6 +155,8 @@ def find_refunds(movements: Iterable[Movement]) -> list[Result]:
             elif kind:
                 refunds.append((movement, kind))
 
+    # What the user put somewhere never takes the charge of another one.
+    refunds.sort(key=lambda each: not each[0].is_open)
     for refund, kind in refunds:
         equal = charges[refund.account_id, refund.currency, refund.amount]
         charge, reason = _choose(refund, kind, equal)
@@ -154,6 +164,8 @@ def find_refunds(movements: Iterable[Movement]) -> list[Result]:
         if charge:
             equal.remove(charge)  # It is given back only once
             status = "returned" if kind == "bill" else "refund"
+        elif not refund.is_open:
+            reason = "category"
         elif _is_surely_a_refund(refund):
             status = "refund"
         results.append(Result(refund, kind, charge, status, reason))
@@ -196,7 +208,8 @@ def _read(movement: Movement) -> tuple[Kind | None, Reason | None]:
         return kind, "type"
     if any(_OTHER_INCOME.search(text) for text in texts):
         return kind, "word"
-    return kind, "category" if movement.category_kind == "other_income" else None
+    # A bill that was sent back and its money never count, whatever their categories.
+    return kind, None if movement.is_open or kind == "bill" else "category"
 
 
 def _kind(movement: Movement) -> Kind | None:
@@ -253,6 +266,8 @@ def _choose(
     options: list[tuple[int, uuid.UUID, Movement]] = []
     reason: Reason = "no_charge"
     for charge in equal:
+        if charge.is_investment and kind != "bill":
+            continue
         days = _days_before(charge, refund)
         if days is None:
             continue

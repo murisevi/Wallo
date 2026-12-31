@@ -162,6 +162,17 @@ INCOMES = {
             move(20, 3, "DEVOLUCION TIENDA INVENTADA", category_kind="other_income"),
         ],
     ),
+    "category of an expense, by the user": (
+        "category",
+        [
+            purchase(20, 1),
+            move(20, 3, "x", code="CARD_REFUND", category_kind="expense"),
+        ],
+    ),
+    "bill without its charge, with the category of another income": (
+        "category",
+        [move(500, 3, "Devolución recibo", category_kind="other_income")],
+    ),
     "transfer about a bill, without the code of the bank": (
         None,
         [bill(1), move(500, 3, "TRANSFERENCIA DE JUAN LOPEZ CONCEPTO ADEUDO")],
@@ -353,6 +364,21 @@ LINKED = {
         0,
         [bill(4), move(500, 6, "DEVOLUCION TRANSFERENCIA", code="UPDD")],
     ),
+    **{
+        f"bill sent back, in the category of {kind}": (
+            "bill",
+            "returned",
+            0,
+            [bill(4), move(500, 6, "x", code="UPDD", category_kind=kind)],
+        )
+        for kind in ("expense", "other_income")
+    },
+    "bill sent back, in the category of an investment": (
+        "bill",
+        "returned",
+        0,
+        [bill(4, is_investment=True), move(500, 6, "RECIBO RESIDENCIA INVENTADA")],
+    ),
     "bill that the bank says in a transfer": (
         "bill",
         "returned",
@@ -534,6 +560,19 @@ def test_a_charge_is_given_back_once() -> None:
     found = {r.refund.id: r.charge for r in find_refunds([second, charge, first])}
 
     assert found == {first.id: charge, second.id: None}
+
+
+def test_the_category_of_the_user_does_not_take_the_charge_of_another() -> None:
+    """A bill goes first with the one that the user did not put anywhere."""
+    by_hand = move(500, 5, "x", code="UPDD", category_kind="expense")
+    other = move(500, 6, "x", code="UPDD")
+    charge = bill(4)
+
+    found = {
+        r.refund: (r.charge, r.status) for r in find_refunds([charge, by_hand, other])
+    }
+
+    assert found == {other: (charge, "returned"), by_hand: (None, None)}
 
 
 def test_on_the_same_day_the_lowest_identifier() -> None:

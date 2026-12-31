@@ -10,6 +10,7 @@ from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.banking.models import BankAccount
+from app.categories.history import commit_for
 from app.categories.models import Category
 from app.refunds import backfill, service
 from app.refunds.models import Refund
@@ -145,9 +146,32 @@ async def test_the_category_decides_if_an_income_may_be_a_refund(
     await match_refunds(db, account.user_id)
 
     assert {refund for refund, *_ in await links(db, account.user_id)} == {
-        refunds[0].id,
-        refunds[2].id,
+        refunds[0].id
     }
+
+
+async def test_new_categories_in_bulk_are_stored_with_their_links(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    """What the commands that change the categories of the history do."""
+    clothes, food = [
+        Category(name=name, type="expense", icon="x")
+        for name in ("Ropa", "Alimentación")
+    ]
+    db.add_all([clothes, food])
+    await db.flush()
+    one = movement(account, "-20.00", 0, "Uno", category_id=clothes.id)
+    other = movement(account, "-20.00", 1, "Dos", category_id=food.id)
+    refund = movement(account, "20.00", 2, "Movimiento")
+    db.add_all([one, other, refund])
+    await db.flush()
+    await match_refunds(db, account.user_id)
+    assert await links(db, account.user_id) == {(refund.id, None, "refund")}
+
+    one.category_id = food.id
+    await commit_for(db, None, {account.user_id})
+
+    assert await links(db, account.user_id) == {(refund.id, other.id, "refund")}
 
 
 async def test_another_user_is_not_touched(

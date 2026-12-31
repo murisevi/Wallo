@@ -9,6 +9,7 @@ import uuid
 from calendar import monthrange
 from collections import defaultdict
 from collections.abc import AsyncGenerator
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -22,16 +23,23 @@ from app.banking.models import BankAccount
 from app.budgets import service as budgets
 from app.budgets.models import Budget
 from app.categories.models import Category
+from app.categories.service import correct_category
 from app.exchange_rates.models import ExchangeRate
 from app.refunds.models import Refund
-from app.refunds.service import match_refunds, reject_refund, restore_refund
+from app.refunds.service import (
+    load_standings,
+    match_refunds,
+    reject_refund,
+    restore_refund,
+)
 from app.reports import service as reports
 from app.reports.schemas import PeriodEnum, ReportsOverviewResponse
 from app.transactions.models import Transaction
-from app.transactions.service import get_transactions
+from app.transactions.schemas import TransactionCategoryUpdate
+from app.transactions.service import get_transactions, update_transaction_category
 from app.transfers.models import Transfer
 from tests.conftest import engine_test
-from tests.refunds.factories import DAY, movement
+from tests.refunds.factories import DAY, links, movement, sync
 from tests.servers import isolated_postgres
 from tests.transfers.factories import add_account, add_user
 
@@ -450,6 +458,32 @@ async def test_the_user_says_that_it_was_not_sent_back(rent: Rent) -> None:
     assert await rent.month() == ("500.00", "2000.00", "1500.00")
 
 
+async def test_the_user_rejects_what_is_in_the_category_of_an_expense(
+    rent: Rent,
+) -> None:
+    """What the user rejects goes before the category, and can be taken back."""
+    await rent.prepare()
+    money = rent.sent_back(30)
+    money.category_id = rent.house.id
+    await rent.add(rent.bill(), money)
+    assert await rent.month() == ("0.00", "2000.00", "2000.00")
+
+    async def state() -> tuple[str, bool]:
+        found = (await load_standings(rent.db, rent.user_id, [money.id]))[money.id]
+        assert found.refund
+        return found.refund.kind, found.refund.can_reject
+
+    await reject_refund(rent.db, rent.user_id, money.id)
+    assert await rent.month() == ("500.00", "2000.00", "1500.00")
+    assert await rent.month(DECEMBER) == ("0.00", "500.00", "500.00")
+    assert await state() == ("rejected", False)
+
+    await restore_refund(rent.db, rent.user_id, money.id)
+    assert await rent.month() == ("0.00", "2000.00", "2000.00")
+    assert await rent.month(DECEMBER) == ("0.00", "0.00", "0.00")
+    assert await state() == ("returned", True)
+
+
 async def test_the_bill_is_never_paid_again(rent: Rent) -> None:
     await rent.prepare()
     await rent.add(rent.bill(), rent.sent_back())
@@ -587,6 +621,149 @@ async def test_the_refund_follows_the_category_of_its_charge(
 
     report = await month_of(db, account.user_id, NOVEMBER)
     assert in_categories(report) == {"Alimentación": "-80.00"}
+
+
+async def test_the_category_of_the_user_does_not_take_the_charge_of_another(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    clothes, food = await add_categories(db, "Ropa", "Alimentación")
+    charge = movement(account, "-50.00", category_id=clothes.id)
+    by_hand = movement(account, "50.00", 1, category_id=food.id)
+    refund = movement(account, "50.00", 2)
+    db.add_all([charge, by_hand, refund])
+    await db.flush()
+
+    await match_refunds(db, account.user_id)
+
+    assert await links(db, account.user_id) == {(refund.id, charge.id, "refund")}
+    report = await month_of(db, account.user_id, NOVEMBER)
+    assert in_categories(report) == {"Ropa": "0.00", "Alimentación": "-50.00"}
+    assert report.spending.unassigned_refunds == 0
+
+
+# ── What the user changes ─────────────────────────────────────────────────────
+
+
+@dataclass
+class Books:
+    """A bill sent back, a purchase given back, and two pairs that are in doubt."""
+
+    db: AsyncSession
+    account: BankAccount
+    rows: dict[str, Transaction]
+    categories: dict[str, Category]
+
+    async def figures(self) -> object:
+        """All that Wallo says, without anything left to store."""
+        user_id = self.account.user_id
+        await self.db.flush()
+        counted = classify(user_id)
+        columns: list[Any] = [counted.c.id, counted.c.kind, counted.c.category_id]
+        rows = await self.db.execute(select(*columns, counted.c.is_unassigned))
+        months = [await month_of(self.db, user_id, m) for m in (NOVEMBER, DECEMBER)]
+        found = [(month.spending, month.income) for month in months]
+        return {id_: tuple(rest) for id_, *rest in rows}, found
+
+    async def kind(self, name: str) -> str:
+        counted = classify(self.account.user_id, Transaction.id == self.rows[name].id)
+        return str(await self.db.scalar(select(counted.c.kind)))
+
+
+@pytest.fixture
+async def books(db: AsyncSession, account: BankAccount) -> Books:
+    names = "Vivienda", "Ropa", "Ocio", "Inversión", "Nómina", "Devoluciones"
+    found = dict(zip(names, await add_categories(db, *names), strict=True))
+
+    def add(
+        amount: str, days: int, text: str, code: str, name: str = ""
+    ) -> Transaction:
+        category_id = found[name].id if name else None
+        return movement(account, amount, days, text, code, category_id=category_id)
+
+    rows = {
+        "bill": add("-500.00", 0, "RECIBO CASA", "PMDD", "Vivienda"),
+        "its money": add("500.00", 30, "RECIBO CASA", "UPDD"),
+        "charge": add("-80.00", 1, "Tienda Inventada", "CARD_PAYMENT", "Ropa"),
+        "its refund": add("80.00", 28, "Tienda Inventada", "CARD_REFUND"),
+        "one bill": add("-60.00", 1, "RECIBO UNO", "PMDD", "Ocio"),
+        "another bill": add("-60.00", 2, "RECIBO DOS", "PMDD", "Vivienda"),
+        "money of a bill": add("60.00", 9, "Movimiento", "UPDD"),
+        "one charge": add("-7.00", 10, "Cuota Uno", "CARD_PAYMENT", "Ocio"),
+        "another charge": add("-7.00", 11, "Cuota Dos", "CARD_PAYMENT", "Ropa"),
+        "bonus": add("7.00", 11, "BONIFICACION", "OTRO", "Devoluciones"),
+    }
+    db.add_all(rows.values())
+    await db.flush()
+    books = Books(db, account, rows, found)
+    await match_refunds(db, account.user_id)
+    assert await books.kind("its money") == "returned"
+    assert await books.kind("its refund") == "refund"
+    assert await books.kind("bonus") == "income"
+    return books
+
+
+async def assert_a_sync_changes_nothing(books: Books) -> None:
+    before = await books.figures()
+    for _ in range(2):
+        await sync(books.db, books.account)
+        assert await books.figures() == before
+
+
+EVERY_CATEGORY = "Ocio", "Inversión", "Nómina", "Devoluciones", None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "bill",
+        "its money",
+        "charge",
+        "its refund",
+        "one bill",
+        "another charge",
+        "bonus",
+    ],
+)
+async def test_a_sync_after_changing_a_category_changes_nothing(
+    books: Books, name: str
+) -> None:
+    """Whatever follows from the change is done at once."""
+    db, user_id, id_ = books.db, books.account.user_id, books.rows[name].id
+    for category in EVERY_CATEGORY:
+        category_id = books.categories[category].id if category else None
+        change = TransactionCategoryUpdate(category_id=category_id)
+        await update_transaction_category(db, user_id, id_, change)
+        await assert_a_sync_changes_nothing(books)
+        if category_id:
+            await correct_category(db, user_id, id_, category_id, apply_to_similar=True)
+            await assert_a_sync_changes_nothing(books)
+        # A bill and what came back from it never count, whatever their categories are.
+        assert await books.kind("bill") == await books.kind("its money") == "returned"
+
+
+@pytest.mark.parametrize("name", ["its money", "its refund", "money of a bill"])
+async def test_a_rejection_stays_whatever_the_category_is(
+    books: Books, name: str
+) -> None:
+    db, user_id, row = books.db, books.account.user_id, books.rows[name]
+    before = await books.figures()
+    await reject_refund(db, user_id, row.id)
+    assert await books.kind(name) == "income"
+    await assert_a_sync_changes_nothing(books)
+
+    for category in EVERY_CATEGORY:
+        category_id = books.categories[category].id if category else None
+        change = TransactionCategoryUpdate(category_id=category_id)
+        shown = await update_transaction_category(db, user_id, row.id, change)
+
+        assert shown.refund and shown.refund.kind == "rejected"  # So it can be undone
+        expected = "investment" if category == "Inversión" else "income"
+        assert await books.kind(name) == expected
+        await assert_a_sync_changes_nothing(books)
+
+    await restore_refund(db, user_id, row.id)
+    assert await books.figures() == before
+    await assert_a_sync_changes_nothing(books)
 
 
 async def test_what_the_bank_cancelled_does_not_change_the_balance(

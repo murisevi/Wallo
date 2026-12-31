@@ -401,7 +401,7 @@ async def apply(sessions: Sessions, path: Path, redis: Any | None = None) -> int
                     select(Transaction)
                     .where(Transaction.id.in_(wanted), Transaction.user_id == user_id)
                     .order_by(Transaction.id)
-                    .with_for_update(nowait=True)
+                    .with_for_update(key_share=True, nowait=True)
                 )
             }
         except DBAPIError:

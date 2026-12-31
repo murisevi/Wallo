@@ -35,7 +35,7 @@ from app.recurring_charges.models import (
     RecurringOccurrence,
 )
 from app.refunds.models import Refund
-from app.refunds.service import Standing, load_standings
+from app.refunds.service import Standing, load_standings, match_refunds
 from app.transactions.models import Transaction
 from app.transactions.reconciliation import (
     Answer,
@@ -585,7 +585,8 @@ async def update_transaction_category(
     txn_stmt = (
         select(Transaction)
         .where(Transaction.id == transaction_id, Transaction.user_id == user_id)
-        .with_for_update()  # The background task must not write at the same time
+        # The background task must not write at the same time
+        .with_for_update(key_share=True)
     )
     txn = (await db.execute(txn_stmt)).scalar_one_or_none()
     if txn is None:
@@ -629,7 +630,7 @@ async def update_transaction_category(
     txn.suggested_confidence_score = None
     txn.suggested_categorization_method = None
 
-    await db.flush()
+    await match_refunds(db, user_id)
 
     extra_stmt = (
         select(

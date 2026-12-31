@@ -41,6 +41,7 @@ from app.categories.models import (
     Merchant,
 )
 from app.categories.schemas import CategoryResponse, CorrectionScope
+from app.refunds.service import match_refunds
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
 
@@ -435,7 +436,8 @@ async def correct_category(
     transaction = await db.scalar(
         select(Transaction)
         .where(Transaction.id == transaction_id, Transaction.user_id == user_id)
-        .with_for_update()  # The background task must not write at the same time
+        # The background task must not write at the same time
+        .with_for_update(key_share=True)
     )
     if transaction is None:
         raise ValueError(f"Transaction {transaction_id} not found")
@@ -477,7 +479,7 @@ async def accept_suggestions(
             ~is_transfer(),
         )
         .order_by(Transaction.id)
-        .with_for_update()
+        .with_for_update(key_share=True)
     )
     categories = {
         category.id: category
@@ -553,10 +555,12 @@ async def _correct(
         if teaches:
             said[party.key, is_income][transaction.id] = category_id
     await db.flush()
-    if not said:
-        return 0
-    await _learn(db, user_id, said)
-    return await _apply_to_the_others(db, user_id, set(said))
+    also_updated = 0
+    if said:
+        await _learn(db, user_id, said)
+        also_updated = await _apply_to_the_others(db, user_id, set(said))
+    await match_refunds(db, user_id)
+    return also_updated
 
 
 async def _learn(
@@ -711,7 +715,7 @@ async def _follow(
             not_by_hand(),
         )
         .order_by(Transaction.id)
-        .with_for_update(skip_locked=skip_locked)
+        .with_for_update(key_share=True, skip_locked=skip_locked)
     )
     changed = await db.scalars(
         update(Transaction)
