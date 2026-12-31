@@ -913,6 +913,8 @@ def _broker_check(book: Book) -> BrokerCheck | None:
     reported = float(account.reported_twr) / 100
     difference = computed - reported
     return BrokerCheck(
+        period_from=start,
+        period_to=end,
         computed=computed,
         reported=reported,
         difference=difference,

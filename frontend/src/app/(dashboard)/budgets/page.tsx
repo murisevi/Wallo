@@ -81,7 +81,7 @@ export default function BudgetsPage() {
   const usedCategoryIds = new Set(data?.budgets.map((b) => b.category_id) ?? []);
 
   return (
-    <div className="relative space-y-6 pb-32">
+    <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -96,19 +96,23 @@ export default function BudgetsPage() {
         {/* Month selector */}
         <div className="flex shrink-0 items-center gap-2 rounded-full border border-[#e8e9e8] bg-white px-3 py-2 shadow-sm">
           <button
+            type="button"
+            aria-label="Mes anterior"
             onClick={prevMonthNav}
             className="flex h-7 w-7 items-center justify-center rounded-full text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
-            <ChevronLeft size={16} />
+            <ChevronLeft size={16} aria-hidden="true" />
           </button>
           <span className="min-w-[130px] text-center text-sm font-semibold text-[#303333]">
             {MONTH_NAMES[month - 1]} {year}
           </span>
           <button
+            type="button"
+            aria-label="Mes siguiente"
             onClick={nextMonthNav}
             className="flex h-7 w-7 items-center justify-center rounded-full text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
-            <ChevronRight size={16} />
+            <ChevronRight size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -158,7 +162,33 @@ export default function BudgetsPage() {
 
             {/* Lista de categorías */}
             <div>
-              <h2 className="mb-3 text-base font-extrabold text-[#303333]">Categorías</h2>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-base font-extrabold text-[#303333]">Categorías</h2>
+                {(data.budgets.length > 0 || showCopyBanner) && (
+                  <div className="flex items-center gap-2">
+                    {data.budgets.length > 0 && (
+                      <button
+                        onClick={() => setShowEditModal(true)}
+                        disabled={isPlaceholderData}
+                        aria-label="Editar presupuestos"
+                        className="flex items-center gap-1.5 rounded-full border border-[#e8e9e8] bg-white px-3 py-2.5 text-sm font-semibold text-[#303333] shadow-sm transition-colors hover:bg-[#f3f4f3] sm:px-4"
+                      >
+                        <Pencil size={15} />
+                        <span>Editar<span className="hidden sm:inline"> presupuestos</span></span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setShowNewModal(true)}
+                      disabled={isPlaceholderData}
+                      aria-label="Nuevo presupuesto"
+                      className="flex items-center gap-1.5 rounded-full bg-[#0060ad] px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] sm:px-4"
+                    >
+                      <Plus size={16} />
+                      <span>Nuevo<span className="hidden sm:inline"> presupuesto</span></span>
+                    </button>
+                  </div>
+                )}
+              </div>
 
               {data.budgets.length === 0 && !showCopyBanner ? (
                 <div className="rounded-2xl bg-white px-6 py-14 text-center shadow-card">
@@ -184,24 +214,6 @@ export default function BudgetsPage() {
           </div>
         </UpdatingArea>
       )}
-
-      {/* FABs */}
-      <div className="fixed bottom-8 right-6 flex flex-col items-end gap-3">
-        <button
-          onClick={() => setShowEditModal(true)}
-          className="flex items-center gap-2 rounded-full border border-[#e8e9e8] bg-white px-5 py-3 text-sm font-semibold text-[#303333] shadow-lg hover:bg-[#f3f4f3] transition-colors"
-        >
-          <Pencil size={15} />
-          Editar Presupuestos
-        </button>
-        <button
-          onClick={() => setShowNewModal(true)}
-          className="flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-3 text-sm font-bold text-white shadow-lg hover:opacity-90 transition-all"
-        >
-          <Plus size={15} />
-          Nuevo Presupuesto
-        </button>
-      </div>
 
       {/* Modales */}
       {showNewModal && (

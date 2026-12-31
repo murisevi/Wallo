@@ -80,8 +80,8 @@ export default function AllocationChart({
 
   return (
     <div className="grid grid-cols-1 items-center gap-6 md:grid-cols-2">
-      <div className="h-60 w-full">
-        <ResponsiveContainer width="100%" height="100%">
+      <div className="min-w-0">
+        <ResponsiveContainer width="100%" height={240}>
           <PieChart>
             <Pie
               data={data}

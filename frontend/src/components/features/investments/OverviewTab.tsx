@@ -94,19 +94,20 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-sm font-semibold tabular-nums ${gainClass}`}
               >
-                <span>
-                  <Money value={data.period_gain} currency={data.base_currency} signed />
-                </span>
-                {data.period_twr !== null && (
-                  <span>
-                    ({formatPercent(data.period_twr, { signed: true, decimals: 1 })})
-                  </span>
-                )}
+                <Money value={data.period_gain} currency={data.base_currency} signed />
               </span>
             )}
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5d605f] tabular-nums">
+            {data.period_twr !== null && (
+              <span title={METRIC_HELP.twr}>
+                Rentabilidad del periodo (TWR){' '}
+                <strong className="text-[#303333]">
+                  {formatPercent(data.period_twr, { signed: true, decimals: 2 })}
+                </strong>
+              </span>
+            )}
             {data.day_change !== null && (
               <span>
                 Último día:{' '}

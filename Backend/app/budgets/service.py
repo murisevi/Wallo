@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.models import BankAccount, BankConnection
@@ -25,6 +26,7 @@ from app.budgets.schemas import (
 from app.categories.models import Category, is_budgetable, is_special
 from app.categories.schemas import CategoryResponse
 from app.categories.service import get_user_categories
+from app.core.formatting import format_money
 from app.exchange_rates.service import converted, currencies_without_rate
 from app.transactions.models import Transaction
 from app.transfers.service import is_transfer
@@ -164,7 +166,7 @@ def _build_comparison_message(
         days_in_month = calendar.monthrange(today.year, today.month)[1]
         projected = total_spent / today.day * days_in_month
         return (
-            f"A este ritmo proyectarás gastar {projected:,.2f} € este mes "
+            f"A este ritmo proyectarás gastar {format_money(projected)} este mes "
             f"({today.day}/{days_in_month} días transcurridos)."
         )
 
@@ -282,6 +284,12 @@ async def get_monthly_summary(
     )
 
 
+# A concurrent creation or copy can commit between a duplicate check and the insert.
+_INSERT_BUDGET = insert(Budget).on_conflict_do_nothing(
+    index_elements=[Budget.user_id, Budget.category_id, Budget.month, Budget.year]
+)
+
+
 async def create_budget(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -304,29 +312,14 @@ async def create_budget(
             detail="Esa categoría no puede tener un presupuesto nuevo",
         )
 
-    # Check for duplicate
-    dup_stmt = select(Budget).where(
-        Budget.user_id == user_id,
-        Budget.category_id == data.category_id,
-        Budget.month == data.month,
-        Budget.year == data.year,
+    budget = await db.scalar(
+        _INSERT_BUDGET.values(user_id=user_id, **data.model_dump()).returning(Budget)
     )
-    existing = (await db.execute(dup_stmt)).scalar_one_or_none()
-    if existing is not None:
+    if budget is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="A budget for this category and month already exists",
         )
-
-    budget = Budget(
-        user_id=user_id,
-        category_id=data.category_id,
-        amount_limit=data.amount_limit,
-        month=data.month,
-        year=data.year,
-    )
-    db.add(budget)
-    await db.flush()
 
     spent = await _amount_spent_for_category(
         db, user_id, data.category_id, data.month, data.year
@@ -495,28 +488,20 @@ async def copy_previous_month(
     )
     prev_budgets = (await db.execute(stmt)).scalars().all()
 
-    # Single query for all existing category_ids in target month
-    existing_stmt = select(Budget.category_id).where(
-        Budget.user_id == user_id,
-        Budget.month == month,
-        Budget.year == year,
-    )
-    existing_ids: set[uuid.UUID] = set(
-        (await db.execute(existing_stmt)).scalars().all()
-    )
-
-    for prev in prev_budgets:
-        if prev.category_id in existing_ids:
-            continue
-        db.add(
-            Budget(
-                user_id=user_id,
-                category_id=prev.category_id,
-                amount_limit=Decimal(str(prev.amount_limit)),
-                month=month,
-                year=year,
-            )
+    # Take the unique keys in the same order in every copy to avoid deadlocks.
+    if prev_budgets:
+        await db.execute(
+            _INSERT_BUDGET,
+            [
+                {
+                    "user_id": user_id,
+                    "category_id": prev.category_id,
+                    "amount_limit": prev.amount_limit,
+                    "month": month,
+                    "year": year,
+                }
+                for prev in sorted(prev_budgets, key=lambda b: b.category_id)
+            ],
         )
 
-    await db.flush()
     return await get_monthly_summary(db=db, user_id=user_id, month=month, year=year)

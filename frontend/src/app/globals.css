@@ -21,6 +21,14 @@ body {
   color: var(--foreground);
 }
 
+/* Keep compact form fields legible without triggering iPhone's zoom on focus,
+   including in landscape. Leave larger inputs and browser zoom alone. */
+@media (pointer: coarse), (max-width: 639px) {
+  :is(input, select, textarea):is(.text-sm, .text-xs) {
+    font-size: max(1rem, 16px);
+  }
+}
+
 /* ── Custom shadow utilities (Tailwind v4: rgba() inside [] breaks the scanner) ── */
 @layer utilities {
   .shadow-card       { box-shadow: 0 2px 8px #30333310; }

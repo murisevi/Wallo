@@ -53,8 +53,13 @@ export function ContributionPanel({
             {isWithdraw ? 'Modo liberar' : 'Modo reservar'}
           </button>
         </div>
-        <button onClick={onCancel} className="text-[#9ca3af] hover:text-[#5d605f]">
-          <X size={16} />
+        <button
+          type="button"
+          aria-label="Cerrar panel de reserva"
+          onClick={onCancel}
+          className="text-[#5d605f] hover:text-[#303333]"
+        >
+          <X size={16} aria-hidden="true" />
         </button>
       </div>
 

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import type { Budget } from '@/types/budget';
@@ -13,6 +14,7 @@ interface EditBudgetsModalProps {
 }
 
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
+  const { dialogRef, titleId, close } = useModalDialog();
   const updateMutation = useUpdateBudgets();
   const deleteMutation = useDeleteBudget();
 
@@ -33,7 +35,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
 
     try {
       if (updates.length > 0) await updateMutation.mutateAsync(updates);
-      onClose();
+      close();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Error al guardar cambios.');
     }
@@ -50,15 +52,28 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const isPending = updateMutation.isPending || deleteMutation.isPending;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center">
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onClose={onClose}
+      className="mx-auto mt-auto mb-4 sm:my-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleSave();
+        }}
+        className="p-4 sm:p-6"
+      >
         <div className="mb-5 flex items-center justify-between">
-          <h2 className="text-lg font-extrabold text-[#303333]">Editar Presupuestos</h2>
+          <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">Editar Presupuestos</h2>
           <button
-            onClick={onClose}
+            type="button"
+            aria-label="Cerrar"
+            onClick={close}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
 
@@ -69,6 +84,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
             </p>
           )}
           {budgets.map((b) => {
+            const categoryName = b.category_display_name ?? b.category_name;
             return (
               <div
                 key={b.id}
@@ -76,9 +92,10 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
               >
                 <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333]">
-                  {b.category_display_name ?? b.category_name}
+                  {categoryName}
                 </span>
                 <AmountInput
+                  aria-label={`Límite de ${categoryName}`}
                   type="number"
                   min="0.01"
                   step="0.01"
@@ -88,40 +105,41 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
                   onChange={(e) => setLimits((prev) => ({ ...prev, [b.id]: e.target.value }))}
                   className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
                 />
-                <span className="text-xs text-[#5d605f]">€</span>
+                <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
                 <button
+                  type="button"
                   onClick={() => handleDelete(b.id)}
                   disabled={isPending}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40 transition-colors"
+                  aria-label={`Eliminar presupuesto de ${categoryName}`}
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition-colors"
                   title="Eliminar presupuesto"
                 >
-                  <Trash2 size={14} />
+                  <Trash2 size={14} aria-hidden="true" />
                 </button>
               </div>
             );
           })}
         </div>
 
-        {error && <p className="mt-3 text-xs font-medium text-red-600">{error}</p>}
+        {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{error}</p>}
 
         <div className="mt-5 flex gap-3">
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
             className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors"
           >
             Cancelar
           </button>
           <button
-            type="button"
-            onClick={handleSave}
+            type="submit"
             disabled={isPending || budgets.length === 0}
             className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-50 transition-all"
           >
             {updateMutation.isPending ? 'Guardando…' : 'Guardar Cambios'}
           </button>
         </div>
-      </div>
-    </div>
+      </form>
+    </dialog>
   );
 }

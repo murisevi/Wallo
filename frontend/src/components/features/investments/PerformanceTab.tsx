@@ -363,8 +363,12 @@ export function PerformanceTab({
               <div className="space-y-1">
                 <p className="font-semibold">
                   {data.broker_check.matches
-                    ? 'Coincide con el cálculo de Interactive Brokers'
-                    : `Diferencia de ${formatPoints(Math.abs(data.broker_check.difference), { decimals: 2 })} puntos frente al cálculo de Interactive Brokers`}
+                    ? 'El TWR coincide con el de Interactive Brokers'
+                    : 'El TWR difiere del de Interactive Brokers'}
+                </p>
+                <p className="text-xs tabular-nums">
+                  Extracto del {formatFullDate(data.broker_check.period_from)} al{' '}
+                  {formatFullDate(data.broker_check.period_to)}
                 </p>
                 <p className="text-xs opacity-90 tabular-nums">
                   Wallo: {formatPercent(data.broker_check.computed, { signed: true, decimals: 2 })} ·

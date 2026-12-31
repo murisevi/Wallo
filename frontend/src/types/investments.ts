@@ -101,6 +101,8 @@ export interface PerformancePoint {
 }
 
 export interface BrokerCheck {
+  period_from: string;
+  period_to: string;
   computed: number;
   reported: number;
   difference: number;

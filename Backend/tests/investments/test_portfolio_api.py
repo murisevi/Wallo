@@ -403,6 +403,8 @@ async def test_broker_check_scales_the_reported_percentage(
 
     check = (await _get(user_client, "/performance"))["broker_check"]
 
+    assert check["period_from"] == _days_ago(1).isoformat()
+    assert check["period_to"] == TODAY.isoformat()
     assert check["computed"] == pytest.approx(0.019)
     assert check["reported"] == pytest.approx(0.019)
     assert check["difference"] == pytest.approx(0, abs=1e-9)

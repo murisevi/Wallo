@@ -14,6 +14,7 @@ import {
 import {
   useDisconnectBroker,
   useInvestmentConnection,
+  useIsSyncingInvestments,
   useSyncInvestments,
   useSyncInvestmentsWhenDue,
   useUpdateConnection,
@@ -285,6 +286,7 @@ export default function InvestmentsPage() {
   } = useInvestmentConnection();
   const syncInvestments = useSyncInvestments();
   const syncWhenDue = useSyncInvestmentsWhenDue();
+  const running = useIsSyncingInvestments() || syncInvestments.isPending;
 
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<InvestmentsTab>('overview');
@@ -329,10 +331,7 @@ export default function InvestmentsPage() {
     setSyncError(null);
     syncInvestments.mutate(undefined, {
       onError: (err) => {
-        if (err instanceof ApiError && err.status === 409) {
-          void refetch();
-          return;
-        }
+        if (err instanceof ApiError && err.status === 409) return;
         setSyncError(
           err instanceof Error
             ? err.message
@@ -373,7 +372,6 @@ export default function InvestmentsPage() {
 
   // 3. First load (connected, no report date yet, no blocking error)
   if (!connection.last_report_date) {
-    const running = connection.sync_status === 'running' || syncInvestments.isPending;
     return (
       <div className="mx-auto max-w-xl space-y-6">
         <div className="rounded-3xl bg-white p-8 text-center shadow-card sm:p-10">
@@ -432,7 +430,7 @@ export default function InvestmentsPage() {
         connection={connection}
         onSync={handleManualSync}
         onManage={() => setShowManageDialog(true)}
-        isSyncing={syncInvestments.isPending}
+        isSyncing={running}
         syncError={syncError}
       />
 
