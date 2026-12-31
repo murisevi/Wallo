@@ -121,6 +121,16 @@ INCOMES = {
             move(20, 3, "TRANSFERENCIA DE JUAN LOPEZ, CONCEPTO DEVOLUCION CENA"),
         ],
     ),
+    **{
+        text: ("type", [purchase(20, 1), move(20, 3, text)])
+        for text in (
+            "DEVOLUCION BIZUM DE JUAN LOPEZ",
+            "Devolución de Bizum Juan Lopez",
+            "DEVOLUCION TRANSFERENCIA A JUAN LOPEZ",
+            "ANULACION TRANSFERENCIA INMEDIATA",
+            "Refund Transfer to Juan Lopez",
+        )
+    },
     "friend with a shared expense by hand": (
         "no_signal",
         [
@@ -308,6 +318,30 @@ LINKED = {
         "returned",
         0,
         [bill(4), move(500, 6, "Anulación del recibo residencia inventada")],
+    ),
+    "bill that the bank calls so, whatever the text says": (
+        "bill",
+        "returned",
+        0,
+        [bill(4), move(500, 6, "DEVOLUCION TRANSFERENCIA", code="UPDD")],
+    ),
+    "purchase paid by Bizum in a shop": (
+        "purchase",
+        "refund",
+        0,
+        [
+            move(-20, 1, "COMPRA BIZUM TIENDA INVENTADA"),
+            move(20, 3, "DEVOLUCION COMPRA BIZUM TIENDA INVENTADA"),
+        ],
+    ),
+    "bonus of what a transfer costs": (
+        "bonus",
+        "refund",
+        0,
+        [
+            move(-5, 3, "LIQUIDACION TRANSFERENCIA"),
+            move(5, 3, "BONIFICACION TRANSFERENCIA"),
+        ],
     ),
     "bill among purchases of that amount": (
         "bill",

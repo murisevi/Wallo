@@ -69,6 +69,7 @@ _SURELY_A_REFUND = re.compile(
 )
 # They go before the name of the shop, which the charge has without them.
 _REFUND_WORDS = re.compile(rf"(?:{_REFUND.pattern}|{_BONUS.pattern})(?: DEL?\b)?")
+_STARTS_AS_REFUND = re.compile(rf"^{_REFUND.pattern}(?: DEL?\b)? ")
 
 
 @dataclass(frozen=True, slots=True, eq=False)  # Compared by identity, which is faster
@@ -164,7 +165,7 @@ def _read(movement: Movement) -> tuple[Kind | None, Reason | None]:
     texts = (movement.description, movement.creditor, movement.debtor)
     if not movement.is_booked:
         return kind, "not_booked"
-    if movement.type in _NEVER_A_REFUND:
+    if movement.type in _NEVER_A_REFUND or _is_sent_money(movement):
         return kind, "type"
     if any(_OTHER_INCOME.search(fold(text or "")) for text in texts):
         return kind, "word"
@@ -188,6 +189,19 @@ def _kind(movement: Movement) -> Kind | None:
     if tx_type == "refund" or _REFUND.search(text):
         return "purchase"
     return "bonus" if _BONUS.search(text) else None
+
+
+def _is_sent_money(movement: Movement) -> bool:
+    """Whether the text says that a Bizum or a transfer is what comes back.
+
+    Its type does not tell when the word of the refund goes first. The money of a friend
+    is never taken off the expenses.
+    """
+    if _is_surely_a_refund(movement):
+        return False
+    text = _STARTS_AS_REFUND.sub("", movement.text)
+    sent = detect_transaction_type(text, movement.code, movement.mcc)
+    return sent in ("person", "transfer")
 
 
 def _is_surely_a_refund(movement: Movement) -> bool:
