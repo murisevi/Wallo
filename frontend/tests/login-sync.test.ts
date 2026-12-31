@@ -47,7 +47,7 @@ describe('the first sync of a session', () => {
     assert.deepEqual(takeBoth(), ['skip', 'skip']);
   });
 
-  it('is an ordinary one after reloading the page', () => {
+  it('is an ordinary one after opening the page again', () => {
     signIn();
     takeBoth();
     // The memory of the page is lost, and nothing of this was in the storage.
@@ -97,8 +97,8 @@ describe('the first sync of a session', () => {
   it('can start again if it never reached the server, only for that source', () => {
     signIn();
     takeBoth();
-    retryInitialSync('banking');
-    assert.deepEqual(takeBoth(), ['login', 'skip']);
+    retryInitialSync('investments');
+    assert.deepEqual(takeBoth(), ['skip', 'login']);
   });
 });
 
@@ -107,19 +107,26 @@ describe('what each one asks the server', () => {
     signIn();
     const calls = [
       bankingApi.syncOnLogin(),
+      bankingApi.syncOnReload(),
       bankingApi.syncAutomatically(),
       investmentsApi.syncAutomatically(),
     ];
     assert.deepEqual(
       requests.map(({ method, path, token, body }) => ({ method, path, token, body })),
-      ['/banking/sync/login', '/banking/sync/automatic', '/investments/sync/automatic'].map(
-        (path) => ({ method: 'POST', path, token: 'token-ana', body: undefined }),
-      ),
+      [
+        '/banking/sync/login',
+        '/banking/sync/reload',
+        '/banking/sync/automatic',
+        '/investments/sync/automatic',
+      ].map((path) => ({ method: 'POST', path, token: 'token-ana', body: undefined })),
     );
     requests[0].answer(200, { updated: true });
-    requests[1].answer(200, { updated: false });
-    requests[2].answer(200, null);
-    assert.deepEqual(await Promise.all(calls), [{ updated: true }, { updated: false }, null]);
+    requests[1].answer(200, { updated: true });
+    requests[2].answer(200, { updated: false });
+    requests[3].answer(200, null);
+    assert.deepEqual(await Promise.all(calls), [
+      { updated: true }, { updated: true }, { updated: false }, null,
+    ]);
   });
 });
 

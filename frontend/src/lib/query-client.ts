@@ -1,6 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { mayHaveHappened } from '@/lib/api';
-import { watchInvestmentConnection } from '@/lib/invalidation';
+import { watchBankSync, watchInvestmentConnection } from '@/lib/invalidation';
 
 const MINUTE_MS = 60_000;
 
@@ -21,5 +21,6 @@ export function createQueryClient(): QueryClient {
     },
   });
   watchInvestmentConnection(client);
+  watchBankSync(client);
   return client;
 }

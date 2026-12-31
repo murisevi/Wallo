@@ -317,6 +317,11 @@ export const bankingApi = {
     return api.post<{ updated: boolean }>('/banking/sync/login');
   },
 
+  /** Only when the user has asked for it by reloading: see lib/reload.ts. */
+  syncOnReload(): Promise<{ updated: boolean }> {
+    return api.post<{ updated: boolean }>('/banking/sync/reload');
+  },
+
   /** Ask the banks for new data if it is time to. The server decides. */
   syncAutomatically(): Promise<{ updated: boolean }> {
     return api.post<{ updated: boolean }>('/banking/sync/automatic');

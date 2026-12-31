@@ -3,15 +3,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useVisits, type Visit } from '@/hooks/useVisits';
-import { bankingApi, mayHaveHappened, NetworkError, SessionChangedError } from '@/lib/api';
+import { bankingApi, mayHaveHappened, SessionChangedError } from '@/lib/api';
+import { getSessionMark } from '@/lib/auth';
+import { isServerSyncing } from '@/lib/bank-status';
+import { BANK_SYNC, syncBanksNow, syncBanksOnVisit, type BankVisit } from '@/lib/bank-sync';
 import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
-import { forgetBankData, invalidateAfter } from '@/lib/invalidation';
-import { retryInitialSync } from '@/lib/login-sync';
+import { finishBankSync, forgetBankData, invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import { tellOtherTabs } from '@/lib/tabs';
 import type { BankConnection } from '@/types/settings';
 
-const BANK_SYNC = ['bank-sync'];
 /** Most checks find recent data and end sooner than this: do not flash a message. */
 const SHOW_SYNC_AFTER_MS = 400;
 
@@ -56,34 +57,33 @@ export function useSyncBanks() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: BANK_SYNC,
-    mutationFn: () => bankingApi.sync(),
-    // Also after an error: some accounts may have been updated.
-    onSettled: (_answer, error) => {
-      if (error instanceof SessionChangedError) return;
-      void invalidateAfter(queryClient, 'bankData');
-      if (!error) tellOtherTabs('bank-synced');
+    mutationFn: () => syncBanksNow(queryClient),
+    onSuccess: (result) => {
+      if (result === 'updated') finishBankSync(queryClient);
+    },
+    onError: (error) => {
+      // Some accounts may have been updated.
+      if (!(error instanceof SessionChangedError)) void invalidateAfter(queryClient, 'bankData');
     },
   });
 }
 
 /**
- * Keep the bank data recent without the user doing anything: when they sign in or open the
- * app, and when they come back to a tab they had left open. What was stored stays on screen
- * meanwhile. A failure is not announced here: each connection keeps its own.
+ * Keep the bank data recent without the user pressing anything: when they sign in, reload
+ * the page or open the app, and when they come back to a tab they had left open. What was
+ * stored stays on screen meanwhile. A failure is not announced here: each connection keeps
+ * its own.
  */
 export function useAutomaticBankSync() {
   const queryClient = useQueryClient();
   const { mutate } = useMutation({
     mutationKey: BANK_SYNC,
-    mutationFn: (visit: Visit) =>
-      visit === 'login' ? bankingApi.syncOnLogin() : bankingApi.syncAutomatically(),
-    onSuccess: ({ updated }) => {
-      if (!updated) return;
-      void invalidateAfter(queryClient, 'bankData');
-      tellOtherTabs('bank-synced');
+    mutationFn: (visit: BankVisit) => syncBanksOnVisit(queryClient, visit),
+    onSuccess: (result) => {
+      if (result === 'updated') finishBankSync(queryClient);
     },
-    onError: (error, visit) => {
-      if (visit !== 'return' && error instanceof NetworkError) retryInitialSync('banking');
+    onError: (error) => {
+      if (mayHaveHappened(error)) void invalidateAfter(queryClient, 'bankData');
     },
   });
 
@@ -91,26 +91,43 @@ export function useAutomaticBankSync() {
     (visit: Visit) => {
       // The server also syncs on its own, so there may be newer data already.
       if (visit === 'return') void invalidateAfter(queryClient, 'bankData');
-      mutate(visit);
+      const at = visit === 'reload' ? performance.timeOrigin : Date.now();
+      mutate({ visit, at, mark: getSessionMark() });
     },
     [mutate, queryClient],
   );
   useVisits('banking', sync);
+
+  const isAsking = useIsMutating({ mutationKey: BANK_SYNC }) > 0;
+  const running = queries.runningBankSync();
+  // While this tab waits for its own answer, there is nothing else to follow.
+  useQuery({ ...running, refetchInterval: isAsking ? false : running.refetchInterval });
 }
 
-/** Whether new data is on its way from the banks, for any reason. */
-export function useIsSyncingBanks(): boolean {
-  const isSyncing = useIsMutating({ mutationKey: BANK_SYNC }) > 0;
+/** True only for what takes long enough to be worth saying. */
+function useSlow(isActive: boolean): boolean {
   const [isSlow, setIsSlow] = useState(false);
   useEffect(() => {
-    if (!isSyncing) return;
+    if (!isActive) return;
     const timer = setTimeout(() => setIsSlow(true), SHOW_SYNC_AFTER_MS);
     return () => {
       clearTimeout(timer);
       setIsSlow(false);
     };
-  }, [isSyncing]);
-  return isSyncing && isSlow;
+  }, [isActive]);
+  return isActive && isSlow;
+}
+
+/** Whether this tab is waiting for the banks. */
+export function useIsAskingBanks(): boolean {
+  return useSlow(useIsMutating({ mutationKey: BANK_SYNC }) > 0);
+}
+
+/** Whether new data is on its way from the banks, for any reason. It asks nothing. */
+export function useIsSyncingBanks(): boolean {
+  const isAsking = useIsMutating({ mutationKey: BANK_SYNC }) > 0;
+  const { data } = useQuery({ ...queries.connections(), enabled: false });
+  return useSlow(isAsking || isServerSyncing(data));
 }
 
 /** Take the user to the bank to renew its consent, and back to `returnTo` afterwards. */

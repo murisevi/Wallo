@@ -72,3 +72,8 @@ export function lastBankUpdate(connections: BankConnection[], now = Date.now()):
   const except = others.size > 0 ? `, salvo ${new Intl.ListFormat('es-ES').format(others)}` : '';
   return `${label} ${relativeTime(oldest, now).toLowerCase()}${except}`;
 }
+
+/** Whether the server is downloading now, also for another tab or device. */
+export function isServerSyncing(connections: BankConnection[] | undefined): boolean {
+  return connections?.some((connection) => connection.is_syncing) ?? false;
+}

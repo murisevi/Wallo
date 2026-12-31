@@ -78,7 +78,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           and one that is downloads the data by itself. */}
       {!isBankCallback(pathname) && (
         <>
-          <AutomaticBankSync />
+          <AutomaticBankSync isAnnounced={pathname !== '/dashboard'} />
           <AutomaticInvestmentSync />
         </>
       )}

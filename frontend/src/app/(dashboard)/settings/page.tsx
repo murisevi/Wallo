@@ -424,6 +424,11 @@ export default function SettingsPage() {
       ) : (
         <SectionCard title="Cuentas Conectadas">
           <div className="space-y-3">
+            <p className="text-xs leading-relaxed text-gray-500">
+              Al recargar Wallo pides a tus bancos los datos más recientes, si hace más de 15
+              minutos de los últimos. Al abrirlo se actualiza solo, hasta 4 veces al día.
+            </p>
+
             {lastDisconnectNotice && (
               <div className="flex items-start justify-between gap-3 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
                 <p>{lastDisconnectNotice}</p>

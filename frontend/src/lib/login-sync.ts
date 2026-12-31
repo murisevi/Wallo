@@ -1,4 +1,5 @@
 import { getSessionMark } from '@/lib/auth';
+import { hasJustReloaded } from '@/lib/reload';
 
 /**
  * How each session starts bringing its data up to date, once for each source. It is kept
@@ -7,7 +8,7 @@ import { getSessionMark } from '@/lib/auth';
 
 export type SyncChannel = 'banking' | 'investments';
 /** `skip`: it has already started here, or another tab takes care of it. */
-type InitialSyncMode = 'login' | 'automatic' | 'skip';
+type InitialSyncMode = 'login' | 'reload' | 'automatic' | 'skip';
 
 let loginMark: string | null = null;
 let externalMark: string | null = null;
@@ -28,7 +29,8 @@ export function takeInitialSyncMode(channel: SyncChannel): InitialSyncMode {
   const mark = getSessionMark();
   if (mark === null || mark === externalMark || taken.get(channel) === mark) return 'skip';
   taken.set(channel, mark);
-  return mark === loginMark ? 'login' : 'automatic';
+  if (mark === loginMark) return 'login';
+  return hasJustReloaded() ? 'reload' : 'automatic';
 }
 
 /** What was started never reached the server: the next call has to start it again. */

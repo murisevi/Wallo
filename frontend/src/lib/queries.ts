@@ -15,6 +15,7 @@ import {
   transfersApi,
   type RecurringListParams,
 } from '@/lib/api';
+import { isServerSyncing } from '@/lib/bank-status';
 import { isInvestmentSyncRunning } from '@/lib/investment-sync';
 import { closuresPollDelay } from '@/lib/bank-closures';
 import { filterParams, type TransactionFilters } from '@/lib/transaction-filters';
@@ -34,6 +35,7 @@ function transactionParams(filters: TransactionFilters): string {
   return params.toString();
 }
 
+const BANK_SYNC_POLL_MS = 5_000;
 const SYNC_POLL_MS = 3_000;
 /** The user has nothing else to look at until the first report arrives. */
 const FIRST_SYNC_POLL_MS = 1_500;
@@ -211,6 +213,14 @@ export const queries = {
     queryOptions({
       queryKey: ['connections'],
       queryFn: ({ signal }) => api.get<BankConnection[]>('/banking/connections', { signal }),
+    }),
+
+  /** Follow from every page what the server downloads, whoever asked for it. */
+  runningBankSync: () =>
+    queryOptions({
+      ...queries.connections(),
+      enabled: ({ state: { data, isInvalidated } }) => isInvalidated || isServerSyncing(data),
+      refetchInterval: ({ state: { data } }) => (isServerSyncing(data) ? BANK_SYNC_POLL_MS : false),
     }),
 
   /** Also the disconnected ones whose history can still be downloaded. */
