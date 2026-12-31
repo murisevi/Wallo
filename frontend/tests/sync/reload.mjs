@@ -103,10 +103,18 @@ const syncs = ({ asked }) => asked.filter((path) => path.includes('/sync')).sort
 const AUTOMATIC = ['/banking/sync/automatic', '/investments/sync/automatic'];
 const RELOAD = ['/banking/sync/reload', '/investments/sync/automatic'];
 
-/** Everything asked since the last time, once the page has nothing else to ask. */
+async function until(condition, what) {
+  for (let tries = 0; tries < 100; tries++) {
+    if (await condition()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(what);
+}
+
+/** Everything asked since the last time, and nothing else a moment later. */
 async function expectSyncs(app, expected, what) {
-  await app.page.waitForLoadState('networkidle');
-  await app.page.waitForTimeout(300);
+  await until(() => syncs(app).length >= expected.length, what);
+  await app.page.waitForTimeout(500);
   assert.deepEqual(syncs(app), expected, what);
   app.asked.length = 0;
 }
@@ -190,8 +198,8 @@ async function whatIsOnScreenMeanwhile(browser, url) {
   app.asked.length = 0;
   answer({ json: { updated: true } });
   await announced.waitFor({ state: 'hidden' });
-  await page.waitForLoadState('networkidle');
-  assert.ok(app.asked.includes('/budgets/'));
+  await until(() => app.asked.includes('/budgets/'), 'the new budgets are read');
+  await page.waitForTimeout(300);
   assert.equal(await page.getByLabel('Límite mensual').inputValue(), '123.45');
   assert.deepEqual(await page.evaluate(() => [scrollY, document.documentElement.scrollHeight]), before);
 
@@ -214,7 +222,8 @@ async function whatIsOnScreenMeanwhile(browser, url) {
   assert.ok(!app.asked.includes('/dashboard/'));
   app.isSyncing = false;
   await button.filter({ hasText: /^Actualizar$/ }).waitFor();
-  await page.waitForLoadState('networkidle');
+  await until(() => app.asked.includes('/dashboard/'), 'the new data is read');
+  await page.waitForTimeout(500);
   assert.equal(app.asked.filter((path) => path === '/dashboard/').length, 1);
   assert.deepEqual(syncs(app).filter((path) => path.startsWith('/banking')), []);
 
@@ -224,13 +233,67 @@ async function whatIsOnScreenMeanwhile(browser, url) {
   await page.context().close();
 }
 
+/** A finger that goes down by `dy`. Made by hand: no driver can touch in every browser. */
+function drag(page, { on = 'h1', dx = 0, dy = 120, fingers = 1 } = {}) {
+  return page.evaluate(([selector, x, y, count]) => {
+    const target = document.querySelector(selector);
+    const touch = (type, name, points) =>
+      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { [name]: points }));
+    const start = { clientX: 150, clientY: 200 };
+    for (let finger = 1; finger <= count; finger++) touch('touchstart', 'touches', Array(finger).fill(start));
+    touch('touchend', 'changedTouches', [{ clientX: 150 + x, clientY: 200 + y }]);
+  }, [on, dx, dy, fingers]);
+}
+
+async function pullingDown(browser, url) {
+  const app = await newPage(browser, url);
+  const { page } = app;
+  await page.goto(`${url}/budgets`);
+  await expectSyncs(app, AUTOMATIC, 'opening');
+  await drag(page);
+  await expectSyncs(app, [], 'pulling in a browser, which has its own gesture');
+
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await page.goto(`${url}/budgets?installed`);
+  await page.getByRole('button', { name: 'Nuevo presupuesto' }).waitFor();
+  await expectSyncs(app, AUTOMATIC, 'opening the installed app');
+  await drag(page);
+  await expectSyncs(app, RELOAD, 'pulling');
+  await drag(page, { dy: 60 });
+  await drag(page, { dy: -120 });
+  await drag(page, { dx: 90 });
+  await drag(page, { fingers: 2 });
+  await expectSyncs(app, [], 'other gestures');
+
+  const answer = hold(app);
+  await drag(page);
+  await drag(page);
+  answer({ json: { updated: true } });
+  await expectSyncs(app, RELOAD, 'pulling again while it updates');
+
+  await page.evaluate(() => window.scrollTo(0, 100));
+  await drag(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => {
+    const list = document.querySelector('main').appendChild(document.createElement('div'));
+    list.id = 'own-scroll';
+    list.style.cssText = 'height: 50px; overflow-y: auto';
+    list.append(Object.assign(document.createElement('p'), { style: 'height: 500px' }));
+  });
+  await drag(page, { on: '#own-scroll p' });
+  await page.getByRole('button', { name: 'Nuevo presupuesto' }).click();
+  await drag(page, { on: 'dialog h2' });
+  await expectSyncs(app, [], 'away from the top, in a list and in a dialog');
+  await page.context().close();
+}
+
 checkReloadsByCode();
 const app = await startApp();
 try {
   const results = await Promise.allSettled(names.map(async (name) => {
     const browser = await playwright[name].launch();
     try {
-      await Promise.all([whatEachVisitAsks, whatIsOnScreenMeanwhile].map((test) => test(browser, app.url)));
+      await Promise.all([whatEachVisitAsks, whatIsOnScreenMeanwhile, pullingDown].map((test) => test(browser, app.url)));
     } finally {
       await browser.close();
     }

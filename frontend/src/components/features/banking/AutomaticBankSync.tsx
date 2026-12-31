@@ -1,14 +1,23 @@
 'use client';
 
+import { useCallback } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { useAutomaticBankSync, useIsSyncingBanks } from '@/hooks/useConnections';
+import { useSyncInvestmentsWhenDue } from '@/hooks/useInvestments';
+import { usePullToReload } from '@/hooks/usePullToReload';
 
 /**
  * It is a component so that it runs only with the session open. `isAnnounced`: say that new
  * data is on its way, on the pages without the button that already does.
  */
 export function AutomaticBankSync({ isAnnounced }: { isAnnounced: boolean }) {
-  useAutomaticBankSync();
+  const reloadBanks = useAutomaticBankSync();
+  const syncInvestments = useSyncInvestmentsWhenDue();
+  usePullToReload(
+    useCallback(() => {
+      if (reloadBanks()) syncInvestments('reload');
+    }, [reloadBanks, syncInvestments]),
+  );
   const isSyncing = useIsSyncingBanks();
   return (
     <div

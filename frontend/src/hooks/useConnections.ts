@@ -72,9 +72,10 @@ export function useSyncBanks() {
  * Keep the bank data recent without the user pressing anything: when they sign in, reload
  * the page or open the app, and when they come back to a tab they had left open. What was
  * stored stays on screen meanwhile. A failure is not announced here: each connection keeps
- * its own.
+ * its own. Returns how to do the same as a reload without leaving the page, which does
+ * nothing and says so if new data is already on its way.
  */
-export function useAutomaticBankSync() {
+export function useAutomaticBankSync(): () => boolean {
   const queryClient = useQueryClient();
   const { mutate } = useMutation({
     mutationKey: BANK_SYNC,
@@ -102,6 +103,15 @@ export function useAutomaticBankSync() {
   const running = queries.runningBankSync();
   // While this tab waits for its own answer, there is nothing else to follow.
   useQuery({ ...running, refetchInterval: isAsking ? false : running.refetchInterval });
+
+  return useCallback(() => {
+    const connections = queryClient.getQueryData(queries.connections().queryKey);
+    const isBusy = queryClient.isMutating({ mutationKey: BANK_SYNC }) > 0;
+    if (isBusy || isServerSyncing(connections)) return false;
+    void invalidateAfter(queryClient, 'bankData');
+    mutate({ visit: 'reload', at: Date.now(), mark: getSessionMark() });
+    return true;
+  }, [mutate, queryClient]);
 }
 
 /** True only for what takes long enough to be worth saying. */
