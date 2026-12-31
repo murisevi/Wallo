@@ -2,7 +2,7 @@
 
 # Tests and linting only; the Docker image does not install this file.
 aiosqlite>=0.20,<1
-pytest>=8.0,<10
+pytest>=9.2.0,<10
 pytest-asyncio>=0.23,<2
 pytest-cov>=5.0,<8
 ruff>=0.4,<1
