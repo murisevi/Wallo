@@ -537,6 +537,22 @@ async def test_the_list_of_banks_says_that_a_sync_is_running(
     assert not await is_syncing(connection.user_id)
 
 
+async def test_looking_at_whether_it_is_time_to_is_not_a_sync(
+    db: AsyncSession, bank: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    connection = await make_connection(db)
+    await sync_user(db, bank, connection.user_id, USER)
+    claim, seen = sync._claim, []
+
+    async def look(*args: Any) -> Any:
+        seen.append(sync.is_syncing(connection.user_id))
+        return await claim(*args)
+
+    monkeypatch.setattr(sync, "_claim", look)
+    assert not await sync_user(db, bank, connection.user_id, VISIT)
+    assert seen == [False]
+
+
 async def test_two_servers_do_not_exceed_the_limit(bank: Any) -> None:
     """Run on a migrated PostgreSQL test DB. SQLite ignores SELECT FOR UPDATE."""
     url = os.getenv("WALLO_TEST_POSTGRES_URL")

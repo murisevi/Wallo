@@ -73,10 +73,16 @@ def _is_attended(trigger: Trigger) -> bool:
 _locks: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
 
 
+# Whose banks are being asked now. In memory: there is only one server.
+_downloading: set[uuid.UUID] = set()
+
+
 def is_syncing(user_id: uuid.UUID) -> bool:
-    """Whether a sync of the user is running. In memory: there is only one server."""
-    lock = _locks.get(user_id)
-    return lock is not None and lock.locked()
+    """Whether new data is on its way. Not while it only looks at whether it is time to.
+
+    The lock would say yes then too, and whoever opens the app does both at once.
+    """
+    return user_id in _downloading
 
 
 def _now() -> datetime:
@@ -229,21 +235,25 @@ async def sync_user(
         claimed, already_updated = await _claim(db, user_id, trigger, requested_at)
         if not claimed:
             return already_updated
+        _downloading.add(user_id)
         try:
-            errors = await BankingService(db, eb_client).sync_all(
-                user_id,
-                psu_ip=psu_ip,
-                psu_user_agent=psu_user_agent,
-                connection_ids=claimed,
-            )
-        except Exception:
-            await db.rollback()
-            await _finish(db, dict.fromkeys(claimed, "failed"), requested_at)
-            await db.commit()
-            raise
-        # A connection without accounts has nothing to go wrong.
-        await _finish(db, dict.fromkeys(claimed) | errors, requested_at)
-        await commit_and_invalidate_dashboard(db, redis, user_id)
+            try:
+                errors = await BankingService(db, eb_client).sync_all(
+                    user_id,
+                    psu_ip=psu_ip,
+                    psu_user_agent=psu_user_agent,
+                    connection_ids=claimed,
+                )
+            except Exception:
+                await db.rollback()
+                await _finish(db, dict.fromkeys(claimed, "failed"), requested_at)
+                await db.commit()
+                raise
+            # A connection without accounts has nothing to go wrong.
+            await _finish(db, dict.fromkeys(claimed) | errors, requested_at)
+            await commit_and_invalidate_dashboard(db, redis, user_id)
+        finally:
+            _downloading.discard(user_id)
         merchant_profiles.wake()
         return True
 
