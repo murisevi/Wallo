@@ -2,6 +2,8 @@
 # santander.sh CONTAINER XLS SHA256 NEW_HTML {preview|apply|undo} [recovery options...]
 # recovery reads five UTF-8 CSV columns on stdin. Its only stdout is one JSON
 # object with html, counts and (for an approved preview) code. Never echo logs.
+# Exit codes: 0 done, 1 failed or 130 interrupted with nothing saved, and 4 when
+# apply or undo had started and nobody knows whether it was saved.
 set -eu
 umask 077
 ulimit -c 0
@@ -18,6 +20,7 @@ import sys
 import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
 
 OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
@@ -136,6 +139,25 @@ def convert(source, digest):
         return extract(root / "statement.fods")
 
 
+def same_file(report, destination):
+    try:
+        return os.path.samestat(os.fstat(report.fileno()), os.lstat(destination))
+    except FileNotFoundError:
+        return False
+
+
+@contextmanager
+def reserve(destination):
+    """Take the name before anything is saved. Never follow or overwrite another."""
+    with open(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as report:
+        try:
+            yield report
+        except BaseException:
+            if same_file(report, destination):
+                os.unlink(destination)
+            raise
+
+
 def save(report, output, destination):
     counts = report["counts"]
     code = report.get("code")
@@ -145,17 +167,21 @@ def save(report, output, destination):
         raise ValueError
     if code is not None and not re.fullmatch("[0-9a-f]{64}", code):
         raise ValueError
-    # Link only a complete private file. Never follow or overwrite an existing name.
     output.write(report["html"].encode("utf-8"))
     output.flush()
-    os.link(output.name, destination)
+    if not same_file(output, destination):
+        raise ValueError
     for key, n in counts.items():
         print(key, n)
     if code:
         print("Código", code)
 
 
+may_have_saved = False
+
+
 def main():
+    global may_have_saved
     container, source, digest, output, action, *options = sys.argv[1:]
     destination = Path(output)
     if (action not in ("preview", "apply", "undo") or not re.fullmatch("[0-9a-f]{64}", digest)
@@ -164,8 +190,9 @@ def main():
             or os.path.lexists(destination)):
         raise ValueError
     data = convert(Path(source), digest)
-    # Check that the private report can be created before invoking apply or undo.
-    with tempfile.NamedTemporaryFile(dir=destination.parent) as report:
+    with reserve(destination) as report:
+        # Killing docker exec does not stop what already runs in the container.
+        may_have_saved = action != "preview"
         response = run(["docker", "exec", "-i", container, "python", "-m",
                         "app.banking.recovery", action, "--sha256", digest, *options],
                        data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -176,10 +203,14 @@ for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
     signal.signal(sig, interrupt)
 try:
     main()
-except Interrupted:
-    print("Interrumpido.", flush=True)
-    sys.exit(130)
-except Exception:
-    print("No se pudo procesar el extracto. Se omite el detalle por privacidad.", flush=True)
+except (Interrupted, Exception) as error:
+    if may_have_saved:
+        print("No se sabe si se ha guardado. Compruébalo antes de repetir.", flush=True)
+        sys.exit(4)
+    if isinstance(error, Interrupted):
+        print("Interrumpido. No se ha guardado nada.", flush=True)
+        sys.exit(130)
+    print("No se pudo procesar el extracto. No se ha guardado nada. "
+          "Se omite el detalle por privacidad.", flush=True)
     sys.exit(1)
 PY

@@ -66,7 +66,7 @@ cp statement.xls statement.fods
         path.write_text("#!/bin/sh\nset -eu\n" + body)
         path.chmod(0o700)
 
-    def start(self, digest=None):
+    def start(self, digest=None, action="preview", options=("--limit", "3")):
         digest = digest or hashlib.sha256(self.source.read_bytes()).hexdigest()
         return subprocess.Popen(
             [
@@ -75,9 +75,8 @@ cp statement.xls statement.fods
                 self.source,
                 digest,
                 self.output,
-                "preview",
-                "--limit",
-                "3",
+                action,
+                *options,
             ],
             cwd=self.root,
             env={"PATH": f"{self.root}:{os.environ['PATH']}"},
@@ -191,6 +190,68 @@ cp statement.xls statement.fods
         self.check_exit(self.start())
         self.program("docker", """echo '{"counts":{"secreto":1},"html":"hidden"}'""")
         self.check_exit(self.start())
+
+    def wait_for(self, name):
+        for _ in range(500):
+            if (self.root / name).exists():
+                return
+            time.sleep(0.01)
+        self.fail(name)
+
+    def test_unknown_result_once_apply_or_undo_has_started(self):
+        bodies = (
+            "exit 1",
+            "echo not json",
+            """echo '{"counts":{"secreto":1},"html":"hidden"}'""",
+            """echo '{"counts":{},"html":"hidden","code":"ABC"}'""",
+        )
+        for action in ("apply", "undo"):
+            for body in bodies:
+                self.program("docker", "cat >/dev/null\n" + body)
+                output = self.check_exit(self.start(action=action), 4)
+                self.assertIn("No se sabe si se ha guardado", output)
+
+    def test_interrupted_apply_is_unknown(self):
+        self.program("docker", "cat >/dev/null\ntouch ready\nexec sleep 20\n")
+        with self.start(action="apply") as process:
+            self.wait_for("ready")
+            process.send_signal(signal.SIGINT)
+            output = self.check_exit(process, 4)
+        self.assertIn("No se sabe si se ha guardado", output)
+
+    def test_failure_before_apply_starts_saves_nothing(self):
+        self.source.write_text(PRIVATE)
+        output = self.check_exit(self.start(action="apply"))
+        self.assertIn("No se ha guardado nada", output)
+
+    def test_destination_is_reserved_before_the_backend(self):
+        # Another program cannot take the name while the backend works.
+        self.program(
+            "docker",
+            """cat >/dev/null
+if (set -C; echo other >result.html); then exit 1; fi
+stat -c %a result.html >mode
+echo '{"counts":{},"html":"Secreto, inventado"}'
+""",
+        )
+        self.check_exit(self.start(action="apply"), 0)
+        self.assertEqual(self.output.read_text(), PRIVATE)
+        self.assertEqual((self.root / "mode").read_text(), "600\n")
+
+    def test_replaced_destination_is_never_touched(self):
+        for body, action, expected in (
+            ("""echo '{"counts":{},"html":"hidden"}'""", "apply", 4),
+            ("exit 1", "preview", 1),
+        ):
+            self.program(
+                "docker",
+                "cat >/dev/null\necho other >new\nmv -f new result.html\n" + body,
+            )
+            process = self.start(action=action)
+            process.communicate(timeout=30)
+            self.assertEqual(process.returncode, expected)
+            self.assertEqual(self.output.read_text(), "other\n")
+            self.output.unlink()
 
     def test_interrupt_cleans_up(self):
         self.program(
