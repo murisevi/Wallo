@@ -20,10 +20,21 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from Backend.app.core.csv_utils import sanitize_csv_cell
+from tools.copia.servidor.entregar import published
+
+TEXT_TYPES = {
+    "text",
+    "character varying",
+    "character",
+    "json",
+    "jsonb",
+    "ARRAY",
+    "USER-DEFINED",
+}
+REVIEWED_TEXT = json.loads(Path(__file__).with_name("columnas.json").read_bytes())
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "postgres:16-alpine"
-NAME = re.compile(r"wallo-[0-9]{8}-[0-9]{6}\.zip")
 CRITICAL = {"users", "bank_accounts", "transactions"}
 EMPTY = {
     "user_sessions",
@@ -277,7 +288,9 @@ def schema(pg, db, snapshot=None):
         namespace, table, column, kind = json.loads(line)
         if namespace != "public":
             raise Invalid("Revisar el nuevo esquema antes de exportar")
-        if SENSITIVE.search(column) and f"{table}.{column}" not in REVIEWED:
+        if (
+            kind in TEXT_TYPES and REVIEWED_TEXT.get(table, {}).get(column) != kind
+        ) or (SENSITIVE.search(column) and f"{table}.{column}" not in REVIEWED):
             raise Invalid(f"Revisar posible secreto en {table}.{column}")
         columns.setdefault(table, {})[column] = kind
     return columns
@@ -323,6 +336,11 @@ def check_clean(pg, db, counts):
         raise Invalid("Quedan accesos en la copia")
 
 
+def review_keys(pairs):
+    if any(SENSITIVE.search(key) for key, _ in pairs):
+        raise Invalid("Revisar posible secreto en JSON")
+
+
 def export_sqlite(pg, path, columns, counts):
     # JSON por fila mantiene NULL, saltos y comillas. PostgreSQL convierte a
     # texto decimales, JSON, UUID, fechas, arrays y tipos desconocidos sin redondear.
@@ -351,8 +369,15 @@ def export_sqlite(pg, path, columns, counts):
             f"INSERT INTO {quote(t)} VALUES ({','.join('?' for _ in fields)})"
             for t, fields in columns.items()
         ]
+        json_fields = [
+            [j for j, kind in enumerate(fields.values()) if kind in {"json", "jsonb"}]
+            for fields in columns.values()
+        ]
         for line in sql(pg, "limpia", "\n".join(queries)).splitlines():
             i, *values = json.loads(line)
+            for j in json_fields[i]:
+                if values[j] is not None:
+                    json.loads(values[j], object_pairs_hook=review_keys)
             db.execute(inserts[i], values)
         db.execute(VIEW)
         db.commit()
@@ -510,9 +535,7 @@ def create(source, directory, accept=False):
     with locked(directory) as lock:
         now = datetime.now(timezone.utc)
         path = directory / now.strftime("wallo-%Y%m%d-%H%M%S.zip")
-        old = sorted(p for p in directory.iterdir() if NAME.fullmatch(p.name))
-        if old and path <= old[-1]:
-            raise Invalid("Ya existe una copia de esa hora o posterior")
+        old = list(published(directory, warn=True))
         with TemporaryDirectory(dir=directory) as tmp:
             work = Path(tmp)
             archive = work / "copia"
@@ -521,8 +544,7 @@ def create(source, directory, accept=False):
                 if verify(pg, archive, work) != expected:
                     raise Invalid("Cambió el manifiesto")
             if old:
-                with zipfile.ZipFile(old[-1]) as z:
-                    previous = json.loads(z.read("manifiesto.json"))["filas"]
+                previous = old[0][2]["filas"]
                 check_decrease(previous, expected["filas"], accept)
             # Enlace exclusivo después de fsync. Ni un corte ni una colisión
             # permiten que el lector vea medio archivo o que se pise una copia.
@@ -531,7 +553,7 @@ def create(source, directory, accept=False):
                 os.fsync(stream.fileno())
             os.link(archive, path)
             os.fsync(lock)
-            for expired in old[:-6]:
+            for expired, _, _ in old[6:]:
                 expired.unlink()
         return path
 

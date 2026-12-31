@@ -1,6 +1,7 @@
 """Prueba SSH real, solo dentro del contenedor desechable descrito en PORTATIL.md."""
 
 import base64
+import configparser
 import hashlib
 import json
 import os
@@ -29,7 +30,17 @@ def publish(stamp):
             data = bytes(range(256)) + stamp.encode()
             archive.writestr(file, data)
             manifest[file] = hashlib.sha256(data).hexdigest()
-        archive.writestr("manifiesto.json", json.dumps({"sha256": manifest}))
+        archive.writestr(
+            "manifiesto.json",
+            json.dumps(
+                {
+                    "sha256": manifest,
+                    "filas": dict.fromkeys(
+                        ("users", "bank_accounts", "transactions"), 1
+                    ),
+                }
+            ),
+        )
     path.chmod(0o640)
     return path, hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -94,6 +105,48 @@ class Delivery(unittest.TestCase):
             check=False,
         )
 
+    def test_retries(self):
+        unit = configparser.ConfigParser()
+        unit.read(install.HERE / install.SERVICE)
+        self.assertEqual(unit["Service"]["Restart"], "on-failure")
+        self.assertEqual(unit["Service"]["RestartSec"], "10min")
+        self.assertEqual(unit["Unit"]["StartLimitBurst"], "3")
+        self.assertEqual(unit["Unit"]["StartLimitIntervalSec"], "1h")
+
+    def test_director(self):
+        # Procesos independientes, sin terminal. La creación real se prueba en probar_portatil.
+        home = Path("/tmp/director")
+        home.mkdir()
+        fake = home / "sudo"
+        fake.write_text("#!/bin/sh\nexit 0\n")
+        fake.chmod(0o700)
+        env = dict(
+            os.environ, HOME=str(home), PATH=str(home) + ":" + os.environ["PATH"]
+        )
+        address = str(install.ipaddress.IPv4Network("100.64.0.0/10")[1])
+        for turn in range(2):
+            for args in [
+                [
+                    "-c",
+                    f"from tools.copia.director import primera as p; p.backup.create=lambda *args: p.Path('{self.old}'); p.first('wcpr-test')",
+                ],
+                ["-m", "tools.copia.director.preparar", address, "/tmp/host.pub"],
+                ["-m", "tools.copia.director.activar", address, self.key, "/dev/null"],
+            ]:
+                if args[1].endswith("activar"):
+                    folder = home / ".local/share/wallo-portatil/primera"
+                    shutil.copy(self.old, folder / self.old.name)
+                    if turn == 0:
+                        self.old.unlink()
+                subprocess.run(
+                    ["python", "-B", *args],
+                    check=True,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                )
+        self.assertFalse(list(self.old.parent.glob(".primera-*")))
+
     def test_windows_package(self):
         target = Path("/tmp/instalar.ps1")
         key = Path("/tmp/host.pub").read_text()
@@ -115,14 +168,21 @@ class Delivery(unittest.TestCase):
 
     def test_corruption(self):
         data = self.latest.read_bytes()
+        future, _ = publish("29991231")
         try:
-            self.latest.write_bytes(data[:-300])
-            for args in [("ultima", "-"), ("dame", self.latest.name)]:
-                result = self.ssh(*args)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse(result.stdout)
+            for bad in (data[:-300], b""):
+                self.latest.write_bytes(bad)
+                result = self.ssh("ultima", "-")
+                self.assertEqual(
+                    result.stdout, f"{self.old.name} {self.old_hash}\n".encode()
+                )
+                for path in (self.latest, future):
+                    result = self.ssh("dame", path.name)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(result.stdout)
         finally:
             self.latest.write_bytes(data)
+            future.unlink()
 
     def test_delivery(self):
         self.state.write_text("{")

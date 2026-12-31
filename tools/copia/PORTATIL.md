@@ -92,7 +92,7 @@ primera disponible de cada mes. Una interrupción deja como máximo un archivo
 ```sh
 docker build -t wcpr-ssh - < tools/copia/servidor/Dockerfile.prueba
 docker run --name wcpr-ssh-$$ --rm --network none -e WCPR_TEST=1 \
-  -v "$PWD/tools/copia:/src/tools/copia:ro" -w /src wcpr-ssh \
+  -v "$PWD/tools/copia:/src/tools/copia:ro" -v "$PWD/Backend/app/core:/src/Backend/app/core:ro" -w /src wcpr-ssh \
   python -B -m tools.copia.servidor.probar_ssh
 ```
 
@@ -100,3 +100,18 @@ El servidor SSH, sus claves efímeras y el cliente de prueba viven en el
 contenedor. En el portátil falta comprobar OpenSSH, el puerto 22, la tarea
 sin privilegios ni ventana, batería, suspensión, corte de conexión, reintento,
 acuse y apertura en Excel. El ensayo del contenedor no ejecuta PowerShell.
+
+## Revisión de migraciones y fallos
+
+La consulta independiente al origen y pg_dump leen la misma instantánea. La
+creación rechaza una tabla esencial vacía incluso con `--aceptar-menos`.
+Revisar cada nueva columna textual o JSON antes de incluir su tipo y nombre en
+`columnas.json`. También se bloquea al crear la copia porque el portátil guarda
+los datos sin cifrar y una migración podría llegar sin pasar las pruebas.
+Se revisan claves sensibles anidadas en JSON. Sigue siendo necesario revisar el
+contenido de las migraciones y evitar credenciales en texto libre.
+
+Las copias dañadas y futuras se omiten con aviso y se conservan para investigar.
+Si falla el servicio, se reintenta a los diez y veinte minutos. En Windows
+consultar `%USERPROFILE%\.wallo-ssh\resultado.txt` para el último resultado.
+Mantener la revisión semanal del acuse hasta A4.

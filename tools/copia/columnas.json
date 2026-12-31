@@ -1,0 +1,206 @@
+{
+  "alembic_version": {
+    "version_num": "character varying"
+  },
+  "app_bootstrap_state": {
+    "bootstrap_token_hash": "character varying"
+  },
+  "bank_accounts": {
+    "external_uid": "character varying",
+    "iban": "character varying",
+    "name": "character varying",
+    "account_type": "character varying",
+    "currency": "character varying",
+    "balance_type": "character varying",
+    "identification_hash": "character varying"
+  },
+  "bank_connections": {
+    "bank_name": "character varying",
+    "bank_country": "character varying",
+    "bank_logo": "character varying",
+    "authorization_id": "character varying",
+    "session_id": "character varying",
+    "status": "character varying"
+  },
+  "bank_oauth_states": {
+    "state_hash": "character varying",
+    "session_jti": "character varying",
+    "bank_name": "character varying",
+    "bank_country": "character varying",
+    "redirect_url": "character varying",
+    "operation": "character varying",
+    "status": "character varying"
+  },
+  "bank_session_closures": {
+    "session_id_ref": "character varying",
+    "status": "character varying",
+    "last_error_code": "character varying"
+  },
+  "bank_sync_attempts": {
+    "error": "character varying"
+  },
+  "benchmark_prices": {
+    "symbol": "character varying",
+    "currency": "character varying"
+  },
+  "broker_connections": {
+    "broker": "character varying",
+    "token_encrypted": "text",
+    "query_id": "character varying",
+    "status": "character varying",
+    "sync_status": "character varying",
+    "last_error_message": "character varying",
+    "empty_sections": "json"
+  },
+  "categories": {
+    "name": "character varying",
+    "icon": "character varying",
+    "type": "USER-DEFINED",
+    "color": "character varying"
+  },
+  "category_backups": {
+    "table_name": "character varying",
+    "previous": "jsonb"
+  },
+  "category_corrections": {
+    "original_description": "text",
+    "cleaned_merchant": "character varying",
+    "merchant_key": "character varying",
+    "previous_method": "character varying"
+  },
+  "category_run_changes": {
+    "categorization_method": "character varying",
+    "suggested_categorization_method": "character varying",
+    "merchant_key": "character varying",
+    "new_method": "character varying"
+  },
+  "email_change_requests": {
+    "new_email": "character varying",
+    "token_hash": "character varying"
+  },
+  "exchange_rates": {
+    "currency": "character varying"
+  },
+  "goal_contributions": {
+    "note": "character varying"
+  },
+  "investment_accounts": {
+    "external_account_id": "character varying",
+    "alias": "character varying",
+    "account_type": "character varying",
+    "base_currency": "character varying"
+  },
+  "investment_cash_movements": {
+    "external_id": "character varying",
+    "kind": "character varying",
+    "currency": "character varying",
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "issuer_country": "character varying"
+  },
+  "investment_dividend_accruals": {
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "currency": "character varying"
+  },
+  "investment_fx_rates": {
+    "currency": "character varying",
+    "base_currency": "character varying"
+  },
+  "investment_positions": {
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "asset_class": "character varying",
+    "sub_category": "character varying",
+    "isin": "character varying",
+    "currency": "character varying",
+    "issuer_country": "character varying",
+    "listing_exchange": "character varying"
+  },
+  "investment_trades": {
+    "external_id": "character varying",
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "asset_class": "character varying",
+    "side": "character varying",
+    "currency": "character varying",
+    "commission_currency": "character varying"
+  },
+  "learned_categories": {
+    "merchant_key": "character varying"
+  },
+  "merchant_mappings": {
+    "merchant_name": "character varying"
+  },
+  "merchants": {
+    "key": "character varying",
+    "name": "character varying",
+    "payment_type": "character varying",
+    "brand": "character varying",
+    "model": "character varying",
+    "status": "character varying"
+  },
+  "recurring_charges": {
+    "merchant_key": "character varying",
+    "display_name": "character varying",
+    "currency": "character varying",
+    "periodicity": "character varying",
+    "status": "character varying",
+    "series_key": "character varying",
+    "direction": "character varying",
+    "source": "character varying",
+    "amount_type": "character varying",
+    "anchor_type": "character varying",
+    "weekend_mode": "character varying",
+    "end_reason": "character varying",
+    "edited_fields": "jsonb",
+    "match_merchant_pattern": "character varying",
+    "notes": "text",
+    "signals": "jsonb"
+  },
+  "recurring_occurrences": {
+    "match_method": "character varying"
+  },
+  "savings_balances": {
+    "product": "character varying"
+  },
+  "savings_goals": {
+    "name": "character varying",
+    "icon": "character varying",
+    "color": "character varying",
+    "status": "character varying"
+  },
+  "transactions": {
+    "entry_reference": "character varying",
+    "currency": "character varying",
+    "description": "text",
+    "debtor_name": "character varying",
+    "creditor_name": "character varying",
+    "credit_debit_indicator": "character varying",
+    "bank_transaction_code": "character varying",
+    "status": "character varying",
+    "category": "character varying",
+    "categorization_method": "character varying",
+    "suggested_categorization_method": "character varying",
+    "merchant_category_code": "character varying",
+    "merchant_key": "character varying"
+  },
+  "transfers": {
+    "status": "character varying",
+    "reason": "character varying"
+  },
+  "user_sessions": {
+    "jti": "character varying",
+    "label": "character varying"
+  },
+  "users": {
+    "email": "character varying",
+    "name": "character varying",
+    "hashed_password": "character varying",
+    "currency": "character varying"
+  }
+}

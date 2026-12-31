@@ -1,10 +1,5 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$folder = Join-Path $env:USERPROFILE 'WalloCopias'
-$sshExe = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
-$pattern = 'wallo-[0-9]{8}-[0-9]{6}\.zip'
-
 function Get-WalloHash([string]$Path) {
     return (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
 }
@@ -93,17 +88,29 @@ function Receive-WalloCopy {
     [void](Get-WalloLatest $expected)
 }
 
-Push-Location -LiteralPath $env:USERPROFILE
+$resultPath = Join-Path $PSScriptRoot 'resultado.txt'
 try {
-    $server = (Get-Content -LiteralPath '.\.wallo-ssh\servidor' -Raw -Encoding ASCII).Trim()
-    if ($server -cnotmatch '^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}$') {
-        throw 'Servidor incorrecto.'
-    }
-    $destination = "wallo-copia@$server"
-    $options = @('-F','.wallo-ssh/empty','-i','.wallo-ssh/id_ed25519',
-        '-o','UserKnownHostsFile=.wallo-ssh/known_hosts','-o','GlobalKnownHostsFile=.wallo-ssh/empty',
-        '-o','StrictHostKeyChecking=yes','-o','IdentitiesOnly=yes','-o','BatchMode=yes',
-        '-o','ConnectTimeout=10','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=3')
-    $lock = [IO.File]::Open((Join-Path $PSScriptRoot 'recogida.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
-    try { Receive-WalloCopy } finally { $lock.Dispose() }
-} finally { Pop-Location }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $folder = Join-Path $env:USERPROFILE 'WalloCopias'
+    $sshExe = Join-Path $env:SystemRoot 'System32\OpenSSH\ssh.exe'
+    $pattern = 'wallo-[0-9]{8}-[0-9]{6}\.zip'
+
+    Push-Location -LiteralPath $env:USERPROFILE
+    try {
+        $server = (Get-Content -LiteralPath '.\.wallo-ssh\servidor' -Raw -Encoding ASCII).Trim()
+        if ($server -cnotmatch '^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}$') {
+            throw 'Servidor incorrecto.'
+        }
+        $destination = "wallo-copia@$server"
+        $options = @('-F','.wallo-ssh/empty','-i','.wallo-ssh/id_ed25519',
+            '-o','UserKnownHostsFile=.wallo-ssh/known_hosts','-o','GlobalKnownHostsFile=.wallo-ssh/empty',
+            '-o','StrictHostKeyChecking=yes','-o','IdentitiesOnly=yes','-o','BatchMode=yes',
+            '-o','ConnectTimeout=10','-o','ServerAliveInterval=5','-o','ServerAliveCountMax=3')
+        $lock = [IO.File]::Open((Join-Path $PSScriptRoot 'recogida.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+        try { Receive-WalloCopy } finally { $lock.Dispose() }
+    } finally { Pop-Location }
+    Set-Content -LiteralPath $resultPath -Encoding UTF8 -Value "$(Get-Date -Format o) OK - copia comprobada"
+} catch {
+    Set-Content -LiteralPath $resultPath -Encoding UTF8 -Value "$(Get-Date -Format o) ERROR - $($_.Exception.Message)"
+    throw
+}

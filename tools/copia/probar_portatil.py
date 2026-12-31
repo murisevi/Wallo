@@ -47,8 +47,8 @@ INSERT INTO transactions (account_id,user_id,amount,currency,date,description,de
 credit_debit_indicator)
 SELECT id,user_id,10.05,currency,current_date,E'\t-pago','José','CRDT'
 FROM bank_accounts WHERE external_uid='active';
-CREATE TABLE nueva ("un""dato" numeric(20,8), texto text, datos json, nada date);
-INSERT INTO nueva VALUES (123456789012.12345678,E'ñ\n"cita"','[1,2]',NULL);
+CREATE TABLE nueva ("un""dato" numeric(20,8), nada date);
+INSERT INTO nueva VALUES (123456789012.12345678,NULL);
 """
 
 
@@ -169,7 +169,7 @@ class Backup(unittest.TestCase):
                 )
                 self.assertEqual(
                     db.execute("SELECT * FROM nueva").fetchone(),
-                    ("123456789012.12345678", 'ñ\n"cita"', "[1,2]", None),
+                    ("123456789012.12345678", None),
                 )
                 self.assertEqual(
                     db.execute(
@@ -301,6 +301,63 @@ class Backup(unittest.TestCase):
             for file in old[1:]:
                 self.assertEqual(file.read_bytes(), self.original)
 
+    def test_unreviewed(self):
+        names = [
+            "pin",
+            "recovery_codes",
+            "refresh",
+            "signing_key",
+            "webhook_url",
+            "totp",
+            "mfa_code",
+            "clave",
+            "cred",
+            "jwt",
+            "bearer",
+            "private_pem",
+            "verification_code",
+            "magic_link",
+            "salt",
+            "api_credencial",
+            "push_endpoint",
+            "device_id",
+            "valor",
+        ]
+        for name in names + ["datos"]:
+            kind = "jsonb" if name == "datos" else "text"
+            p.sql(self.pg, "wallo", f"ALTER TABLE users ADD COLUMN {name} {kind};")
+            try:
+                with self.assertRaisesRegex(p.Invalid, "users." + name):
+                    p.schema(self.pg, "wallo")
+            finally:
+                p.sql(self.pg, "wallo", f"ALTER TABLE users DROP COLUMN {name};")
+        p.sql(
+            self.pg,
+            "wallo",
+            """UPDATE broker_connections SET empty_sections='[{"access_token":"CANARIO"}]';""",
+        )
+        try:
+            with self.assertRaisesRegex(p.Invalid, "JSON"):
+                p.create(self.pg, self.folder)
+        finally:
+            p.sql(
+                self.pg, "wallo", "UPDATE broker_connections SET empty_sections='[]';"
+            )
+
+    def test_previous_damage(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for i, data in enumerate((self.original, self.original[:-300], b""), 1):
+                (directory / f"wallo-2025010{i}-073000.zip").write_bytes(data)
+            (directory / "wallo-29990101-073000.zip").write_bytes(self.original)
+            with (
+                patch.object(p, "check_decrease", wraps=p.check_decrease) as compare,
+                patch("sys.stderr", new_callable=io.StringIO) as log,
+            ):
+                self.assertTrue(p.create(self.pg, directory).is_file())
+                compare.assert_called_once()
+                self.assertEqual(log.getvalue().count("se omite"), 3)
+
     def test_secret_column(self):
         p.sql(self.pg, "wallo", "ALTER TABLE nueva ADD COLUMN api_key text;")
         try:
@@ -320,7 +377,7 @@ class Backup(unittest.TestCase):
             p.sql(
                 self.pg,
                 "wallo",
-                "CREATE TABLE saved AS SELECT * FROM transactions WHERE amount>0; DELETE FROM transactions WHERE amount>0;",
+                "DELETE FROM transactions WHERE amount>0;",
             )
             try:
                 with self.assertRaisesRegex(p.Invalid, "bajada"):
@@ -332,7 +389,11 @@ class Backup(unittest.TestCase):
                 p.sql(
                     self.pg,
                     "wallo",
-                    "INSERT INTO transactions SELECT * FROM saved; DROP TABLE saved;",
+                    SEED[
+                        SEED.index(
+                            "INSERT INTO transactions (account_id,user_id,amount,currency,date,description,debtor_name"
+                        ) : SEED.index("CREATE TABLE nueva")
+                    ],
                 )
 
 

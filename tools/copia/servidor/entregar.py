@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -28,7 +29,41 @@ def read_zip(path):
                 != manifest["sha256"][name]
             ):
                 raise ValueError("ZIP dañado")
-    return data, hashlib.sha256(data).hexdigest()
+    if not all(
+        type(manifest["filas"][key]) is int and manifest["filas"][key] > 0
+        for key in ("users", "bank_accounts", "transactions")
+    ):
+        raise ValueError("Recuentos incorrectos")
+    return data, hashlib.sha256(data).hexdigest(), manifest
+
+
+def published(directory, warn=False):
+    now = datetime.now(timezone.utc).strftime("wallo-%Y%m%d-%H%M%S.zip")
+    for path in sorted(directory.iterdir(), reverse=True):
+        if not re.fullmatch(NAME, path.name) or path.is_symlink() or not path.is_file():
+            continue
+        try:
+            datetime.strptime(path.name, "wallo-%Y%m%d-%H%M%S.zip")
+            if path.name > now:
+                raise ValueError("Fecha futura")
+            _, digest, manifest = read_zip(path)
+        except (
+            OSError,
+            ValueError,
+            TypeError,
+            KeyError,
+            zipfile.BadZipFile,
+            zlib.error,
+            RuntimeError,
+            EOFError,
+        ):
+            if warn:
+                print(
+                    f"Aviso: se omite {path.name} por daños o fecha futura",
+                    file=sys.stderr,
+                )
+            continue
+        yield path, digest, manifest
 
 
 def acknowledge(name, digest):
@@ -69,37 +104,25 @@ def deliver(command):
     if not re.fullmatch(rf"(ultima (-|{HASH})|dame {NAME})", command):
         return 2
     action, value = command.split(" ")
-    files = sorted(
-        (
-            p
-            for p in (BASE / "copias").iterdir()
-            if re.fullmatch(NAME, p.name) and not p.is_symlink() and p.is_file()
-        ),
-        reverse=True,
-    )
-    if not files:
-        return 2
+    files = published(BASE / "copias")
     if action == "dame":
-        for path in files:
+        for path, digest, manifest in files:
             if value == path.name:
                 sys.stdout.buffer.write(read_zip(path)[0])
                 return 0
         return 2
-    latest = read_zip(files[0])[1]
-    if value != "-":
-        for i, path in enumerate(files):
-            # Una copia antigua dañada no debe bloquear las descargas nuevas.
-            try:
-                match = (latest if i == 0 else read_zip(path)[1]) == value
-            except (OSError, ValueError, KeyError, zipfile.BadZipFile):
-                continue
-            if match:
-                acknowledge(path.name, value)
-                break
-        else:
-            # Puede haber caducado después de siete días sin encender el portátil.
-            return 3
-    print(files[0].name, latest)
+    latest = None
+    for path, digest, manifest in files:
+        if latest is None:
+            latest = (path.name, digest)
+        if value == "-":
+            break
+        if digest == value:
+            acknowledge(path.name, value)
+            break
+    else:
+        return 3 if latest else 2
+    print(*latest)
     return 0
 
 
