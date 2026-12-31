@@ -1,0 +1,21 @@
+[Unit]
+Description=Copia comprobada de Wallo para el portátil
+After=docker.service
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=10min
+User=@OWNER@
+WorkingDirectory=@REPO@
+ExecStart=/usr/bin/python3 -B -m tools.copia.portatil crear --contenedor @DB@ --destino /var/lib/wallo-copia/copias
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=10
+UMask=0077
+LimitCORE=0
+MemorySwapMax=0
+NoNewPrivileges=yes
+TimeoutStartSec=5min
