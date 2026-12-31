@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.budgets import service as budgets
 from app.budgets.models import Budget, Category
-from app.budgets.service import get_monthly_summary
 from app.reports import service as reports
 from app.reports.schemas import PeriodEnum
 from app.transactions.models import Transaction
@@ -78,7 +78,7 @@ async def figures(db: AsyncSession, user_id: uuid.UUID) -> dict[str, tuple[str, 
     overview = await reports.get_overview(*args)
     points = overview.income_vs_expenses.data_points
     cashflow = await reports.get_cashflow(*args)
-    budgets = await get_monthly_summary(db, user_id, TODAY.month, TODAY.year)
+    summary = await budgets.get_monthly_summary(db, user_id, TODAY.month, TODAY.year)
 
     def add_up(amounts: list[Decimal]) -> str:
         return str(sum(amounts, Decimal(0)))
@@ -96,7 +96,7 @@ async def figures(db: AsyncSession, user_id: uuid.UUID) -> dict[str, tuple[str, 
             add_up([item.amount for item in cashflow.expenses]),
             add_up([item.amount for item in cashflow.income]),
         ),
-        "budgets": (str(budgets.total_spent), ""),
+        "budgets": (str(summary.total_spent), ""),
     }
 
 
@@ -172,22 +172,46 @@ async def test_the_balance_does_not_change(
     assert (await reports.get_overview(*args)).balance == together
 
 
+@pytest.mark.parametrize("today", [date(2025, 11, 20), date(2025, 12, 31)])
 async def test_the_pace_of_the_budget_ignores_transfers(
-    db: AsyncSession, books: Books
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch, today: date
 ) -> None:
-    """The message compares with last month, which has a query of its own."""
-    last_month = TODAY.replace(day=1) - timedelta(days=1)
-    account = await add_account(db, books.user_id, "Tres")
-    category_id = books.sent.category_id
-    first = last_month.replace(day=1)
-    before = movement(account, "-300.00", first, category_id=category_id)
-    spent = movement(account, "-80.00", first, category_id=category_id, other="Tienda")
-    db.add_all([before, spent])
-    await db.commit()
-    await link(db, books, outflow_id=books.sent.id, inflow_id=books.received.id)
-    await link(db, books, outflow_id=before.id)
+    """The message compares with last month, which has a query of its own.
 
-    summary = await get_monthly_summary(db, books.user_id, TODAY.month, TODAY.year)
+    It compares the same days of both: on a 31st, what is spent that day has nothing to
+    be compared with in a month of 30.
+    """
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return today
+
+    monkeypatch.setattr(budgets, "date", FixedDate)
+    user_id = await add_user(db)
+    account = await add_account(db, user_id, "Uno")
+    category = Category(name="Varios", icon="x", type="expense")
+    db.add(category)
+    await db.flush()
+    month = {"month": today.month, "year": today.year}
+    db.add(Budget(user_id=user_id, category_id=category.id, amount_limit=1000, **month))
+    first = today.replace(day=1)
+    last_month = (first - timedelta(days=1)).replace(day=1)
+    for day, moved in ((first, "-500.00"), (last_month, "-300.00")):
+        sent = movement(account, moved, day, category_id=category.id)
+        db.add_all(
+            [
+                sent,
+                movement(
+                    account, "-80.00", day, category_id=category.id, other="Tienda"
+                ),
+            ]
+        )
+        await db.flush()
+        db.add(Transfer(user_id=user_id, outflow_id=sent.id, reason="own_name"))
+    await db.commit()
+
+    summary = await budgets.get_monthly_summary(db, user_id, **month)
 
     assert summary.comparison_message == (
         "Has gastado lo mismo que en el mismo periodo del mes pasado."
