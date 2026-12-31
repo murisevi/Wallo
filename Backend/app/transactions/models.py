@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     Float,
@@ -40,6 +41,11 @@ class Transaction(Base):
         index=True,
         nullable=False,
     )
+    # An import keeps its source account for undo. Only recovered rows had a status.
+    original_account_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("bank_accounts.id")
+    )
+    original_status: Mapped[str | None] = mapped_column(String(10))
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,  # Indexed by the composite indexes in __table_args__
@@ -144,6 +150,10 @@ class Transaction(Base):
     # The index of entry_reference is not unique: migration 479f64e97a2f dropped the one
     # that was, and earlier versions may have stored duplicates.
     __table_args__ = (
+        CheckConstraint(
+            "original_status IS NULL OR original_account_id IS NOT NULL",
+            name="original_status_has_account",
+        ),
         Index("ix_transactions_account_entry_ref", "account_id", "entry_reference"),
         Index("idx_transactions_user_date", "user_id", "date"),
         Index("idx_transactions_user_category", "user_id", "category_id"),
