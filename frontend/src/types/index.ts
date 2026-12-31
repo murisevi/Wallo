@@ -107,6 +107,21 @@ export interface TransferHalf {
   description: string | null;
 }
 
+/** Matches RefundResponse from backend refunds/schemas.py */
+export interface Refund {
+  /** Rejected: the user said that it is not a refund. */
+  kind: 'returned' | 'refund' | 'rejected';
+  /** The movement that comes in, which is the one to reject or restore. */
+  refund_id: string;
+  /** Not if it is a refund only because it is in the category of an expense. */
+  can_reject: boolean;
+  /** Where it is taken off. Null if its charge has no category, or is unknown. */
+  category: Category | null;
+  is_unassigned: boolean;
+  /** The charge or, for a charge that was sent back, its money. */
+  other: { transaction_id: string; amount: string; currency: string; date: string } | null;
+}
+
 /** Where Revolut keeps the savings. Matches Product from backend transfers/matching.py */
 export type SavingsProduct = 'savings_account' | 'money_market_fund';
 
@@ -172,6 +187,9 @@ export interface Transaction {
   suggested_categorization_method: 'keyword_suggested' | 'merchant_suggested' | null;
   suggested_confidence_score: number | null;
   transfer: Transfer | null;
+  /** The bank did not carry it out, so it does not count. */
+  is_cancelled: boolean;
+  refund: Refund | null;
   recurring_charge_id?: string | null;
   recurring_display_name?: string | null;
   /** A suggested series is only a guess until the user confirms it */

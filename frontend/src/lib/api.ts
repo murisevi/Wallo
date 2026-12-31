@@ -418,6 +418,15 @@ export const transfersApi = {
   },
 };
 
+// ─── Refunds endpoints ───────────────────────────────────────────────────────
+
+export const refundsApi = {
+  /** Say that a movement is not a refund, or take it back. */
+  setRejected(transactionId: string, rejected: boolean): Promise<void> {
+    return api.patch<void>(`/refunds/${transactionId}`, { rejected });
+  },
+};
+
 // ─── Recurring charges endpoints ─────────────────────────────────────────────
 
 export interface RecurringListParams {

@@ -32,6 +32,7 @@ import {
   transactionsHref,
   type TransactionFilters,
 } from '@/lib/transaction-filters';
+import { activeRefund, isReturned, refundLabel } from '@/lib/refunds';
 import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
 import { useAuth } from '@/providers/auth-provider';
 import { AccountHeader } from '@/components/features/AccountHeader';
@@ -42,6 +43,8 @@ import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
+import { MovementMark } from '@/components/features/refunds/MovementMark';
+import { RefundDetails } from '@/components/features/refunds/RefundDetails';
 import { TransferBadge } from '@/components/features/transfers/TransferBadge';
 import { TransferDetails } from '@/components/features/transfers/TransferDetails';
 import { TransactionRecurringAction } from '@/components/features/recurring/TransactionRecurringAction';
@@ -62,7 +65,8 @@ function formatDate(value: string | null): string {
   });
 }
 
-function formatTransactionStatus(status: string): string {
+function formatTransactionStatus({ status, is_cancelled }: Transaction): string {
+  if (is_cancelled) return 'Cancelada';
   if (status === 'BOOK') return 'Contabilizada';
   if (status === 'PDNG') return 'Pendiente';
   return status;
@@ -172,6 +176,10 @@ function TableRow({
   const { hidden, sentence } = useAmountText();
   // A transfer does not use its category, but gets it back if it is undone.
   const transfer = activeTransfer(txn);
+  // Neither does what was sent back. A refund uses the one of its charge.
+  const refund = activeRefund(txn);
+  const isMarked = txn.is_cancelled || refund !== null;
+  const canEdit = !transfer && !isReturned(txn);
   const isCredit = txn.credit_debit_indicator === 'CRDT';
   const label = sentence(
     txn.description ?? txn.creditor_name ?? txn.debtor_name ?? 'Transacción',
@@ -184,6 +192,13 @@ function TableRow({
   const confidenceLabel =
     txn.confidence_score != null ? `${Math.round(txn.confidence_score * 100)}%` : '—';
   const categoryName = txn.category_display_name ?? txn.category_name;
+  const shownCategory = txn.is_cancelled
+    ? 'Cancelado'
+    : refund
+      ? refundLabel(refund)
+      : transfer
+        ? 'Traspaso'
+        : (categoryName ?? NO_CATEGORY_LABEL);
   const suggestedName = txn.suggested_category_display_name ?? txn.suggested_category_name;
   const suggestionLabel = suggestedName
     ? `${suggestedName}${
@@ -209,7 +224,9 @@ function TableRow({
         {/* Merchant */}
         <td className="py-4 px-4 max-w-[220px]">
           <div className="flex items-center gap-3 min-w-0">
-            {isCredit ? (
+            {isMarked ? (
+              <CategoryIcon category={refund?.category ?? null} />
+            ) : isCredit ? (
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-100">
                 <TrendingUp size={15} className="text-emerald-600" />
               </div>
@@ -245,7 +262,11 @@ function TableRow({
 
         {/* Category badge */}
         <td className="py-4 px-4">
-          {transfer ? (
+          {isMarked ? (
+            <span onClick={canEdit ? (event) => event.stopPropagation() : undefined}>
+              <MovementMark transaction={txn} onEdit={() => onEdit(txn)} />
+            </span>
+          ) : transfer ? (
             <TransferBadge transfer={transfer} />
           ) : txn.category ? (
             <span onClick={(event) => event.stopPropagation()}>
@@ -301,7 +322,11 @@ function TableRow({
         {/* Amount */}
         <td
           className={`whitespace-nowrap py-4 px-4 text-right text-sm font-bold tabular-nums ${
-            isCredit ? 'text-[#1a6b3c]' : 'text-red-500'
+            txn.is_cancelled
+              ? 'text-[#5d605f] line-through'
+              : isCredit
+                ? 'text-[#1a6b3c]'
+                : 'text-red-500'
           }`}
         >
           <MovementAmount transaction={txn} />
@@ -310,7 +335,7 @@ function TableRow({
         {/* Actions */}
         <td className="py-4 pl-4 pr-6 text-right">
           <div className="flex justify-end gap-2">
-            {!transfer && (
+            {canEdit && (
               <button
                 onClick={(event) => {
                   event.stopPropagation();
@@ -351,6 +376,7 @@ function TableRow({
                 </p>
                 {/* The table is wider than a phone: this part fits in what is seen. */}
                 <div className="mt-3 max-w-[min(32rem,calc(100vw-8.5rem))] space-y-3">
+                  <RefundDetails transaction={txn} onDone={onTransferChanged} />
                   <TransferDetails transaction={txn} onDone={onTransferChanged} />
                   <TransactionRecurringAction
                     transaction={txn}
@@ -376,12 +402,12 @@ function TableRow({
                   />
                   <DetailItem label="Fecha operación" value={formatDate(txn.date)} />
                   <DetailItem label="Fecha valor" value={formatDate(txn.value_date)} />
-                  <DetailItem label="Estado" value={formatTransactionStatus(txn.status)} />
+                  <DetailItem label="Estado" value={formatTransactionStatus(txn)} />
                   <DetailItem
                     label="Tipo"
                     value={isCredit ? 'Ingreso (CRDT)' : 'Cargo (DBIT)'}
                   />
-                  <DetailItem label="Categoría" value={transfer ? 'Traspaso' : (categoryName ?? NO_CATEGORY_LABEL)} />
+                  <DetailItem label="Categoría" value={shownCategory} />
                   <DetailItem label="Sugerencia" value={suggestionLabel} />
                   <DetailItem
                     label="Método sugerencia"

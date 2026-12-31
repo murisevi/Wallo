@@ -1,6 +1,19 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { barPercentage, drawable, isMoreGivenBack, refundsNotDrawn } from '@/lib/refunds';
+import { invalidateAfter } from '@/lib/invalidation';
+import { queries } from '@/lib/queries';
+import { createQueryClient } from '@/lib/query-client';
+import {
+  activeRefund,
+  barPercentage,
+  drawable,
+  isMoreGivenBack,
+  isReturned,
+  refundLabel,
+  refundReason,
+  refundsNotDrawn,
+} from '@/lib/refunds';
+import type { Category, Refund, Transaction } from '@/types';
 import type { CategorySpending } from '@/types/reports';
 
 function category(name: string, amount: string): CategorySpending {
@@ -39,4 +52,73 @@ it('does not tell about the cents of an exchange rate', () => {
     true,
     true,
   ]);
+});
+
+const clothes = { id: 'c', name: 'Ropa', display_name: 'Ropa y calzado' } as Category;
+
+function refund(values: Partial<Refund> = {}): Refund {
+  return {
+    kind: 'refund',
+    refund_id: 'r',
+    can_reject: true,
+    category: clothes,
+    is_unassigned: false,
+    other: null,
+    ...values,
+  };
+}
+
+const movement = (values: Partial<Transaction>) =>
+  ({ id: 'r', amount: '80.00', is_cancelled: false, refund: null, ...values }) as Transaction;
+
+it('shows as any other movement what the user said that is not a refund', () => {
+  assert.equal(activeRefund(movement({ refund: refund() }))?.kind, 'refund');
+  assert.equal(activeRefund(movement({ refund: refund({ kind: 'rejected' }) })), null);
+  assert.equal(activeRefund(movement({})), null);
+  assert.equal(activeRefund(movement({ refund: refund(), is_cancelled: true })), null);
+});
+
+it('only what was sent back does without a category', () => {
+  assert.equal(isReturned(movement({ refund: refund({ kind: 'returned' }) })), true);
+  assert.equal(isReturned(movement({ refund: refund() })), false);
+  assert.equal(isReturned(movement({})), false);
+});
+
+it('says of which category it is', () => {
+  assert.equal(refundLabel(refund()), 'Devolución: Ropa y calzado');
+  // A charge without a category is known; an unassigned one is not.
+  assert.equal(refundLabel(refund({ category: null })), 'Devolución: Sin categoría');
+  assert.equal(
+    refundLabel(refund({ category: null, is_unassigned: true })),
+    'Devolución sin asignar',
+  );
+  assert.equal(refundLabel(refund({ kind: 'returned', category: null })), 'Devuelto');
+});
+
+it('explains what it counts as', () => {
+  assert.match(refundReason(refund({ kind: 'returned' }), true), /ninguno de los dos cuenta/);
+  assert.match(refundReason(refund({ kind: 'returned' }), false), /^Este cobro se devolvió/);
+  assert.match(refundReason(refund(), true), /«Ropa y calzado», la categoría del cobro/);
+  assert.match(refundReason(refund({ can_reject: false }), true), /tiene una categoría de gasto/);
+  assert.match(refundReason(refund({ category: null }), true), /sin categoría/);
+  assert.match(
+    refundReason(refund({ category: null, is_unassigned: true }), true),
+    /no se sabe de qué cobro/,
+  );
+});
+
+it('makes the lists and the figures out of date', async () => {
+  const client = createQueryClient();
+  const keys = [
+    queries.transactions({}).queryKey,
+    queries.dashboard().queryKey,
+    queries.budgets(1, 2027).queryKey,
+    queries.reportsOverview('month', '2027-01-01').queryKey,
+  ];
+  for (const key of keys) client.setQueryData(key as readonly unknown[], {});
+
+  await invalidateAfter(client, 'refunds');
+
+  for (const key of keys) assert.equal(client.getQueryState(key)?.isInvalidated, true);
+  client.clear();
 });

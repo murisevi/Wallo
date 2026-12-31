@@ -1,3 +1,5 @@
+import { categoryLabel, NO_CATEGORY_LABEL } from '@/lib/categories';
+import type { Refund, Transaction } from '@/types';
 import type { CategorySpending, SpendingByCategoryResponse } from '@/types/reports';
 
 // Below this it may only be the exchange rate of a refund, which is of another day.
@@ -23,4 +25,41 @@ export function barPercentage(percentage: number): number {
 
 export function isMoreGivenBack(spent: string): boolean {
   return parseFloat(spent) <= -WORTH_TELLING;
+}
+
+// ─── A movement ──────────────────────────────────────────────────────────────
+
+/** What a movement has to do with a refund, unless the user said that it is not one. */
+export function activeRefund({ is_cancelled, refund }: Transaction): Refund | null {
+  return !is_cancelled && refund && refund.kind !== 'rejected' ? refund : null;
+}
+
+/** A bill sent back, or its money: neither counts, so the category does not matter. */
+export function isReturned(transaction: Transaction): boolean {
+  return activeRefund(transaction)?.kind === 'returned';
+}
+
+/** Takes the place of the category in the lists, e.g. "Devolución: Ropa". */
+export function refundLabel({ kind, category, is_unassigned }: Refund): string {
+  if (kind === 'returned') return 'Devuelto';
+  if (is_unassigned) return 'Devolución sin asignar';
+  return `Devolución: ${category ? categoryLabel(category) : NO_CATEGORY_LABEL}`;
+}
+
+/** What it counts as, and why. */
+export function refundReason(refund: Refund, isIncome: boolean): string {
+  const { kind, category, is_unassigned, can_reject } = refund;
+  if (kind === 'returned') {
+    return isIncome
+      ? 'Es el dinero de un cobro que se devolvió: ninguno de los dos cuenta como gasto ni como ingreso.'
+      : 'Este cobro se devolvió: ni él ni el dinero que volvió cuentan como gasto o ingreso.';
+  }
+  if (is_unassigned) {
+    return 'Resta de tus gastos, pero no se sabe de qué cobro es. Si le pones una categoría de gasto, restará de ella.';
+  }
+  if (!category) return 'Resta de tus gastos sin categoría, como el cobro que devuelve.';
+  const where = `Resta de tus gastos en «${categoryLabel(category)}»`;
+  return can_reject
+    ? `${where}, la categoría del cobro que devuelve.`
+    : `${where}, porque tiene una categoría de gasto. Si es un ingreso, cámbiala.`;
 }
