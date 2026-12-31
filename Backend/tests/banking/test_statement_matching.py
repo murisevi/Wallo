@@ -311,6 +311,30 @@ def test_late_possible_copy_or_substitution_requires_exact_review(late):
     assert result.later == (late,)
 
 
+@pytest.mark.parametrize("gap, found", [(1, True), (5, True), (6, False)])
+@pytest.mark.parametrize("recovered", [True, False])
+def test_late_arrival_is_checked_against_recovered_and_created(recovered, gap, found):
+    old = row(day=RECENT - DAY, amount="-50")
+    late = replace(
+        LATER, amount=old.amount, date=old.date + gap * DAY, description="Hotel"
+    )
+    hidden = [payment(date=old.date, amount=old.amount)] if recovered else []
+    counts = {"booked": 1} if recovered else {"created": 1}
+    if found:
+        with pytest.raises(ReviewRequired) as error:
+            match([old], hidden, active=[ORIGINAL, late], **counts)
+        assert error.value.review == (Review(late, (old,)),)
+    result = match(
+        [old], hidden, active=[ORIGINAL, late], reviewed=int(found), **counts
+    )
+    assert result.later == (late,)
+
+
+def test_review_is_the_last_reason_to_stop():
+    with pytest.raises(StatementError, match="recuentos"):
+        match([row()], active=[ORIGINAL, LATER])
+
+
 def test_later_arrivals_are_checked_against_one_another_and_counted_once_each():
     other = replace(LATER, id=UUID(int=102))
     with pytest.raises(ReviewRequired) as error:

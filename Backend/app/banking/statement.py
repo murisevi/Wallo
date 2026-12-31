@@ -236,8 +236,10 @@ class Hidden:
 
 @dataclass(frozen=True)
 class Review:
+    """The rows are payments before visible_from, recovered or about to be created."""
+
     later: Movement
-    possible_matches: tuple[Movement, ...]
+    possible_matches: tuple[Movement | Row, ...]
 
 
 class ReviewRequired(StatementError):
@@ -353,7 +355,7 @@ def _pair_groups(
     return pairs, free, copies
 
 
-def _possible_copy(a: Row | Movement, b: Movement) -> bool:
+def _possible_copy(a: Row | Movement, b: Row | Movement) -> bool:
     if a.amount == b.amount:
         return abs((a.date - b.date).days) <= 5
     return a.date == b.date and bool(_text(a)) and _text(a) == _text(b)
@@ -373,9 +375,7 @@ def _near_hidden(row: Row, movement: Movement) -> bool:
     return 2 * len(left & right) >= min(len(left), len(right))
 
 
-def _visible(
-    rows: list[Row], active: list[Movement], baseline: Baseline, reviewed: int
-) -> tuple[list[Pair], tuple[Movement, ...], tuple[Review, ...]]:
+def _visible(rows: list[Row], active: list[Movement], baseline: Baseline) -> list[Pair]:
     originals = [m for m in active if m.created_at <= baseline.measured_at]
     if (
         len(originals) != baseline.originals
@@ -387,16 +387,19 @@ def _visible(
     pairs, extra, _ = _pair_groups(rows, originals, visible=True)
     if extra:
         raise StatementError("Sobran filas en el periodo visible.")
+    return pairs
 
-    later = tuple(m for m in active if m.created_at > baseline.measured_at)
-    review = tuple(
+
+def _review(
+    later: tuple[Movement, ...], active: list[Movement], old: list[Row]
+) -> tuple[Review, ...]:
+    # Every old row ends up as exactly one visible payment, so compare them too.
+    payments: list[Movement | Row] = [*active, *old]
+    return tuple(
         Review(m, others)
         for m in later
-        if (others := tuple(n for n in active if n.id != m.id and _possible_copy(m, n)))
+        if (others := tuple(n for n in payments if n != m and _possible_copy(m, n)))
     )
-    if reviewed != len(review):
-        raise ReviewRequired(review)
-    return pairs, later, review
 
 
 def _winner(group: list[Movement]) -> Movement:
@@ -460,7 +463,7 @@ def match_statement(
     _check_scope(statement, ordered, baseline)
     active = [m for m in ordered if m.account_id == baseline.active_account_id]
     recent = [r for r in statement.rows if r.date >= baseline.visible_from]
-    originals, later, review = _visible(recent, active, baseline, reviewed)
+    originals = _visible(recent, active, baseline)
 
     old = [r for r in statement.rows if r.date < baseline.visible_from]
     candidates, hidden = _deduplicate(
@@ -478,6 +481,11 @@ def match_statement(
         baseline.created,
     ):
         raise StatementError("No coinciden los recuentos de la medición.")
+    later = tuple(m for m in active if m.created_at > baseline.measured_at)
+    review = _review(later, active, old)
+    # Last, so that nobody reviews payments when something else stops anyway.
+    if reviewed != len(review):
+        raise ReviewRequired(review)
     return Matching(
         tuple(originals), tuple(recover), tuple(create), tuple(hidden), later, review
     )
