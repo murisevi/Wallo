@@ -23,6 +23,7 @@ class TransactionSearchRequest(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     category_id: str | None = None
+    merchant_of: uuid.UUID | None = None
 
     @field_validator("category_id")
     @classmethod

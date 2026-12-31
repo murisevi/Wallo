@@ -412,6 +412,7 @@ async def get_transactions(
     date_from: date | None = None,
     date_to: date | None = None,
     category_id: str | None = None,  # UUID string, "uncategorized" or "transfers"
+    merchant_of: uuid.UUID | None = None,
 ) -> TransactionListResponse:
     """Return a paginated, filtered list of transactions for a user."""
     uid = uuid.UUID(str(user_id)) if not isinstance(user_id, uuid.UUID) else user_id
@@ -437,6 +438,15 @@ async def get_transactions(
                 Transaction.debtor_name.ilike(term),
                 Transaction.creditor_name.ilike(term),
             )
+        )
+    if merchant_of is not None:
+        # Without a merchant, or if it is of another user, there is nothing to show.
+        named = aliased(Transaction)
+        filters.append(
+            Transaction.merchant_key
+            == select(named.merchant_key)
+            .where(named.id == merchant_of, named.user_id == uid)
+            .scalar_subquery()
         )
     if category_id == "transfers":
         filters.append(is_transfer())

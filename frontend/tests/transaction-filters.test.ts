@@ -3,7 +3,7 @@ import { it } from 'node:test';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
-import { readTransactionFilters, transactionsHref } from '@/lib/transaction-filters';
+import { readTransactionFilters, transactionsHref, unconfirmedOf } from '@/lib/transaction-filters';
 import { installBrowser, requests } from './browser';
 
 const read = (href: string) => readTransactionFilters(new URL(href, 'http://wallo').searchParams);
@@ -42,6 +42,23 @@ it('understands the links of budgets and reports', () => {
     dateFrom: '2026-01-01',
     dateTo: '2026-01-31',
   });
+});
+
+it('opens what is waiting in the shop of a movement, on any of its pages', () => {
+  const href = transactionsHref({ ...unconfirmedOf('m1'), page: 2 });
+  assert.equal(href, '/transactions?category_id=uncategorized&merchant_of=m1&page=2');
+  assert.deepEqual(read(href), { page: 2, categoryId: 'uncategorized', merchantOf: 'm1' });
+});
+
+it('asks for the movements of that shop, also with a text to search', () => {
+  installBrowser();
+  const client = createQueryClient();
+  void client.prefetchQuery(queries.transactions(unconfirmedOf('m1')));
+  void client.prefetchQuery(queries.transactions({ ...unconfirmedOf('m1'), search: 'té' }));
+
+  assert.match(requests[0].path, /[?&]merchant_of=m1(&|$)/);
+  assert.equal((requests[1].body as { merchant_of?: string }).merchant_of, 'm1');
+  client.clear();
 });
 
 it('takes a page that makes no sense for the first one', () => {

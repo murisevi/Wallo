@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Store } from 'lucide-react';
+import { ChevronRight, Store } from 'lucide-react';
 import { useAcceptSuggestions, useUnconfirmedMerchants } from '@/hooks/useTransactions';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { Amount } from '@/components/features/amounts';
@@ -19,6 +19,8 @@ const FIRST_ONES = 5;
 
 interface UnconfirmedMerchantsProps {
   visible: boolean;
+  /** The user wants to see its movements, because the name is not enough. */
+  onOpen: (merchant: UnconfirmedMerchant) => void;
   /** The user wants to choose the category by hand. */
   onChoose: (merchant: UnconfirmedMerchant) => void;
   onDone: (message: string) => void;
@@ -42,6 +44,7 @@ function gapsOf(merchant: UnconfirmedMerchant): React.ReactNode {
 /** The shops that Wallo is not sure about. Without any, it shows nothing. */
 export function UnconfirmedMerchants({
   visible,
+  onOpen,
   onChoose,
   onDone,
   onFailed,
@@ -94,8 +97,8 @@ export function UnconfirmedMerchants({
             Por confirmar
           </h2>
           <p className="mt-0.5 text-xs text-[#5d605f]">
-            Wallo no está seguro de estos comercios. Tu respuesta vale para todos sus movimientos,
-            salvo en los que venden de todo.
+            Wallo no está seguro de estos comercios. Pulsa en uno para ver sus movimientos. Tu
+            respuesta vale para todos, salvo en los que venden de todo.
           </p>
         </div>
         {suggested.length > 1 && (
@@ -116,17 +119,27 @@ export function UnconfirmedMerchants({
             key={merchant.transaction_id}
             className="flex flex-col gap-2.5 py-3 sm:flex-row sm:items-center sm:gap-4"
           >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f3f4f3]">
+            <button
+              type="button"
+              onClick={() => onOpen(merchant)}
+              title={merchant.name}
+              className="group -mx-2 -my-1 flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-1 text-left transition-colors hover:bg-[#faf9f8]"
+            >
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#f3f4f3]">
                 <Store size={15} className="text-[#5d605f]" />
-              </div>
-              <div className="min-w-0">
-                <p title={merchant.name} className="truncate text-sm font-semibold text-[#303333]">
+              </span>
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-[#303333] transition-colors group-hover:text-[#0060ad]">
                   {merchant.name}
-                </p>
-                <p className="text-xs text-[#5d605f]">{gapsOf(merchant)}</p>
-              </div>
-            </div>
+                </span>
+                <span className="block text-xs text-[#5d605f]">{gapsOf(merchant)}</span>
+              </span>
+              <ChevronRight
+                size={15}
+                aria-hidden
+                className="ml-auto shrink-0 text-[#9ca3af] transition-colors group-hover:text-[#0060ad] sm:ml-0"
+              />
+            </button>
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
               {merchant.suggested_category && (
                 <>

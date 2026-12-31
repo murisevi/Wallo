@@ -65,6 +65,7 @@ export const queries = {
           date_from: filters.dateFrom || null,
           date_to: filters.dateTo || null,
           category_id: filters.categoryId || null,
+          merchant_of: filters.merchantOf || null,
         }
       : null;
     const cacheKey = body ? `search:${JSON.stringify(body)}` : params;

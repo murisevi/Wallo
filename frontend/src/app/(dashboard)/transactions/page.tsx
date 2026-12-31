@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -30,6 +30,7 @@ import { accountLabel, formatDate as formatWith, maskIban } from '@/lib/format';
 import {
   readTransactionFilters,
   transactionsHref,
+  unconfirmedOf,
   type TransactionFilters,
 } from '@/lib/transaction-filters';
 import { activeTransfer, TRANSFERS_FILTER } from '@/lib/transfers';
@@ -563,7 +564,7 @@ export default function TransactionsPage() {
   // URL-safe filters come from the address; free-text search stays in memory (T3.2)
   // so private queries never appear in browser history or server access logs.
   const urlFilters = readTransactionFilters(searchParams);
-  const { page, accountId } = urlFilters;
+  const { page, accountId, merchantOf } = urlFilters;
   const [appliedSearch, setAppliedSearch] = useState('');
   const filters: TransactionFilters & { page: number } = appliedSearch
     ? { ...urlFilters, search: appliedSearch }
@@ -582,7 +583,28 @@ export default function TransactionsPage() {
 
   // ── Editing modal ──────────────────────────────────────────────────────────
   const [editing, setEditing] = useState<CategoryTarget | null>(null);
-  const [expandedTxnId, setExpandedTxnId] = useState<string | null>(null);
+  const [expandedTxnId, setExpandedTxnId] = useState<string | null>(merchantOf ?? null);
+
+  // ── Shop opened from "Por confirmar" ───────────────────────────────────────
+  const [openedShop, setOpenedShop] = useState<UnconfirmedMerchant | null>(null);
+  const shopBar = useRef<HTMLDivElement>(null);
+  const leftAt = useRef(0);
+  const shownShop = useRef(merchantOf);
+
+  // Its movements are further down, and going back returns to where the user was.
+  useEffect(() => {
+    if (shownShop.current === merchantOf) return;
+    shownShop.current = merchantOf;
+    if (merchantOf) shopBar.current?.scrollIntoView({ block: 'start' });
+    else window.scrollTo({ top: leftAt.current });
+  }, [merchantOf]);
+
+  function handleOpenShop(merchant: UnconfirmedMerchant) {
+    leftAt.current = window.scrollY;
+    setOpenedShop(merchant);
+    setExpandedTxnId(merchant.transaction_id);
+    openView(unconfirmedOf(merchant.transaction_id));
+  }
 
   // ── Toast ──────────────────────────────────────────────────────────────────
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -628,6 +650,7 @@ export default function TransactionsPage() {
   function emptyMessage(): string {
     if (accountGone) return 'Esta cuenta ya no está conectada.';
     if (pageGone) return 'Esta página ya no tiene movimientos.';
+    if (merchantOf && !accountId) return 'Este comercio ya no tiene movimientos sin categoría.';
     if (hasActiveFilters) return 'No se encontraron transacciones con los filtros actuales.';
     if (accountId) return 'Esta cuenta aún no tiene movimientos.';
     return 'Aún no hay transacciones. Conecta un banco para empezar.';
@@ -717,7 +740,8 @@ export default function TransactionsPage() {
         {/* ── To confirm ─────────────────────────────────────────────────── */}
         {/* About every account, so only in the first view of all of them. */}
         <UnconfirmedMerchants
-          visible={!accountId && page === 1 && !hasActiveFilters}
+          visible={!accountId && page === 1 && !hasActiveFilters && !merchantOf}
+          onOpen={handleOpenShop}
           onChoose={(merchant) => setEditing(targetOfShop(merchant))}
           onDone={(message) => setToast({ message, type: 'success' })}
           onFailed={(message) => setToast({ message, type: 'error' })}
@@ -825,6 +849,29 @@ export default function TransactionsPage() {
             </div>
           </div>
         </form>
+
+        {/* ── Shop opened from "Por confirmar" ────────────────────────────── */}
+        {merchantOf && (
+          <div
+            ref={shopBar}
+            className="flex scroll-mt-24 flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#e8f0f8] px-5 py-3"
+          >
+            <p className="min-w-0 break-words text-sm text-[#303333]">
+              Movimientos sin categoría de{' '}
+              <strong>
+                {openedShop?.transaction_id === merchantOf ? openedShop.name : 'este comercio'}
+              </strong>
+            </p>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="inline-flex items-center gap-1 whitespace-nowrap text-xs font-semibold text-[#0060ad] hover:underline"
+            >
+              <ChevronLeft size={14} />
+              Volver a todos
+            </button>
+          </div>
+        )}
 
         {/* ── Error state ─────────────────────────────────────────────────── */}
         {isError && (
