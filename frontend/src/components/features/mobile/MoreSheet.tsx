@@ -1,15 +1,24 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
 import { Amount } from '@/components/features/amounts';
 import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { formatDate, parseLocalDate } from '@/lib/format';
 import { isInSection, MORE } from '@/lib/navigation';
+
+/** The link of the top menu, which takes the place of this one: of the section, if it has one. */
+function topMenuLink(pathname: string): HTMLAnchorElement | undefined {
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('header a')].filter((link) =>
+    link.checkVisibility(),
+  );
+  return links.find((link) => link.pathname === pathname) ?? links[0];
+}
 
 /** What is behind "Más" in the menu of a phone. */
 export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: () => void }) {
@@ -17,6 +26,14 @@ export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: ()
   const { data } = useDashboard();
   const { name } = useAmountText();
   const next = data?.upcoming_charges[0];
+  const isPhone = useIsPhone();
+
+  // On its side, or in a wider window, a tablet has the menu of a computer.
+  useEffect(() => {
+    if (isPhone) return;
+    close();
+    topMenuLink(pathname)?.focus();
+  }, [isPhone, close, pathname]);
 
   const details: Record<string, ReactNode> = {
     '/budgets': 'Tu límite en cada categoría',

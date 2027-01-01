@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react';
 
 /** The same as the "movil:" variant in globals.css. */
-const PHONE = '(width < 48rem), ((pointer: coarse) and (width < 64rem))';
+export const PHONE = '(width < 48rem), ((pointer: coarse) and (width < 64rem))';
 
 function subscribe(onChange: () => void): () => void {
   const query = window.matchMedia(PHONE);

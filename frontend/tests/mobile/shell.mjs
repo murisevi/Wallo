@@ -126,6 +126,9 @@ async function nothingIsCovered(browser, url) {
   }));
 }
 
+/** Whether the browser follows the colour of the page here. */
+const colorsTheBar = (page) => page.locator('meta[name="theme-color"]').evaluate((it) => matchMedia(it.media).matches);
+
 /** Every section is one or two touches away, and the header says where the user is. */
 async function menuAndHeader(browser, url) {
   const { page } = await openPhone(browser, url, SCREENS.portrait);
@@ -145,6 +148,7 @@ async function menuAndHeader(browser, url) {
   }
   assert.equal(await barColor(), '#faf9f8');
   assert.equal(await page.locator('meta[name="theme-color"]').count(), 1);
+  assert.ok(await colorsTheBar(page));
 
   const sheet = page.getByRole('dialog', { name: 'Más' });
   for (const name of ['Presupuestos', 'Objetivos', 'Recurrentes', 'Ajustes']) {
@@ -158,6 +162,15 @@ async function menuAndHeader(browser, url) {
   await page.getByRole('button', { name: 'Volver a Más' }).tap();
   await sheet.waitFor();
   await page.keyboard.press('Escape');
+  assert.equal(await sheet.count(), 0);
+
+  // Turning a tablet: the sheet belongs to a menu that is not there any more.
+  await more.tap();
+  await sheet.waitFor();
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(await page.evaluate(() => document.activeElement.innerText), 'Ajustes');
+  await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await sheet.count(), 0);
 
   // The action of the page is in the header, and only there.
@@ -346,6 +359,7 @@ async function computer(browser, url) {
   ]);
   assert.equal(await page.getByRole('button', { name: 'Más' }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Ocultar importes' }).count(), 1);
+  assert.equal(await colorsTheBar(page), false);
   await page.context().close();
 }
 
