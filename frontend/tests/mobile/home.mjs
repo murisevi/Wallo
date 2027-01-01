@@ -1,5 +1,6 @@
 /**
- * Inicio on a phone: what it shows in each case, that it fits, and the sheets that open there. After npm run build, with Playwright and its browsers installed:
+ * Inicio and Presupuestos on a phone: what they show in each case, that it fits, and the sheets
+ * that open there. After npm run build, with Playwright and its browsers installed:
  *   node tests/mobile/home.mjs [webkit|chromium ...]
  * With SHOTS=folder it also saves how they look. The bank is invented (bank.mjs): no backend is
  * required.
@@ -73,13 +74,39 @@ const HOMES = {
   },
 };
 
+const budget = (id, category_display_name, category_icon, category_color, limit, spent) => ({
+  id, category_id: id, category_name: id, category_display_name, category_icon, category_color, amount_limit: limit, amount_spent: spent,
+  percentage: (Number(spent) / Number(limit)) * 100, month: 12, year: 2026,
+});
+const BUDGETS = [
+  budget('bars', 'Bares y restaurantes', 'utensils', '#F97316', '160.00', '186.30'),
+  budget('food', 'Supermercado y alimentación', 'shopping-cart', '#22C55E', '350.00', '318.42'),
+  budget('transport', 'Transporte', 'car', '#3B82F6', '120.00', '94.80'),
+  budget('clothes', 'Ropa y calzado', 'shirt', '#A855F7', '100.00', '-19.90'),
+  budget('home', 'Una categoría propia de nombre larguísimo', 'home', '#8B5CF6', MILLION, '45.00'),
+];
+const month = (values) => ({
+  month: 12, year: 2026, total_limit: '730.00', total_spent: '579.62', total_available: '150.38', percentage: 79.4, status: 'DENTRO DEL LÍMITE',
+  comparison_message: 'Estás gastando un 12% menos que el mes pasado a estas alturas.', budgets: BUDGETS.slice(0, 4),
+  unconverted_currencies: [], pending_count: 2, ...values,
+});
+const MONTHS = {
+  none: month({ budgets: [], total_limit: '0', total_spent: '0', total_available: '0', percentage: 0, comparison_message: '', pending_count: 0 }),
+  usual: month(),
+  over: month({
+    budgets: BUDGETS, total_spent: '2469135.78', total_limit: MILLION, total_available: `-${MILLION}`, percentage: 200, status: 'SUPERADO',
+    unconverted_currencies: ['NOK'],
+  }),
+};
+
 // ─── The phone ───────────────────────────────────────────────────────────────
 
-async function openPhone(browser, url, { home = 'usual', path = '/dashboard', ...options } = {}) {
+async function openPhone(browser, url, { home = 'usual', budgets = 'usual', copy = null, path = '/dashboard', ...options } = {}) {
   const app = await newPage(browser, url, { ...PHONE, ...options });
   const bank = createBank(60);
   const server = {
     home: { ...HOMES[home] },
+    month: MONTHS[budgets],
     recent: HOMES[home].recent_transactions ? [] : home === 'six' ? ['metro', 'havn', 'lumen', 'long', 'longdkk'] : ['bread', 'metro', 'havn', 'payroll', 'refund'],
   };
   app.answer = (asked, request) => {
@@ -87,6 +114,8 @@ async function openPhone(browser, url, { home = 'usual', path = '/dashboard', ..
       const recent_transactions = server.recent.map((id) => bank.movements.find((one) => one.id === id));
       return { json: { ...server.home, recent_transactions } };
     }
+    if (asked === '/budgets/') return { json: server.month };
+    if (asked === '/budgets/copy-source') return { json: copy };
     if (asked.startsWith('/transfers/savings')) return { status: 204 };
     return bank.answer(asked, request);
   };
@@ -162,6 +191,15 @@ async function sizes(browser, url) {
       await main.locator('.home-hero dl, .home-hero + *').first().waitFor();
       await shoot(page, `${engine}-${width}-inicio-${home}`);
       await check(page, `Inicio, ${home}, ${width} px`);
+      await close();
+    }
+    const copy = { month: 11, year: 2026, budget_count: 4, total_limit: MILLION, omitted_categories: [] };
+    for (const [budgets, options] of [['none', {}], ['none', { copy }], ['usual', {}], ['over', {}]]) {
+      const { page, main, close } = await openPhone(browser, url, { viewport, budgets, path: '/budgets', ...options });
+      await main.getByText(options.copy ? '¿Copiar los de' : /^(No tienes presupuestos|Disponible|Superado por)/).first().waitFor();
+      const name = options.copy ? 'copiar' : budgets;
+      await shoot(page, `${engine}-${width}-presupuestos-${name}`);
+      await check(page, `Presupuestos, ${name}, ${width} px`);
       await close();
     }
   }));
@@ -295,9 +333,41 @@ async function savings(browser, url) {
   await close();
 }
 
-/** With the eye closed, no amount is read there, nor in what opens over it. */
+/** What is left comes first and in words, and everything of a computer can be done. */
+async function budgets(browser, url) {
+  const { page, main, row, text, server, close } = await openPhone(browser, url, { path: '/budgets' });
+  await main.getByText('Disponible').waitFor();
+  assert.match(await text(main), /Disponible \+150,38 € Gastado 579,62 € 79 % de 730,00 € Estás gastando un 12% menos/);
+  assert.match(await text(row('Bares y restaurantes')), /^Bares y restaurantes Gastado ?186,30 € Superado por 26,30 € 116 % de 160,00 €$/);
+  assert.match(await text(row('Supermercado')), /318,42 € Quedan 31,58 € 91 % de 350,00 €$/);
+  assert.match(await text(row('Ropa y calzado')), /-19,90 € Quedan 119,90 € 0 % de 100,00 € Devoluciones y bonificaciones superan lo gastado$/);
+  assert.match(await color(main.getByText('Superado por')), RED);
+  await main.getByText('Incluye 2 movimientos pendientes').waitFor();
+  assert.equal(await main.locator('svg circle[stroke-dasharray]').count(), 0, 'without the donut');
+
+  await main.getByRole('button', { name: 'Editar presupuestos' }).tap();
+  await page.getByRole('dialog', { name: 'Editar Presupuestos' }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('header').getByRole('button', { name: 'Nuevo presupuesto' }).tap();
+  await page.getByRole('dialog', { name: 'Nuevo Presupuesto' }).waitFor();
+  await page.keyboard.press('Escape');
+  server.month = MONTHS.over;
+  await main.getByRole('button', { name: 'Mes anterior' }).tap();
+  await main.getByText('1.234.567,89 €').first().waitFor();
+  assert.match(await text(main), /Superado por 1\.234\.567,89 € Gastado 2\.469\.135,78 € 200 % de/);
+  server.month = { ...MONTHS.usual, status: 'CERCA DEL LÍMITE', percentage: 91 };
+  await main.getByRole('button', { name: 'Mes siguiente' }).tap();
+  await main.getByRole('button', { name: 'Mes siguiente' }).tap();
+  await main.getByText('Cerca del límite').waitFor();
+
+  await row('Bares y restaurantes').tap();
+  await page.waitForURL('**/transactions?category_id=bars&date_from=2026-12-01&date_to=2026-12-31');
+  await close();
+}
+
+/** With the eye closed, no amount is read in either of them, nor in what opens there. */
 async function eyeClosed(browser, url) {
-  const { page, main, row, movement, sheet, close } = await openPhone(browser, url, { home: 'six' });
+  const { page, main, row, movement, sheet, close } = await openPhone(browser, url, { home: 'six', budgets: 'over' });
   const AMOUNT = /\d[\d.,]*\s?(€|DKK|NOK)|\d,\d{2}(?! %)|\d{1,3}\.\d{3}/;
   const covered = async (locator, where) => {
     const all = await locator.evaluate((it) => [it.innerText, ...[...it.querySelectorAll('[title], [aria-label]')].map((one) => `${one.title} ${one.ariaLabel}`)].join('\n'));
@@ -315,6 +385,10 @@ async function eyeClosed(browser, url) {
   await sheet.waitFor({ state: 'detached' });
   await row('Cuenta remunerada').tap();
   await covered(page.getByRole('dialog', { name: 'Cuenta remunerada' }), 'the sheet of the savings');
+  await page.goto(`${url}/budgets`);
+  await main.getByText('Superado por').first().waitFor();
+  await covered(main, 'Presupuestos');
+  await shoot(page, `${browser.browserType().name()}-390-presupuestos-ojo`);
   await close();
 }
 
@@ -330,7 +404,7 @@ async function computer(browser, url) {
   await close();
 }
 
-const TESTS = { sizes, home, sheetAndBack, savings, eyeClosed, computer };
+const TESTS = { sizes, home, sheetAndBack, savings, budgets, eyeClosed, computer };
 
 const only = process.env.ONLY?.split(',');
 const app = await startApp();

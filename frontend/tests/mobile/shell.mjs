@@ -333,7 +333,8 @@ async function raisedByIOS(browser, url) {
     }
 
     await page.goto(`${url}/budgets`);
-    await page.getByRole('button', { name: 'Editar presupuestos' }).tap();
+    // Without a finger: it is the last thing of the page, and in a browser the raised menu covers it.
+    await page.getByRole('button', { name: 'Editar presupuestos' }).evaluate((it) => it.click());
     const sheet = page.getByRole('dialog');
     assert.equal(await end(sheet), bottom, `the sheet, ${where}`);
     assert.ok((await sheet.boundingBox()).y >= 0, `the top of the sheet, ${where}`);
