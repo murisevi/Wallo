@@ -1,0 +1,681 @@
+"""Bring a Santander statement into Wallo, after looking at it, and take it back.
+
+Only through tools/extracto/santander.sh, which converts the file and sends its five
+columns as CSV:
+
+    python -m app.banking.recovery {preview|apply|undo|status} --sha256 HASH [options]
+
+``preview`` does the same as ``apply`` in a transaction that is always rolled back, so
+what is saved is what was looked at. Everything measured beforehand comes as an
+argument, and if Wallo does not have that any more, it stops.
+
+The only output is a JSON object, written once the transaction has ended. What the bank
+sent is only in its ``html``: nothing else, not even an error, may have any of it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import re
+import uuid
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Literal
+
+from sqlalchemy import Row as Record
+from sqlalchemy import func, or_, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.auth.models import User
+from app.banking.models import BankAccount, BankConnection
+from app.banking.recovery_list import (
+    Link,
+    Recovery,
+    render_recovery,
+)
+from app.banking.service import _lock_connections, as_aware
+from app.banking.statement import (
+    Baseline,
+    MeasurementError,
+    Movement,
+    ReviewRequired,
+    Statement,
+    StatementError,
+    match_statement,
+    read_statement,
+)
+from app.categories.merchant_model import Question
+from app.categories.merchant_name import fold
+from app.categories.merchant_profiles import find_shops, needs_a_profile, was_undone
+from app.categories.models import Category, CategoryCorrection, Merchant
+from app.categories.service import categorize_batch, lock_corrections, read_merchants
+from app.dashboard.service import DashboardService
+from app.goals.service import get_available_to_reserve
+from app.recurring_charges.models import RecurringOccurrence
+from app.refunds.models import Refund
+from app.refunds.service import match_refunds
+from app.transactions.models import Transaction
+from app.transactions.reconciliation import is_by_hand
+from app.transfers import matching as transfers
+from app.transfers.models import Transfer
+from app.transfers.service import lock_transfers, match_transfers
+
+Sessions = async_sessionmaker[AsyncSession]
+State = Literal["absent", "applied", "undone"]
+Figures = dict[str, Any]
+
+# Longest wait for each lock. The script gives up on all of it after two minutes.
+_LOCK_TIMEOUT = "20s"
+# What PostgreSQL says when it did not get one, or when two waited for each other.
+_BUSY = frozenset({"55P03", "40P01"})
+# What moving a recovered movement changes, and what giving it a category does.
+_MOVED = frozenset({"account_id", "original_account_id", "original_status", "status"})
+_CATEGORISED = frozenset(
+    {
+        "merchant_key",
+        "category_id",
+        "categorization_method",
+        "confidence_score",
+        "suggested_category_id",
+        "suggested_confidence_score",
+        "suggested_categorization_method",
+        "updated_at",
+    }
+)
+# They say nothing about what is saved: only when.
+_CLOCKS = frozenset({"created_at", "updated_at"})
+
+
+class AccountsError(StatementError):
+    code = "accounts"
+
+
+class StateError(StatementError):
+    """Neither applied nor undone. It never happens on its own."""
+
+    code = "state"
+
+
+class LinkedError(StatementError):
+    code = "linked"
+
+
+class ChecksError(StatementError):
+    """The result is not what was promised, so it is not saved."""
+
+    code = "checks"
+
+
+class StaleError(StatementError):
+    code = "code"
+
+
+class BusyError(StatementError):
+    code = "busy"
+
+
+@dataclass(frozen=True, kw_only=True)
+class Measurement:
+    """What was measured before writing anything. Never taken from the present rows."""
+
+    sha256: str
+    user_id: uuid.UUID
+    active_id: uuid.UUID
+    hidden_ids: frozenset[uuid.UUID]
+    visible_from: date
+    measured_at: datetime
+    rows: int
+    closing: Decimal
+    originals: int
+    originals_sha256: str
+    booked: int
+    pending: int
+    created: int
+    other_text: int
+
+    def id_of(self, number: int) -> uuid.UUID:
+        """Always the same for a row of this file, also if it is applied again."""
+        return uuid.uuid5(uuid.NAMESPACE_OID, f"{self.sha256}:{number}")
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What the script reads. See its first lines."""
+
+    html: str
+    counts: dict[str, int] = field(default_factory=dict)
+    code: str | None = None
+    stopped: str | None = None
+    state: str | None = None
+
+    def as_json(self) -> str:
+        found = {k: v for k, v in asdict(self).items() if v is not None}
+        return json.dumps(found, ensure_ascii=False)
+
+
+@dataclass(frozen=True)
+class _Scope:
+    user: User
+    connections: dict[uuid.UUID, BankConnection]
+    accounts: dict[uuid.UUID, BankAccount]
+
+    def bank_of(self, account_id: uuid.UUID) -> str:
+        return self.connections[self.accounts[account_id].connection_id].bank_name
+
+    def is_visible(self, account: BankAccount) -> bool:
+        return self.connections[account.connection_id].status != "disconnected"
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """Every movement of the user and what links them."""
+
+    movements: dict[uuid.UUID, Record[Any]]
+    transfers: frozenset[Link]
+    refunds: frozenset[Link]
+
+
+# ── Locks, state and accounts ─────────────────────────────────────────────────
+
+
+async def _lock(db: AsyncSession, m: Measurement) -> _Scope:
+    """Stop everybody else, in the same order as a sync."""
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(text(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'"))
+    connections = await _lock_connections(db, m.user_id)
+    accounts = await db.scalars(
+        select(BankAccount)
+        .where(BankAccount.user_id == m.user_id)
+        .order_by(BankAccount.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    scope_accounts = {account.id: account for account in accounts}
+    user = await db.get(User, m.user_id)
+    if user is None or not {m.active_id, *m.hidden_ids} <= scope_accounts.keys():
+        raise AccountsError("Las cuentas indicadas no son de ese usuario.")
+    await lock_corrections(db, m.user_id)
+    # All of them, because the links and the checks look at all of them.
+    await db.execute(
+        select(Transaction.id)
+        .where(Transaction.user_id == m.user_id)
+        .order_by(Transaction.id)
+        .with_for_update(key_share=True)
+    )
+    await lock_transfers(db, m.user_id)
+    return _Scope(user, connections, scope_accounts)
+
+
+def _is_recovered(m: Measurement) -> tuple[Any, ...]:
+    return (
+        Transaction.account_id == m.active_id,
+        Transaction.original_status.is_not(None),
+    )
+
+
+async def _read_state(db: AsyncSession, m: Measurement) -> State:
+    """The created ones say it: they always have the same id, and nobody deletes them.
+
+    By id and not by their mark, which is lost if the schema is downgraded after undo.
+    """
+    rows = await db.execute(
+        select(
+            Transaction.user_id, Transaction.account_id, Transaction.original_account_id
+        ).where(Transaction.id.in_([m.id_of(n + 1) for n in range(m.rows)]))
+    )
+    applied = undone = 0
+    for user_id, account_id, origin_id in rows:
+        if user_id != m.user_id:
+            raise StateError("El extracto está aplicado a otro usuario.")
+        if account_id == m.active_id and origin_id in m.hidden_ids:
+            applied += 1
+        elif account_id in m.hidden_ids and origin_id in (None, account_id):
+            undone += 1
+        else:
+            raise StateError("Un movimiento creado está en otra cuenta.")
+    recovered = await db.scalar(select(func.count()).where(*_is_recovered(m))) or 0
+    expected = m.created, m.booked + m.pending
+    if (applied, recovered) == expected and not undone:
+        return "applied"
+    if not applied and not recovered and undone in (0, m.created):
+        return "undone" if undone else "absent"
+    raise StateError("El extracto está aplicado solo en parte.")
+
+
+def _check_accounts(scope: _Scope, m: Measurement) -> BankAccount:
+    """The measured ones, still with the same bank. Returns the one on screen."""
+    active = scope.accounts[m.active_id]
+
+    def key(account: BankAccount) -> tuple[str, str]:
+        return "".join((account.iban or "").split()).upper(), account.currency
+
+    same = [each for each in scope.accounts.values() if key(each) == key(active)]
+    visible = {each.id for each in same if scope.is_visible(each)}
+    hidden = {each.id for each in same} - visible
+    if not active.iban or visible != {m.active_id} or hidden != m.hidden_ids:
+        raise AccountsError("Las cuentas de ese IBAN y moneda no son las medidas.")
+    return active
+
+
+# ── Before and after ──────────────────────────────────────────────────────────
+
+
+async def _snapshot(db: AsyncSession, user_id: uuid.UUID) -> _Snapshot:
+    await db.flush()
+    table = Transaction.__table__
+    rows = await db.execute(select(table).where(table.c.user_id == user_id))
+    linked = await db.execute(
+        select(
+            Transfer.outflow_id, Transfer.inflow_id, Transfer.status, Transfer.reason
+        ).where(Transfer.user_id == user_id)
+    )
+    refunds = await db.execute(
+        select(Refund.charge_id, Refund.refund_id, Refund.status).where(
+            Refund.user_id == user_id
+        )
+    )
+    return _Snapshot(
+        {row.id: row for row in rows},
+        frozenset(Link(*row) for row in linked),
+        frozenset(Link(*row) for row in refunds),
+    )
+
+
+async def _figures(db: AsyncSession, user: User) -> Figures:
+    """Balances, net worth, savings, goals and recurring charges, as they are shown."""
+    shown = await DashboardService(db).get_dashboard(user.id, user.currency)
+    figures = shown.model_dump(exclude={"recent_transactions"})
+    figures["to_reserve"] = await get_available_to_reserve(db, user.id, user.currency)
+    return figures
+
+
+def _check_others(
+    before: _Snapshot, after: _Snapshot, touched: Collection[uuid.UUID]
+) -> None:
+    """Only the movements of the statement may change, and none may disappear."""
+    ids = before.movements.keys() | after.movements.keys()
+    for id_ in ids - set(touched):
+        if before.movements.get(id_) != after.movements.get(id_):
+            raise ChecksError("Ha cambiado un movimiento ajeno al extracto.")
+
+
+def _check_recovered(
+    before: _Snapshot, after: _Snapshot, ids: Iterable[uuid.UUID]
+) -> None:
+    """Moving one changes where it is. Its category, only if it had none."""
+    for id_ in ids:
+        old, new = before.movements[id_]._mapping, after.movements[id_]._mapping
+        changed = {name for name in old if old[name] != new[name]}
+        allowed = _MOVED if old["category_id"] else _MOVED | _CATEGORISED
+        if not changed <= allowed:
+            raise ChecksError("Ha cambiado algo más en un movimiento recuperado.")
+
+
+def _check_days(statement: Statement, after: _Snapshot, m: Measurement) -> None:
+    """Each day before the first visible one, as many movements and as much money."""
+
+    def by_day(rows: Iterable[Any]) -> tuple[Counter[date], dict[date, Decimal]]:
+        counts: Counter[date] = Counter()
+        sums: dict[date, Decimal] = {}
+        for row in rows:
+            if row.date < m.visible_from:
+                counts[row.date] += 1
+                sums[row.date] = sums.get(row.date, Decimal(0)) + row.amount
+        return counts, sums
+
+    stored = (r for r in after.movements.values() if r.account_id == m.active_id)
+    if by_day(stored) != by_day(statement.rows):
+        raise ChecksError("Algún día no tiene lo mismo que el extracto.")
+
+
+# ── Apply ─────────────────────────────────────────────────────────────────────
+
+
+async def _load_movements(db: AsyncSession, m: Measurement) -> list[Movement]:
+    """Those of these accounts, without the ones that this statement created before."""
+    corrected_at = (
+        select(func.max(CategoryCorrection.created_at))
+        .where(CategoryCorrection.transaction_id == Transaction.id)
+        .correlate(Transaction)
+        .scalar_subquery()
+    )
+    rows = await db.execute(
+        select(Transaction, corrected_at)
+        .where(
+            Transaction.account_id.in_([m.active_id, *m.hidden_ids]),
+            Transaction.id.not_in([m.id_of(n + 1) for n in range(m.rows)]),
+        )
+        .execution_options(populate_existing=True)
+    )
+    return [
+        Movement(
+            id=row.id,
+            account_id=row.account_id,
+            currency=row.currency,
+            date=row.date,
+            amount=row.amount,
+            description=row.description,
+            status=row.status,
+            created_at=as_aware(row.created_at),
+            entry_reference=row.entry_reference,
+            is_manually_corrected=is_by_hand(row),
+            corrected_at=at and as_aware(at),
+            category_id=row.category_id,
+        )
+        for row, at in rows
+    ]
+
+
+def _baseline(movements: Iterable[Movement], m: Measurement) -> Baseline:
+    """The originals are the visible ones of then, if they are still the same."""
+    originals = frozenset(
+        each.id
+        for each in movements
+        if each.account_id == m.active_id and each.created_at <= m.measured_at
+    )
+    listed = "\n".join(map(str, sorted(originals)))
+    if hashlib.sha256(listed.encode()).hexdigest() != m.originals_sha256:
+        raise MeasurementError("Los movimientos visibles originales no son los mismos.")
+    return Baseline(
+        active_account_id=m.active_id,
+        hidden_account_ids=m.hidden_ids,
+        visible_from=m.visible_from,
+        measured_at=m.measured_at,
+        original_ids=originals,
+        originals=m.originals,
+        booked=m.booked,
+        pending=m.pending,
+        created=m.created,
+        other_text=m.other_text,
+    )
+
+
+async def _check_links(db: AsyncSession, ids: Collection[uuid.UUID]) -> None:
+    """What undo could not give back as it was."""
+    in_series = select(RecurringOccurrence.id).where(
+        RecurringOccurrence.transaction_id.in_(ids)
+    )
+    in_transfer = select(Transfer.id).where(
+        Transfer.status == "active",
+        Transfer.reason != "manual",
+        or_(Transfer.outflow_id.in_(ids), Transfer.inflow_id.in_(ids)),
+    )
+    for found in (in_series, in_transfer):
+        if await db.scalar(found.limit(1)):
+            raise LinkedError("Un movimiento oculto está en un recurrente o traspaso.")
+
+
+async def _move(db: AsyncSession, ids: Collection[uuid.UUID], **values: Any) -> None:
+    """Change where these are and nothing else, not even when they last changed."""
+    await db.execute(
+        update(Transaction)
+        .where(Transaction.id.in_(ids))
+        .values(**values, updated_at=Transaction.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def _bring(
+    db: AsyncSession, scope: _Scope, m: Measurement, recovery: Recovery
+) -> list[uuid.UUID]:
+    """Move the recovered ones and create the others. Returns all of their ids."""
+    matching, active = recovery.matching, scope.accounts[m.active_id]
+    recovered = [pair.movement.id for pair in matching.recover]
+    await _move(
+        db,
+        recovered,
+        account_id=active.id,
+        original_account_id=Transaction.account_id,
+        original_status=Transaction.status,
+        status="BOOK",
+    )
+    created = {m.id_of(row.number): row for row in matching.create}
+    # From before undo. Their mark is written again: see _read_state.
+    known = set(
+        await db.scalars(
+            select(Transaction.id).where(
+                Transaction.id.in_([m.id_of(n + 1) for n in range(m.rows)])
+            )
+        )
+    )
+    if known and known != created.keys():
+        raise StateError("No se crearían los mismos movimientos que la otra vez.")
+    await _move(
+        db,
+        known,
+        account_id=active.id,
+        original_account_id=Transaction.account_id,
+        status="BOOK",
+    )
+    latest = max(
+        (scope.accounts[id_] for id_ in m.hidden_ids),
+        key=lambda a: (
+            a.last_synced_at is not None,
+            as_aware(a.last_synced_at or a.created_at),
+            as_aware(a.created_at),
+            a.id,
+        ),
+    )
+    db.add_all(
+        Transaction(
+            id=id_,
+            account_id=active.id,
+            original_account_id=latest.id,
+            user_id=m.user_id,
+            amount=row.amount,
+            currency=recovery.statement.currency,
+            date=row.date,
+            value_date=row.value_date,
+            description=row.description,
+            credit_debit_indicator="CRDT" if row.amount > 0 else "DBIT",
+            status="BOOK",
+        )
+        for id_, row in created.items()
+        if id_ not in known
+    )
+    await db.flush()
+    return [*recovered, *created]
+
+
+async def _categorise(db: AsyncSession, m: Measurement, ids: list[uuid.UUID]) -> None:
+    """The usual way, for those that have no category and nobody has decided it."""
+    gaps = await db.scalars(
+        select(Transaction)
+        .where(Transaction.id.in_(ids), Transaction.category_id.is_(None))
+        .where(~was_undone())
+        .order_by(Transaction.date, Transaction.id)
+        .execution_options(populate_existing=True)
+    )
+    await categorize_batch(db, [g for g in gaps if not is_by_hand(g)], m.user_id)
+    await db.flush()
+
+
+def _own_transfers(
+    scope: _Scope,
+    m: Measurement,
+    rows: Iterable[Transaction],
+    linked: Collection[uuid.UUID],
+) -> list[uuid.UUID]:
+    """Those that may go to another account of the user, or come from it.
+
+    Nothing proves it, so nothing is linked: the user can do it from the list.
+    """
+
+    def words(text: str | None) -> set[str]:
+        return set(re.findall(r"[^\W_]+", fold(text or "")))
+
+    banks = {
+        scope.bank_of(a.id) for a in scope.accounts.values() if scope.is_visible(a)
+    }
+    others = set().union(*map(words, banks)) - words(scope.bank_of(m.active_id))
+    others -= {"BANCO", "BANK"}
+    found = []
+    for row in rows:
+        movement = transfers.Movement(
+            row.id,
+            row.account_id,
+            scope.bank_of(row.account_id),
+            scope.accounts[row.account_id].name,
+            row.amount,
+            row.currency,
+            row.date,
+            row.value_date,
+            row.description,
+            row.creditor_name if row.amount < 0 else row.debtor_name,
+            row.bank_transaction_code,
+        )
+        if row.id not in linked and (
+            words(row.description) & others or transfers.names_its_holder(movement)
+        ):
+            found.append(row.id)
+    return found
+
+
+async def _ask_about(
+    db: AsyncSession, before: Mapping[str, Question], rows: Iterable[Transaction]
+) -> tuple[list[str], int]:
+    """The shops that Claude would be asked about, as they would be sent.
+
+    Also how many cannot be sent. Of other users there is only what they would share
+    with these movements, so nothing of theirs can be in the list.
+    """
+    after = await find_shops(db, limit=None)
+    keys = {row.merchant_key for row in rows if row.merchant_key}
+    names = [after[k].name for k in keys & after.keys() if after[k] != before.get(k)]
+    unknown = await db.scalars(
+        select(Transaction.merchant_key)
+        .outerjoin(Merchant, Merchant.key == Transaction.merchant_key)
+        .where(
+            Transaction.id.in_([row.id for row in rows]),
+            needs_a_profile(),
+            Merchant.key.is_(None),
+        )
+        .distinct()
+    )
+    return sorted(names), len(set(unknown) - after.keys())
+
+
+def _seal(m: Measurement, recovery: Recovery, body: str, after: _Snapshot) -> str:
+    """The code: all that the list shows, and the ids that it does not."""
+    matching = recovery.matching
+    rows = [
+        [v for k, v in after.movements[id_]._mapping.items() if k not in _CLOCKS]
+        for _, id_ in sorted(recovery.ids.items())
+    ]
+    parts = [
+        {**asdict(m), "hidden_ids": sorted(m.hidden_ids)},
+        body,
+        rows,
+        [(h.movement.id, h.reason, h.kept and h.kept.id) for h in matching.hidden],
+        [each.id for each in matching.later],
+        [
+            (r.later.id, sorted(str(getattr(p, "id", p)) for p in r.possible_matches))
+            for r in matching.review
+        ],
+        *(
+            sorted(map(str, links))
+            for links in (
+                recovery.transfers_added,
+                recovery.transfers_removed,
+                recovery.refunds_added,
+                recovery.refunds_removed,
+            )
+        ),
+    ]
+    return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
+
+
+async def _recover(
+    db: AsyncSession, scope: _Scope, m: Measurement, source: str, reviewed: int
+) -> tuple[Recovery, str]:
+    """Do everything except for saving it. Returns the list and its code."""
+    active = _check_accounts(scope, m)
+    statement = read_statement(
+        io.StringIO(source, newline=""),
+        currency=active.currency,
+        expected_rows=m.rows,
+        closing=m.closing,
+    )
+    movements = await _load_movements(db, m)
+    baseline = _baseline(movements, m)
+    try:
+        matching = match_statement(statement, movements, baseline, reviewed=reviewed)
+        to_review = False
+    except ReviewRequired as error:
+        # Everything else is right, so the list can be complete.
+        matching = match_statement(
+            statement, movements, baseline, reviewed=len(error.review)
+        )
+        to_review = True
+    recovery = Recovery(statement=statement, matching=matching, to_review=to_review)
+    recovered = [pair.movement.id for pair in matching.recover]
+    await _check_links(db, recovered)
+
+    before = await _snapshot(db, m.user_id)
+    figures = await _figures(db, scope.user)
+    shops = await find_shops(db, limit=None)
+    ids = await _bring(db, scope, m, recovery)
+    await _categorise(db, m, ids)
+    await match_transfers(db, m.user_id)
+    await match_refunds(db, m.user_id)
+    after = await _snapshot(db, m.user_id)
+
+    _check_others(before, after, ids)
+    _check_recovered(before, after, recovered)
+    _check_days(statement, after, m)
+    if await _read_state(db, m) != "applied":
+        raise ChecksError("No se ha recuperado o creado todo.")
+    if await _figures(db, scope.user) != figures:
+        raise ChecksError("Cambiarían el saldo, el patrimonio o los objetivos.")
+
+    rows = (
+        await db.scalars(
+            select(Transaction)
+            .where(Transaction.id.in_(ids))
+            .order_by(Transaction.date, Transaction.id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    in_transfer = {
+        id_
+        for link in after.transfers
+        if link.status == "active"
+        for id_ in (link.outflow_id, link.inflow_id)
+        if id_
+    }
+    gaps = [
+        row
+        for row in rows
+        if row.category_id is None and not is_by_hand(row) and row.id not in in_transfer
+    ]
+    recovery.ids = {
+        **{
+            p.row.number: p.movement.id
+            for p in (*matching.originals, *matching.recover)
+        },
+        **{row.number: m.id_of(row.number) for row in matching.create},
+    }
+    recovery.movements = after.movements
+    recovery.banks = {id_: scope.bank_of(id_) for id_ in scope.accounts}
+    recovery.categories = {
+        each.id: each.display_name for each in await db.scalars(select(Category))
+    }
+    recovery.transfers_added = after.transfers - before.transfers
+    recovery.transfers_removed = before.transfers - after.transfers
+    recovery.refunds_added = after.refunds - before.refunds
+    recovery.refunds_removed = before.refunds - after.refunds
+    recovery.in_transfer = in_transfer
+    recovery.own = _own_transfers(scope, m, rows, in_transfer)
+    recovery.shops, recovery.unsendable = await _ask_about(db, shops, rows)
+    recovery.gaps = len(gaps)
+    recovery.gaps_without_shop = Counter(
+        party.type
+        for party in await read_merchants([row for row in gaps if not row.merchant_key])
+    )
+    body = render_recovery(recovery)
+    return recovery, _seal(m, recovery, body, after)

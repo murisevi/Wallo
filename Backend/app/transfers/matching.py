@@ -209,6 +209,11 @@ def _other_party(
     return "someone_else" if text and text[0] in _WITH_SOMEONE else "unknown"
 
 
+def names_its_holder(movement: Movement) -> bool:
+    """Whether the bank says that the other side is the holder of the account too."""
+    return _other_party(movement, [_words(movement.holder)]) == "me"
+
+
 def _is_name_of(name: list[str], holders: Iterable[list[str]]) -> bool:
     """Whether it is the name of every holder, with the words in any order.
 

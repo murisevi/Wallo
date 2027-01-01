@@ -92,7 +92,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _needs_a_profile() -> ColumnElement[bool]:
+def needs_a_profile() -> ColumnElement[bool]:
     """Movements that Wallo decides, not the user, and that count somewhere."""
     # Whatever their category says: a sync could store it before knowing.
     is_taught = exists().where(
@@ -149,7 +149,7 @@ async def find_shops(
         )
         .outerjoin(Merchant, _ITS_PROFILE)
         .where(
-            _needs_a_profile(),
+            needs_a_profile(),
             or_(
                 Merchant.key.is_(None),
                 and_(Merchant.status == "pending", Merchant.next_try_at <= _now()),
@@ -293,7 +293,7 @@ async def ask_pending(sessions: Sessions, model: Model, find: Find) -> int:
     return asked
 
 
-def _was_undone() -> ColumnElement[bool]:
+def was_undone() -> ColumnElement[bool]:
     """It got its former category back, and keeps it."""
     return exists().where(
         CategoryRunChange.transaction_id == Transaction.id,
@@ -326,7 +326,7 @@ def _is_waiting() -> ColumnElement[bool]:
     return and_(
         Transaction.category_id.is_(None),
         Transaction.is_manually_corrected.is_(False),
-        ~_was_undone(),
+        ~was_undone(),
         # A recovered movement retains the date it was first stored.
         or_(Transaction.original_account_id.is_not(None), _is_after_the_catalogue()),
         Merchant.status == "done",
@@ -365,7 +365,7 @@ async def follow_corrections(sessions: Sessions, redis: Any | None) -> None:
                     Transaction.user_id == user_id,
                     Transaction.created_at >= since,
                     not_by_hand(),
-                    ~_was_undone(),
+                    ~was_undone(),
                 )
             )
             if await follow_what_was_taught(db, user_id, recent.all()):
@@ -417,7 +417,7 @@ async def delete_unused(db: AsyncSession) -> None:
         delete(Merchant).where(
             Merchant.status == "pending",
             Merchant.next_try_at <= now,
-            ~exists().where(_ITS_PROFILE, _needs_a_profile()),
+            ~exists().where(_ITS_PROFILE, needs_a_profile()),
         ),
     ):
         await db.execute(statement, execution_options={"synchronize_session": False})
