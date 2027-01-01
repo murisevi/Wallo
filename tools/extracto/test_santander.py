@@ -4,8 +4,10 @@ import csv
 import hashlib
 import io
 import os
+import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -69,12 +71,16 @@ cp statement.xls statement.fods
 """,
         )
 
+    def tearDown(self):
+        # Neither the private folder of the report nor anything inside it.
+        self.assertEqual(list(self.root.glob("**/.wallo-*")), [])
+
     def program(self, name, body):
         path = self.root / name
         path.write_text("#!/bin/sh\nset -eu\n" + body)
         path.chmod(0o700)
 
-    def start(self, digest=None, action="preview", options=("--limit", "3")):
+    def start(self, digest=None, action="preview", options=("--limit", "3"), path=None):
         digest = digest or hashlib.sha256(self.source.read_bytes()).hexdigest()
         return subprocess.Popen(
             [
@@ -87,7 +93,7 @@ cp statement.xls statement.fods
                 *options,
             ],
             cwd=self.root,
-            env={"PATH": f"{self.root}:{os.environ['PATH']}"},
+            env={"PATH": path or f"{self.root}:{os.environ['PATH']}"},
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -308,19 +314,107 @@ echo '{"counts":{},"html":"Secreto, inventado"}'
         self.assertEqual((self.root / "mode").read_text(), "600\n")
 
     def test_replaced_destination_is_never_touched(self):
-        for body, action, expected in (
-            ("""echo '{"counts":{},"html":"hidden"}'""", "apply", 4),
-            ("exit 1", "preview", 1),
-        ):
+        answer = f"""echo '{{"counts":{{"created":1}},"html":"{PRIVATE}"}}'"""
+        stopped = f"""echo '{{"counts":{{}},"html":"{PRIVATE}","stopped":"doubt"}}'"""
+        nothing, done = "No se ha guardado nada", "No la repitas"
+        replacements = (
+            "mv result.html archived; echo other >result.html",
+            "echo other >new; ln result.html archived; mv -f new result.html",
+            "mv result.html archived; echo other >new; ln -s new result.html",
+        )
+        for replace in replacements:
+            for body, action, expected, message in (
+                (answer, "apply", 5, done),
+                (answer, "undo", 5, done),
+                (answer, "preview", 1, nothing),
+                # It did answer: nothing was saved, whatever happened to the list.
+                (stopped, "apply", 1, nothing),
+                ("exit 1", "preview", 1, nothing),
+                ("exit 1", "apply", 4, "No se sabe"),
+            ):
+                with self.subTest(replace, body=body, action=action):
+                    self.program("docker", f"cat >/dev/null\n{replace}\n{body}")
+                    process = self.start(action=action)
+                    output, _ = process.communicate(timeout=30)
+                    self.assertEqual(process.returncode, expected, output)
+                    self.assertIn(message, output)
+                    self.assertNotIn(PRIVATE, output)
+                    self.assertEqual(self.output.read_text(), "other\n")
+                    # Whoever took the reservation away has an empty file.
+                    self.assertEqual((self.root / "archived").read_text(), "")
+                    for name in ("result.html", "archived", "new"):
+                        (self.root / name).unlink(missing_ok=True)
+
+    def test_removed_destination_is_not_written(self):
+        self.program(
+            "docker",
+            f"""cat >/dev/null
+rm result.html
+echo '{{"counts":{{}},"html":"{PRIVATE}","code":"{"a" * 64}"}}'
+""",
+        )
+        output = self.check_exit(self.start())
+        # Nobody can approve a list that they have not seen.
+        self.assertNotIn("Código", output)
+
+    def test_opened_reservation_does_not_open_the_report(self):
+        self.program(
+            "docker",
+            """cat >/dev/null
+chmod 644 result.html
+ln result.html archived
+echo '{"counts":{},"html":"Secreto, inventado"}'
+""",
+        )
+        self.check_exit(self.start(action="apply"), 0)
+        self.assertEqual(self.output.read_text(), PRIVATE)
+        self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.output.stat().st_nlink, 1)
+        self.assertEqual((self.root / "archived").read_text(), "")
+
+    def test_cleanup_recovers_permissions_without_following_links(self):
+        outside = self.root / "outside"
+        outside.mkdir(mode=0o500)
+        self.program(
+            "soffice",
+            f"""echo "$HOME" >"$(dirname "$0")/profile"
+cp statement.xls statement.fods
+mkdir -p backup/inner
+cp statement.xls backup/inner/book
+ln -s {outside} backup/link
+chmod 0 backup/inner
+chmod 500 backup
+""",
+        )
+        self.check_exit(self.start(), 0)
+        self.assertEqual(outside.stat().st_mode & 0o777, 0o500)
+
+    def test_incomplete_cleanup_stops_before_backend(self):
+        # The program of the script, unable to delete anything.
+        delete = "shutil.rmtree(WORKSPACE, ignore_errors=True)"
+        self.assertIn(delete, SCRIPT.read_text())
+        self.program(
+            "python3",
+            f"sed 's/{delete}/pass/' >patched\nexec {sys.executable} \"$@\" <patched\n",
+        )
+        wait = 'touch "$(dirname "$0")/ready"; exec sleep 20'
+        for last, expected in (("cp statement.xls statement.fods", 1), (wait, 130)):
             self.program(
-                "docker",
-                "cat >/dev/null\necho other >new\nmv -f new result.html\n" + body,
+                "soffice", f'echo "$HOME" >"$(dirname "$0")/profile"\n{last}\n'
             )
-            process = self.start(action=action)
-            process.communicate(timeout=30)
-            self.assertEqual(process.returncode, expected)
-            self.assertEqual(self.output.read_text(), "other\n")
-            self.output.unlink()
+            with self.start(action="apply") as process:
+                if last == wait:
+                    self.wait_for("ready")
+                    process.send_signal(signal.SIGINT)
+                output, _ = process.communicate(timeout=30)
+            left = Path((self.root / "profile").read_text().strip())
+            self.assertTrue((left / "statement.xls").exists())
+            shutil.rmtree(left)
+            self.assertEqual(process.returncode, expected, output)
+            self.assertIn("No se pudo borrar la copia temporal", output)
+            self.assertIn("No se ha guardado nada", output)
+            self.assertFalse((self.root / "received").exists())
+            self.assertFalse(self.output.exists())
 
     def test_interrupt_cleans_up(self):
         self.program(

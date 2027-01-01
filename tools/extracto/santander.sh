@@ -4,9 +4,10 @@
 # object with html, counts and (for an approved preview) code. Never echo logs.
 # If it stops on purpose, after rolling back, it still exits with 0 and adds one
 # of the STOPPED codes: the private html then says which rows and why.
+# apply and undo must only answer once they have committed or rolled back.
 # Exit codes: 0 done, 1 failed or 130 interrupted with nothing saved, 3 stopped
-# with nothing saved, and 4 when apply or undo had started and nobody knows
-# whether it was saved.
+# with nothing saved, 4 when apply or undo had started and nobody knows whether
+# it was saved, and 5 when they finished but the html could not be written.
 set -eu
 umask 077
 ulimit -c 0
@@ -22,9 +23,10 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import xml.etree.ElementTree as ET
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
@@ -146,8 +148,27 @@ def extract(path):
     return stream.getvalue().encode("utf-8")
 
 
+# The only place, apart from the html, that ever holds what the bank sent.
+WORKSPACE = Path(f"/dev/shm/wallo-xls-{secrets.token_hex(8)}")
+
+
+def clean():
+    """Delete the workspace, also the folders that were left without permissions."""
+    def unlock(folder):
+        with suppress(OSError):
+            if not os.path.islink(folder):
+                os.chmod(folder, 0o700)
+
+    unlock(WORKSPACE)
+    # Each folder is unlocked before entering it. Links are not followed.
+    for folder, names, _ in os.walk(WORKSPACE):
+        for name in names:
+            unlock(os.path.join(folder, name))
+    shutil.rmtree(WORKSPACE, ignore_errors=True)
+
+
 def convert(source, digest):
-    root = Path(f"/dev/shm/wallo-xls-{secrets.token_hex(8)}")
+    root = WORKSPACE
     try:
         root.mkdir(mode=0o700)
         xls = root / "statement.xls"
@@ -158,35 +179,78 @@ def convert(source, digest):
              "--headless", "--convert-to", "fods", "--outdir", str(root), str(xls)],
             env={"PATH": os.environ["PATH"], "HOME": str(root), "TMPDIR": str(root)},
             cwd=root, stdout=subprocess.DEVNULL)
-        return extract(root / "statement.fods")
+        data = extract(root / "statement.fods")
     finally:
         # A signal can interrupt the first pass, but then the second one ignores them.
         try:
-            shutil.rmtree(root, ignore_errors=True)
+            clean()
         finally:
-            shutil.rmtree(root, ignore_errors=True)
+            clean()
+    if os.path.lexists(root):
+        raise ValueError  # Said at the end, as after any other failure
+    return data
 
 
-def same_file(report, destination):
+def same_file(a, b):
     try:
-        return os.path.samestat(os.fstat(report.fileno()), os.lstat(destination))
+        return os.path.samestat(os.lstat(a), os.lstat(b))
     except FileNotFoundError:
         return False
 
 
+def withdraw(private, destination):
+    """Take the reservation back. False if somebody else has the name by now."""
+    reserved, moved = private / "reserved", private / "moved"
+    if not same_file(reserved, destination):
+        return False
+    os.rename(destination, moved)
+    ours = same_file(reserved, moved)
+    if not ours:
+        # Replaced since the check. Return it without overwriting a third one: if
+        # that is not possible, it stays in the private folder, which is then kept.
+        os.link(moved, destination, follow_symlinks=False)
+    os.unlink(moved)
+    return ours
+
+
 @contextmanager
 def reserve(destination):
-    """Take the name before anything is saved. Never follow or overwrite another."""
-    with open(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as report:
-        try:
-            yield report
-        except BaseException:
-            if same_file(report, destination):
-                os.unlink(destination)
-            raise
+    """Take the name before anything is saved. Never follow or overwrite another.
+
+    The reservation stays empty: somebody can have moved, linked or opened it
+    meanwhile. The html is written in the private folder, next to it.
+    """
+    private = Path(tempfile.mkdtemp(prefix=".wallo-", dir=destination.parent))
+    reserved = private / "reserved"
+    try:
+        os.close(os.open(reserved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        os.link(reserved, destination)
+        yield private
+    finally:
+        with suppress(OSError):
+            withdraw(private, destination)
+        for name in ("report", "reserved"):
+            with suppress(OSError):
+                os.unlink(private / name)
+        with suppress(OSError):
+            os.rmdir(private)
 
 
-def save(report, output, destination):
+def publish(html, private, destination):
+    """Put the whole html in place of the reservation, or nothing anywhere."""
+    report = private / "report"
+    try:
+        with open(os.open(report, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+            file.write(html)
+        if not withdraw(private, destination):
+            return False
+        os.link(report, destination)
+        return True
+    except OSError:
+        return False
+
+
+def check(report):
     counts = report["counts"]
     code = report.get("code")
     stopped = report.get("stopped")
@@ -198,18 +262,7 @@ def save(report, output, destination):
         raise ValueError
     if stopped is not None and (stopped not in STOPPED or code is not None):
         raise ValueError
-    output.write(report["html"].encode("utf-8"))
-    output.flush()
-    if not same_file(output, destination):
-        raise ValueError
-    for key, n in counts.items():
-        print(key, n)
-    if code:
-        print("Código", code)
-    if stopped:
-        print(STOPPED[stopped], "No se ha guardado nada. El detalle está en el HTML.")
-        return 3
-    return 0
+    return report["html"].encode("utf-8"), counts, code, stopped
 
 
 may_have_saved = False
@@ -225,7 +278,7 @@ def main():
             or os.path.lexists(destination)):
         raise ValueError
     data = convert(Path(source), digest)
-    with reserve(destination) as report:
+    with reserve(destination) as private:
         # Killing docker exec does not stop what already runs in the container.
         may_have_saved = action != "preview"
         response = run(["docker", "exec", "-i", container, "python", "-m",
@@ -233,7 +286,26 @@ def main():
                        data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         # The answer is here: publish it whole.
         ignore_signals()
-        return save(json.loads(response), report, destination)
+        html, counts, code, stopped = check(json.loads(response))
+        if stopped:
+            may_have_saved = False
+        published = publish(html, private, destination)
+    for key, n in counts.items():
+        print(key, n)
+    if stopped:
+        print(STOPPED[stopped], "No se ha guardado nada.",
+              "El detalle está en el HTML." if published else "No se pudo crear el HTML.")
+        return 3 if published else 1
+    if not published:
+        # Without the list nobody can approve a code.
+        if may_have_saved:
+            print("La operación ha terminado, pero no se pudo crear el HTML. No la repitas.")
+            return 5
+        print("No se pudo crear el HTML. No se ha guardado nada.")
+        return 1
+    if code:
+        print("Código", code)
+    return 0
 
 
 for sig in SIGNALS:
@@ -243,6 +315,10 @@ try:
     sys.stdout.flush()
     sys.exit(status)
 except (Interrupted, Exception) as error:
+    ignore_signals()
+    if os.path.lexists(WORKSPACE):
+        print("No se pudo borrar la copia temporal del extracto. "
+              "Bórrala a mano: es la carpeta wallo-xls-* de /dev/shm.", flush=True)
     if may_have_saved:
         print("No se sabe si se ha guardado. Compruébalo antes de repetir.", flush=True)
         sys.exit(4)
