@@ -241,9 +241,16 @@ async def test_cashflow_and_csv_are_converted(db: AsyncSession, books: Books) ->
     cashflow = await service.get_cashflow(*args)
     earned = [row for row in rows if row.amount > 0 and not row.is_refund]
     income = add_up(row.in_euros for row in earned)
-    expenses = -add_up(row.in_euros for row in rows if row not in earned)
+    spent: dict[str | None, Decimal] = defaultdict(Decimal)
+    for row in rows:
+        if row not in earned and row.in_euros is not None:
+            spent[row.category] -= row.in_euros
     assert sum(item.amount for item in cashflow.income) == income
-    assert sum(item.amount for item in cashflow.expenses) == expenses
+    # The diagram leaves out a category that got back more than it spent, which is
+    # likely when the year has just started.
+    assert sorted(item.amount for item in cashflow.expenses) == sorted(
+        amount for amount in spent.values() if amount > 0
+    )
 
     header, *lines = csv.reader(await service.export_transactions_csv(*args))
     assert header[4:] == ["Importe", "Moneda", "Importe (EUR)", "Cuenta como"]
