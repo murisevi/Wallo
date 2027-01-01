@@ -25,8 +25,10 @@
     "descripcion": "Huellas SHA-256 de IBAN de ejemplo publicos o inventados. Cada una vale solo en los archivos que lo llevan o lo llevaron en el historial. Un IBAN real nunca se autoriza aqui: su huella se puede adivinar.",
     "rutas_por_huella": {
       "b179add486f3c7e1a11795d0948ce1744fbd1981d9c97ab48bb943099ab83982": [
+        "Backend/tests/banking/recovery_support.py",
         "Backend/tests/banking/test_banking_service.py",
         "Backend/tests/banking/test_consent_renewal.py",
+        "Backend/tests/banking/test_recovery_questions.py",
         "Backend/tests/categories/test_merchant_name.py",
         "Backend/tests/test_validation_and_csv_t39.py"
       ],
@@ -193,6 +195,7 @@
     {"local": "noreply", "dominio": "github.com"},
     {"local": "support", "dominio": "github.com"},
     {"local": "noreply", "dominio": "anthropic.com"},
+    {"local": "codex", "dominio": "openai.com"},
     {"local": "49699333+dependabot[bot]", "dominio": "users.noreply.github.com"},
     {"local": "dependabot[bot]", "dominio": "users.noreply.github.com"}
   ]
