@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 from tools.copia.director.primera import PRIVATE
 from tools.copia.portatil import locked
-from tools.copia.servidor.entregar import BASE, read_zip
+from tools.copia.servidor.entregar import DATA, read_zip
 from tools.copia.servidor.instalar import ed25519, tailscale
 
 
@@ -47,7 +47,7 @@ def activate(client, key, password):
             stdin=stream,
             check=True,
         )
-    folder = BASE / "copias"
+    folder = DATA / "copias"
     target = folder / source.name
     # Al activar el temporizador, systemd puede lanzar en el acto la copia atrasada,
     # que como mucho dura cinco minutos.

@@ -13,7 +13,11 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 HERE = Path(__file__).resolve().parent
+# La clave y el programa de entrega siguen en una ruta que solo cambia root, como
+# exige sshd. Las copias y el estado van al SSD, cuya raíz es del usuario.
 BASE = Path("/var/lib/wallo-copia")
+SSD = Path("/mnt/data")
+DATA = SSD / "wallo-copia"
 ACCOUNT = "wallo-copia"
 KEYS = BASE / ".ssh/authorized_keys"
 UNITS = Path("/etc/systemd/system")
@@ -55,7 +59,20 @@ def write(path, data):
         os.replace(tmp.name, path)
 
 
+def directory(path, uid, gid, mode):
+    path.mkdir(exist_ok=True)
+    # El usuario puede cambiar lo que hay en el SSD: root no sigue sus enlaces.
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchown(fd, uid, gid)
+        os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
 def setup(owner, line):
+    if not os.path.ismount(SSD):
+        raise SystemExit(f"El SSD no está montado en {SSD}. No se ha instalado nada")
     try:
         user = pwd.getpwnam(ACCOUNT)
     except KeyError:
@@ -91,17 +108,14 @@ def setup(owner, line):
         or user.pw_uid == 0
     ):
         raise ValueError("Revisar la cuenta de entrega existente")
-    for folder, uid, gid, mode in [
+    for args in [
         (BASE, 0, 0, 0o755),
         (KEYS.parent, 0, 0, 0o755),
-        (BASE / "copias", owner.pw_uid, user.pw_gid, 0o2750),
-        (BASE / "estado", user.pw_uid, owner.pw_gid, 0o750),
+        (DATA, 0, 0, 0o755),
+        (DATA / "copias", owner.pw_uid, user.pw_gid, 0o2750),
+        (DATA / "estado", user.pw_uid, owner.pw_gid, 0o750),
     ]:
-        if folder.is_symlink():
-            raise ValueError("Directorio inesperado")
-        folder.mkdir(exist_ok=True)
-        os.chown(folder, uid, gid)
-        folder.chmod(mode)
+        directory(*args)
     write(BASE / "entregar.py", (HERE / "entregar.py").read_text())
     write(KEYS, line)
 

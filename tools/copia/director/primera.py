@@ -10,11 +10,12 @@ from tempfile import TemporaryDirectory
 from tools.copia import portatil as backup
 from tools.copia.servidor.entregar import read_zip
 
-PRIVATE = Path.home() / ".local/share/wallo-portatil"
+PRIVATE = backup.SSD / "wallo-portatil"
 
 
 def first(container):
     os.umask(0o077)
+    backup.require_ssd(PRIVATE)
     folder = PRIVATE / "primera"
     folder.mkdir(parents=True, exist_ok=True)
     path = backup.create(container, folder)

@@ -60,6 +60,13 @@ los datos, pero con un aviso y con `migracion_conocida` a `false` en su manifies
 primera copia no se puede instalar: ese código no sirve para restaurar Wallo. El verificador
 también compara las sumas exactas de SQLite con PostgreSQL.
 
+Todo lo que crece va al SSD, montado en `/mnt/data`: las copias, sus temporales y el
+estado en `/mnt/data/wallo-copia`, y lo del director (primera copia y versiones fijas)
+en `/mnt/data/wallo-portatil`. En `/var/lib/wallo-copia` solo quedan la clave pública y
+el programa de entrega, unos pocos KB fijos. La raíz del SSD es del usuario y `sshd`
+exige que nadie más pueda cambiar la ruta de la clave. Si el SSD no está montado, cada
+orden falla sin escribir nada, y el servicio lo dice en el diario y se reintenta.
+
 El director prepara un único instalador privado con los ajustes del servidor.
 En el servidor se instala la clave pública que devuelve el portátil. La cuenta
 `wallo-copia` queda sin contraseña utilizable, sin grupos adicionales y sin
@@ -82,6 +89,8 @@ sudo python3 -I tools/copia/servidor/instalar.py --ajustes "$AJUSTES"
 sudo python3 -I tools/copia/servidor/instalar.py --quitar
 ```
 
+`--quitar` no necesita el SSD: si falta, se lanza desde cualquier copia del repositorio.
+
 En Windows PowerShell 5.1, desde la carpeta donde se guardó el instalador,
 usar `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\instalar.ps1`.
 Añadir `-Quitar` para retirar la tarea sin borrar las copias ni la clave.
@@ -94,7 +103,7 @@ La tarea consulta cada hora durante la sesión y al entrar. `ultima -` descubre
 la copia más reciente. `ultima SHA256` también confirma una copia publicada.
 Si el servidor ya la ha retirado devuelve 3 y se repite sin acuse.
 `dame NOMBRE` solo entrega un ZIP publicado e íntegro. El estado se escribe
-en `/var/lib/wallo-copia/estado/recibida.json` con `fecha` UTC del ZIP y
+en `/mnt/data/wallo-copia/estado/recibida.json` con `fecha` UTC del ZIP y
 `sha256`. Comprobarlo cada semana hasta que exista el aviso en Wallo.
 Tras una descarga válida se conservan las 30 últimas copias válidas, la primera
 disponible de cada mes, la última sin aviso y las referencias del aviso abierto.
@@ -105,7 +114,7 @@ Una interrupción deja como máximo un archivo
 
 ```sh
 docker build -t wcpr-ssh - < tools/copia/servidor/Dockerfile.prueba
-docker run --name wcpr-ssh-$$ --rm --network none -e WCPR_TEST=1 \
+docker run --name wcpr-ssh-$$ --rm --network none -e WCPR_TEST=1 --tmpfs /mnt/data \
   -v "$PWD/tools/copia:/src/tools/copia:ro" -v "$PWD/Backend/app/core:/src/Backend/app/core:ro" -w /src wcpr-ssh \
   python -B -m tools.copia.servidor.probar_ssh
 ```

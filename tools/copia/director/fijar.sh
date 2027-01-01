@@ -7,7 +7,11 @@ if ! git cat-file -e "$1:tools/copia/portatil.py" 2>/dev/null; then
     echo "El commit $1 no existe aquí o no contiene la herramienta de copia" >&2
     exit 1
 fi
-base="$HOME/.local/share/wallo-portatil"
+if ! mountpoint -q /mnt/data; then
+    echo "El SSD no está montado en /mnt/data" >&2
+    exit 1
+fi
+base=/mnt/data/wallo-portatil
 destino="$base/$1"
 mkdir -p "$base"
 if [[ ! -d "$destino" ]]; then

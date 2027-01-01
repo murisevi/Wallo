@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-BASE = Path("/var/lib/wallo-copia")
+DATA = Path("/mnt/data/wallo-copia")
 NAME = r"wallo-[0-9]{8}-[0-9]{6}\.zip"
 HASH = r"[0-9a-f]{64}"
 
@@ -67,7 +67,7 @@ def published(directory, warn=False):
 
 
 def acknowledge(name, digest):
-    folder = BASE / "estado"
+    folder = DATA / "estado"
     path = folder / "recibida.json"
     # La fecha corresponde a la copia, no al último sondeo. Así un creador
     # parado no se disimula repitiendo el mismo acuse cada hora.
@@ -104,7 +104,7 @@ def deliver(command):
     if not re.fullmatch(rf"(ultima (-|{HASH})|dame {NAME})", command):
         return 2
     action, value = command.split(" ")
-    files = published(BASE / "copias")
+    files = published(DATA / "copias")
     if action == "dame":
         for path, digest, manifest in files:
             if value == path.name:

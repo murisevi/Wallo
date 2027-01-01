@@ -37,6 +37,7 @@ HARMLESS_TYPES = {
 }
 REVIEWED_COLUMNS = json.loads(Path(__file__).with_name("columnas.json").read_bytes())
 
+SSD = Path("/mnt/data")
 ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "postgres:16-alpine"
 CRITICAL = {"users", "bank_accounts", "transactions"}
@@ -671,7 +672,13 @@ def locked(directory, wait=0):
         os.close(fd)
 
 
+def require_ssd(path):
+    if path.resolve().is_relative_to(SSD) and not os.path.ismount(SSD):
+        raise Invalid(f"Falló la copia: el SSD no está montado en {SSD}")
+
+
 def create(source, directory, accept=False):
+    require_ssd(directory)
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", source):
         raise Invalid("Contenedor incorrecto")
     with locked(directory) as lock:

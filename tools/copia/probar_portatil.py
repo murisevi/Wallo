@@ -117,6 +117,53 @@ def source():
         yield pg
 
 
+def fix(commit, ssd, mounted=True, cwd=None):
+    """fijar.sh con otra carpeta en lugar del SSD, para no tocar la de verdad."""
+    script = (p.ROOT / "tools/copia/director/fijar.sh").read_text()
+    script = script.replace("/mnt/data", str(ssd))
+    if mounted:
+        script = "mountpoint() { :; }\n" + script
+    return subprocess.run(
+        ["bash", "-c", script, "fijar.sh", commit],
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+    )
+
+
+class WithoutSsd(unittest.TestCase):
+    def test_nothing_written(self):
+        """La carpeta donde se monta existe, pero vacía: nadie escribe en ella."""
+        with TemporaryDirectory() as tmp:
+            ssd = Path(tmp).resolve()
+            copies = ssd / "wallo-copia/copias"
+            with (
+                patch.object(p, "SSD", ssd),
+                patch.object(primera, "PRIVATE", ssd / "wallo-portatil"),
+                patch.object(p, "run", side_effect=AssertionError("Usa Docker")),
+            ):
+                for action in (
+                    lambda: p.create("wcpr-test", copies),
+                    lambda: primera.first("wcpr-test"),
+                ):
+                    with self.assertRaisesRegex(p.Invalid, "SSD no está montado"):
+                        action()
+            commit = p.run("git", "rev-parse", "HEAD").decode().strip()
+            result = fix(commit, ssd, mounted=False)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("SSD no está montado", result.stderr.decode())
+            self.assertEqual(list(ssd.iterdir()), [])
+
+    def test_existing_folder(self):
+        """Tampoco si alguien creó ahí la carpeta de las copias."""
+        with TemporaryDirectory() as tmp, patch.object(p, "SSD", Path(tmp).resolve()):
+            copies = Path(tmp) / "wallo-copia/copias"
+            copies.mkdir(parents=True)
+            with self.assertRaisesRegex(p.Invalid, "SSD no está montado"):
+                p.create("wcpr-test", copies)
+            self.assertEqual(list(copies.iterdir()), [])
+
+
 class Backup(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -468,12 +515,8 @@ class Backup(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             commit = p.run("git", "rev-parse", "HEAD").decode().strip()
             for _ in range(2):
-                result = subprocess.run(
-                    ["bash", "tools/copia/director/fijar.sh", commit],
-                    env=dict(os.environ, HOME=tmp),
-                    check=True,
-                    capture_output=True,
-                )
+                result = fix(commit, tmp)
+                self.assertEqual(result.returncode, 0, result.stderr)
             folder = Path(result.stdout.decode().strip())
             with (
                 patch.object(p, "ROOT", folder),
@@ -485,23 +528,16 @@ class Backup(unittest.TestCase):
                 self.assertIn("migración", log.getvalue())
 
     def test_release_without_tool(self):
-        script = p.ROOT / "tools/copia/director/fijar.sh"
         with TemporaryDirectory() as tmp:
             git = ["git", "-C", tmp, "-c", "user.name=x", "-c", "user.email=x"]
             p.run(*git, "init", "-q")
             p.run(*git, "commit", "-q", "--allow-empty", "-m", "x")
             commit = p.run(*git, "rev-parse", "HEAD").decode().strip()
-            result = subprocess.run(
-                ["bash", script, commit],
-                cwd=tmp,
-                env=dict(os.environ, HOME=tmp),
-                check=False,
-                capture_output=True,
-            )
+            result = fix(commit, tmp, cwd=tmp)
             self.assertEqual(result.returncode, 1)
             self.assertIn("no contiene la herramienta", result.stderr.decode())
             self.assertFalse(result.stdout)
-            self.assertFalse((Path(tmp) / ".local").exists())
+            self.assertFalse((Path(tmp) / "wallo-portatil").exists())
 
     def test_unknown_migration(self):
         """Con otro código la copia sale, pero nadie la da por verificada."""

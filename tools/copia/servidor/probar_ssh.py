@@ -15,6 +15,8 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from tools.copia.servidor import instalar as install
 from tools.copia.windows import preparar
@@ -25,7 +27,7 @@ def execute(*args, check=True):
 
 
 def publish(stamp):
-    path = install.BASE / "copias" / f"wallo-{stamp}-073000.zip"
+    path = install.DATA / "copias" / f"wallo-{stamp}-073000.zip"
     with zipfile.ZipFile(path, "x") as archive:
         manifest = {}
         for file in ("restaurar.dump", "LEEME.txt", "movimientos.csv", "wallo.sqlite"):
@@ -58,11 +60,16 @@ class Delivery(unittest.TestCase):
         for key in ("host", "client"):
             execute("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "/tmp/" + key)
         cls.key = Path("/tmp/client.pub").read_text()
-        install.setup(pwd.getpwnam("nobody"), install.authorized("127.0.0.1", cls.key))
-        cls.state = install.BASE / "estado/recibida.json"
+        # Como en el servidor: el SSD es del usuario que hace las copias.
+        owner = pwd.getpwnam("nobody")
+        os.chown(install.SSD, owner.pw_uid, owner.pw_gid)
+        install.SSD.chmod(0o755)
+        cls.without_ssd(owner)
+        install.setup(owner, install.authorized("127.0.0.1", cls.key))
+        cls.state = install.DATA / "estado/recibida.json"
         cls.old, cls.old_hash = publish("20250101")
         cls.latest, cls.digest = publish("20250102")
-        (install.BASE / "copias/wallo-20250103-073000.zip").symlink_to("/etc/passwd")
+        (install.DATA / "copias/wallo-20250103-073000.zip").symlink_to("/etc/passwd")
         Path("/tmp/known").write_text("127.0.0.1 " + Path("/tmp/host.pub").read_text())
         cls.server = subprocess.Popen(
             [
@@ -82,6 +89,22 @@ class Delivery(unittest.TestCase):
         cls.addClassCleanup(cls.server.wait, timeout=5)
         cls.addClassCleanup(cls.server.terminate)
         time.sleep(0.3)
+
+    @classmethod
+    def without_ssd(cls, owner):
+        """Antes de instalar: sin el SSD no se crea la cuenta ni ninguna carpeta."""
+        with TemporaryDirectory() as tmp:
+            ssd = Path(tmp)
+            with patch.multiple(install, SSD=ssd, DATA=ssd / "wallo-copia"):
+                try:
+                    install.setup(owner, install.authorized("127.0.0.1", cls.key))
+                except SystemExit as exc:
+                    assert "SSD no está montado" in str(exc)
+                else:
+                    raise AssertionError("Instala sin el SSD")
+            assert not list(ssd.iterdir())
+        assert not install.BASE.exists()
+        assert install.ACCOUNT not in [user.pw_name for user in pwd.getpwall()]
 
     def ssh(self, *args, options=(), bind="127.0.0.1"):
         return execute(
@@ -107,6 +130,38 @@ class Delivery(unittest.TestCase):
             *args,
             check=False,
         )
+
+    def test_user_links(self):
+        """El usuario puede cambiar carpetas del SSD: root no sigue sus enlaces."""
+        with TemporaryDirectory() as tmp:
+            link = Path(tmp) / "enlace"
+            link.symlink_to("/etc")
+            before = Path("/etc").stat()
+            with self.assertRaises(OSError):
+                install.directory(link, 65534, 65534, 0o777)
+            after = Path("/etc").stat()
+        self.assertEqual((before.st_uid, before.st_mode), (after.st_uid, after.st_mode))
+
+    def test_remove(self):
+        """Quita la clave y las unidades y conserva las copias y el estado."""
+        with (
+            TemporaryDirectory() as tmp,
+            patch.object(install, "UNITS", Path(tmp)),
+            patch.object(install, "systemctl") as systemctl,
+            patch("sys.argv", ["instalar", "--quitar"]),
+        ):
+            for name in (install.SERVICE, install.TIMER):
+                (Path(tmp) / name).touch()
+            key = install.KEYS.read_text()
+            try:
+                install.main()
+                self.assertFalse(list(Path(tmp).iterdir()))
+                self.assertEqual(self.ssh("ultima", "-").returncode, 255)
+            finally:
+                install.write(install.KEYS, key)
+            systemctl.assert_any_call("disable", "--now", install.TIMER)
+        self.assertTrue(self.latest.is_file())
+        self.assertEqual(self.ssh("ultima", "-").returncode, 0)
 
     def test_retries(self):
         unit = configparser.ConfigParser()
@@ -137,7 +192,7 @@ class Delivery(unittest.TestCase):
                 ["-m", "tools.copia.director.activar", address, self.key, "/dev/null"],
             ]:
                 if args[1].endswith("activar"):
-                    folder = home / ".local/share/wallo-portatil/primera"
+                    folder = install.SSD / "wallo-portatil/primera"
                     shutil.copy(self.old, folder / self.old.name)
                     if turn == 0:
                         self.old.unlink()
@@ -241,7 +296,13 @@ class Delivery(unittest.TestCase):
         self.assertEqual(tunnel.returncode, 255)
         self.assertIn(b"forwarding failed", tunnel.stderr)
         self.assertNotEqual(self.ssh(options=("-W", "127.0.0.1:22")).returncode, 0)
-        for folder in (install.BASE / "copias", install.KEYS.parent, install.BASE):
+        for folder in (
+            install.DATA / "copias",
+            install.DATA,
+            install.SSD,
+            install.KEYS.parent,
+            install.BASE,
+        ):
             self.assertNotEqual(
                 execute(
                     "runuser",
