@@ -23,6 +23,7 @@ function checkReloadsByCode() {
 
 const syncs = ({ asked }) => asked.filter((path) => path.includes('/sync')).sort();
 const AUTOMATIC = ['/banking/sync/automatic', '/investments/sync/automatic'];
+const LOGIN = ['/banking/sync/login', '/investments/sync/automatic'];
 const RELOAD = ['/banking/sync/reload', '/investments/sync/automatic'];
 
 async function until(condition, what) {
@@ -75,15 +76,37 @@ async function whatEachVisitAsks(browser, url) {
   await expectSyncs(app, AUTOMATIC, 'opening again');
 
   // An entry of the history that Next did not write: it reloads the page to go back to it.
-  await page.evaluate(() => {
-    History.prototype.pushState.call(history, { other: 1 }, '', '/dashboard?x=1');
-    History.prototype.pushState.call(history, { __NA: true }, '', '/dashboard?x=2');
-    history.back();
-  });
-  await page.waitForFunction(() => performance.getEntriesByType('navigation')[0].type === 'reload' && location.search === '?x=1');
+  const goBackToForeignEntry = async (search) => {
+    await page.evaluate((url) => {
+      History.prototype.pushState.call(history, { other: 1 }, '', url);
+      History.prototype.pushState.call(history, { __NA: true }, '', '/dashboard?later');
+      history.back();
+    }, `/dashboard${search}`);
+    await page.waitForFunction((expected) => performance.getEntriesByType('navigation')[0].type === 'reload' && location.search === expected, search);
+  };
+  await goBackToForeignEntry('?x=1');
   await expectSyncs(app, AUTOMATIC, 'reloaded by Next');
   await page.reload();
   await expectSyncs(app, RELOAD, 'reloading after that');
+
+  // The same with the storage full, which can still be read and deleted.
+  await page.evaluate(() => {
+    for (let size = 2 ** 24; size >= 1; size = Math.floor(size / 2)) {
+      try {
+        for (let n = 0; ; n++) sessionStorage.setItem(`full-${size}-${n}`, 'x'.repeat(size));
+      } catch { /* A smaller one may fit. */ }
+    }
+  });
+  await goBackToForeignEntry('?x=3');
+  await expectSyncs(app, AUTOMATIC, 'reloaded by Next with the storage full');
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await expectSyncs(app, AUTOMATIC, 'reloading without knowing who does it');
+  await page.reload();
+  await expectSyncs(app, RELOAD, 'reloading when there is room again');
+
+  await page.evaluate(() => window.location.assign(window.location.href));
+  await expectSyncs(app, AUTOMATIC, 'the code opens the same address');
 
   // The browser kept the page and brings it back, more than 5 minutes later.
   const comeBack = (minutes) => page.evaluate((ms) => {
@@ -96,6 +119,62 @@ async function whatEachVisitAsks(browser, url) {
   await expectSyncs(app, [], 'coming back soon');
   await comeBack(2);
   await expectSyncs(app, AUTOMATIC, 'coming back later');
+  await page.context().close();
+}
+
+/** The user signs in, and may leave before the private area is ready. */
+async function signingIn(browser, url) {
+  const app = await newPage(browser, url);
+  const { page } = app;
+  const signIn = async () => {
+    const isOut = (route) => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, status: 401, json: {} });
+    await page.route('**/api/v1/auth/me', isOut);
+    await page.goto(`${url}/dashboard`);
+    await page.waitForURL('**/login');
+    await page.unroute('**/api/v1/auth/me', isOut);
+    app.asked.length = 0;
+    await page.getByLabel(/correo/i).fill('ana@example.com');
+    await page.getByLabel('Contraseña', { exact: true }).fill('a long password');
+    return () => page.getByRole('button', { name: /iniciar sesión|entrar/i }).click();
+  };
+  const show = (minutes) => page.evaluate((ms) => {
+    const now = Date.now();
+    Date.now = () => now + ms;
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, minutes * 60_000);
+  const hide = () => page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
+  let answerLogin = null;
+  await page.route('**/api/v1/auth/login', async (route) => {
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*, authorization, content-type' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ headers });
+    await answerLogin;
+    return route.fulfill({ headers, json: { access_token: `token-${Date.now()}`, token_type: 'bearer', user: { id: 'u', name: 'Ana', email: 'ana@example.com', currency: 'EUR' } } });
+  });
+
+  let submit = await signIn();
+  await submit();
+  await expectSyncs(app, LOGIN, 'signing in');
+
+  for (const [minutes, expected] of [[0, LOGIN], [60, AUTOMATIC]]) {
+    submit = await signIn();
+    await hide();
+    await submit();
+    await page.waitForURL('**/dashboard');
+    await expectSyncs(app, [], 'signing in and leaving');
+    await show(minutes);
+    await expectSyncs(app, expected, `coming back ${minutes} minutes after signing in`);
+  }
+
+  // The phone was locked before the answer arrived.
+  submit = await signIn();
+  let arrive;
+  answerLogin = new Promise((resolve) => (arrive = resolve));
+  await submit();
+  await show(60);
+  arrive();
+  await page.waitForURL('**/dashboard');
+  await expectSyncs(app, AUTOMATIC, 'an answer that arrives an hour later');
   await page.context().close();
 }
 
@@ -155,16 +234,20 @@ async function whatIsOnScreenMeanwhile(browser, url) {
   await page.context().close();
 }
 
-/** A finger that goes down by `dy`. Made by hand: no driver can touch in every browser. */
-function drag(page, { on = 'h1', dx = 0, dy = 120, fingers = 1 } = {}) {
-  return page.evaluate(([selector, x, y, count]) => {
+/**
+ * A finger that goes down by `dy`, through the points of `via`. Made by hand: no driver can
+ * touch in every browser.
+ */
+function drag(page, { on = 'h1', dx = 0, dy = 120, via = [], fingers = 1 } = {}) {
+  return page.evaluate(([selector, x, y, points, count]) => {
     const target = document.querySelector(selector);
-    const touch = (type, name, points) =>
-      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { [name]: points }));
+    const touch = (type, name, touches) =>
+      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { [name]: touches }));
     const start = { clientX: 150, clientY: 200 };
     for (let finger = 1; finger <= count; finger++) touch('touchstart', 'touches', Array(finger).fill(start));
+    for (const [right, down] of points) touch('touchmove', 'touches', [{ clientX: 150 + right, clientY: 200 + down }]);
     touch('touchend', 'changedTouches', [{ clientX: 150 + x, clientY: 200 + y }]);
-  }, [on, dx, dy, fingers]);
+  }, [on, dx, dy, via, fingers]);
 }
 
 async function pullingDown(browser, url) {
@@ -179,7 +262,7 @@ async function pullingDown(browser, url) {
   await page.goto(`${url}/budgets?installed`);
   await page.getByRole('button', { name: 'Nuevo presupuesto' }).waitFor();
   await expectSyncs(app, AUTOMATIC, 'opening the installed app');
-  await drag(page);
+  await drag(page, { via: [[2, 30], [4, 90]] });
   await expectSyncs(app, RELOAD, 'pulling');
   await drag(page, { on: 'header:not(.movil\\:hidden) p' });
   await expectSyncs(app, RELOAD, 'pulling from the header');
@@ -191,6 +274,7 @@ async function pullingDown(browser, url) {
   await drag(page, { dy: 60 });
   await drag(page, { dy: -120 });
   await drag(page, { dx: 90 });
+  await drag(page, { dx: 8, dy: 80, via: [[190, 0]] });
   await drag(page, { fingers: 2 });
   await expectSyncs(app, [], 'other gestures');
 
@@ -208,11 +292,15 @@ async function pullingDown(browser, url) {
     list.id = 'own-scroll';
     list.style.cssText = 'height: 50px; overflow-y: auto';
     list.append(Object.assign(document.createElement('p'), { style: 'height: 500px' }));
+    const chart = document.querySelector('main').appendChild(document.createElement('div'));
+    chart.className = 'recharts-wrapper';
+    chart.append(document.createElement('svg'));
   });
   await drag(page, { on: '#own-scroll p' });
+  await drag(page, { on: '.recharts-wrapper svg' });
   await page.getByRole('button', { name: 'Nuevo presupuesto' }).click();
   await drag(page, { on: 'dialog h2' });
-  await expectSyncs(app, [], 'away from the top, in a list and in a dialog');
+  await expectSyncs(app, [], 'away from the top, in a list, in a chart and in a dialog');
   await page.context().close();
 }
 
@@ -222,7 +310,7 @@ try {
   const results = await Promise.allSettled(names.map(async (name) => {
     const browser = await playwright[name].launch();
     try {
-      await Promise.all([whatEachVisitAsks, whatIsOnScreenMeanwhile, pullingDown].map((test) => test(browser, app.url)));
+      await Promise.all([whatEachVisitAsks, signingIn, whatIsOnScreenMeanwhile, pullingDown].map((test) => test(browser, app.url)));
     } finally {
       await browser.close();
     }

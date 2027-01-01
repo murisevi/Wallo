@@ -13,6 +13,7 @@ import { rotateSession, startSession } from '@/lib/session';
 import { installBrowser, type Tab } from './browser';
 
 const DAY_MS = 24 * 60 * 60_000;
+const OPENED = { type: 'navigate', unloadEventStart: 0 };
 const RELOADED = { type: 'reload', unloadEventStart: 12.5 };
 
 let client: QueryClient;
@@ -42,10 +43,22 @@ function goBackTo(state: unknown): void {
   tab.window.dispatchEvent(Object.assign(new Event('popstate'), { state }));
 }
 
+/** Reading and deleting still work. Returns how to make room again. */
+function fillStorage(): () => void {
+  const write = sessionStorage.setItem;
+  sessionStorage.setItem = () => {
+    throw new DOMException('full', 'QuotaExceededError');
+  };
+  return () => {
+    sessionStorage.setItem = write;
+  };
+}
+
 beforeEach(() => {
   tab = installBrowser();
   client = createQueryClient();
   startSession(client, 'token-ana');
+  load(OPENED);
 });
 
 afterEach(() => {
@@ -98,7 +111,6 @@ describe('whether the user has just reloaded the page', () => {
   });
 
   it('is not the reload that Next does to go back to an entry that is not its own', () => {
-    load({ type: 'navigate', unloadEventStart: 0 });
     goBackTo({ other: 1 });
     load();
     assert.equal(hasJustReloaded(), false);
@@ -111,6 +123,26 @@ describe('whether the user has just reloaded the page', () => {
     load();
     goBackTo(null);
     goBackTo({ __NA: true });
+    load();
+    assert.equal(hasJustReloaded(), true);
+  });
+
+  it('is not that one either if the storage fills up after opening the page', () => {
+    fillStorage();
+    goBackTo({ other: 1 });
+    load();
+    assert.equal(hasJustReloaded(), false);
+  });
+
+  it('is not known until there has been room to note it', () => {
+    tab.session.clear();
+    const makeRoom = fillStorage();
+    load(OPENED);
+    load();
+    assert.equal(hasJustReloaded(), false);
+    makeRoom();
+    load();
+    assert.equal(hasJustReloaded(), false);
     load();
     assert.equal(hasJustReloaded(), true);
   });
@@ -147,7 +179,7 @@ describe('the first sync after reloading', () => {
   it('is a login if the session had ended', () => {
     load();
     startSession(client, 'token-ana-2');
-    markLoginSyncPending();
+    markLoginSyncPending(Date.now());
     assert.deepEqual(takeBoth(), ['login', 'login']);
   });
 

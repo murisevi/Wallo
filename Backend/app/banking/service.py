@@ -12,7 +12,7 @@ import secrets
 import unicodedata
 import uuid
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
@@ -90,6 +90,10 @@ _SANDBOX_ASPSP_MAP: dict[tuple[str, str], tuple[str, str]] = {
 
 # Accounts downloaded from the banks at the same time.
 MAX_PARALLEL_DOWNLOADS = 4
+
+# How far back the attempts count for the limit of the day (sync.py). Slightly over a
+# day: the requests go out a little after the sync starts.
+LIMIT_WINDOW = timedelta(hours=24, minutes=10)
 
 # A sync asks only for recent transactions if all of them were downloaded less than
 # FULL_SYNC_EVERY ago. Recent means from SYNC_OVERLAP before that download, not before
@@ -329,6 +333,86 @@ def _worst_error(errors: Sequence[Exception]) -> SyncError | None:
     if any(isinstance(error, EnableBankingRateLimitError) for error in errors):
         return "rate_limited"
     return "failed"
+
+
+def limit_reached(attempts: Iterable[BankSyncAttempt]) -> BankSyncAttempt | None:
+    """The last time that the bank said that it accepts no more requests.
+
+    Or None if something has worked since then. Another failure does not mean that it
+    accepts them again. Nor does an answer to what was asked before reaching the limit,
+    however late it arrives.
+    """
+    ended = sorted(
+        (attempt for attempt in attempts if attempt.finished_at),
+        key=lambda attempt: as_aware(attempt.started_at),
+    )
+    limited = None
+    for attempt in ended:
+        if attempt.error == "rate_limited":
+            limited = attempt
+        elif attempt.error is None:
+            limited = None
+    return limited
+
+
+async def _carry_attempts(
+    db: AsyncSession, previous: Collection[uuid.UUID], connection_id: uuid.UUID
+) -> None:
+    """Make the new connection of some accounts remember what they have already spent.
+
+    The bank counts by account, whatever consent is used. ``previous`` are the
+    connections that they come from, which may keep other accounts and their own
+    attempts. The copies never say that something was downloaded: that was of other
+    accounts too, or not of all of these.
+    """
+    by_connection: dict[uuid.UUID, list[BankSyncAttempt]] = {}
+    for attempt in await db.scalars(
+        select(BankSyncAttempt)
+        .where(
+            BankSyncAttempt.connection_id.in_({*previous, connection_id}),
+            BankSyncAttempt.started_at > datetime.now(timezone.utc) - LIMIT_WINDOW,
+        )
+        .order_by(BankSyncAttempt.started_at.desc())
+        .execution_options(populate_existing=True)
+    ):
+        by_connection.setdefault(attempt.connection_id, []).append(attempt)
+    own = by_connection.pop(connection_id, [])
+    copies: list[BankSyncAttempt] = []
+
+    # The break that the bank asked for goes on too.
+    breaks = [each for each in map(limit_reached, by_connection.values()) if each]
+    if breaks:
+        last = max(breaks, key=lambda each: as_aware(each.started_at))
+        copies.append(
+            BankSyncAttempt(
+                is_attended=last.is_attended,
+                started_at=last.started_at,
+                finished_at=last.finished_at,
+                error=last.error,
+            )
+        )
+
+    # An account has spent what its connection had. Together they have not spent the
+    # sum, but the most that any of them had at each moment: two syncs at the same
+    # time, or a copy of the same one, count once.
+    spent = [as_aware(each.started_at) for each in own + copies if not each.is_attended]
+    moments = sorted(
+        (
+            (as_aware(attempt.started_at), position)
+            for attempts in by_connection.values()
+            for position, attempt in enumerate(
+                (each for each in attempts if not each.is_attended), start=1
+            )
+        ),
+        reverse=True,
+    )
+    for started_at, position in moments:
+        if sum(other >= started_at for other in spent) < position:
+            spent.append(started_at)
+            copies.append(BankSyncAttempt(is_attended=False, started_at=started_at))
+    for copy in copies:
+        copy.connection_id = connection_id
+    db.add_all(copies)
 
 
 def _account_key(account: BankAccount) -> _AccountKey:
@@ -1114,16 +1198,16 @@ class BankingService:
                 psu_ip=psu_ip,
                 psu_user_agent=psu_user_agent,
             )
-            if active_id in errors:
-                self._db.add(
-                    BankSyncAttempt(
-                        connection_id=active_id,
-                        is_attended=True,
-                        started_at=started_at,
-                        finished_at=datetime.now(timezone.utc),
-                        error=errors[active_id],
-                    )
+            has_result = active_id in errors  # Not if it changed again meanwhile
+            self._db.add(
+                BankSyncAttempt(
+                    connection_id=active_id,
+                    is_attended=True,
+                    started_at=started_at,
+                    finished_at=datetime.now(timezone.utc) if has_result else None,
+                    error=errors.get(active_id),
                 )
+            )
             await self._db.commit()
             merchant_profiles.wake()
         response = [BankAccountResponse.model_validate(a) for a in accounts]
@@ -1361,6 +1445,7 @@ class BankingService:
         closures: list[uuid.UUID] = []
         previous.discard(connection.id)
         if previous:
+            await _carry_attempts(self._db, previous, connection.id)
             superseded = list(
                 (
                     await self._db.scalars(
@@ -1484,7 +1569,8 @@ class BankingService:
         """Refresh balances AND transactions for all active accounts.
 
         ``connection_ids`` limits it to some of the connections. Returns what went
-        wrong with each one, or None if nothing did.
+        wrong with each one, or None if everything was downloaded and stored. The ones
+        whose answer was discarded are not there: nothing is known about them.
 
         Pass ``psu_ip`` and ``psu_user_agent`` when the sync is triggered
         explicitly by the user — Enable Banking lifts the 4/day background
@@ -1527,7 +1613,8 @@ class BankingService:
         The downloads run at the same time. What is slow is the bank, so no database
         transaction is left open meanwhile: anything pending is committed first.
         Before writing, ``_lock_unchanged`` checks that each account is still the one
-        that was asked for, so what arrives late is discarded (T3.5).
+        that was asked for, so what arrives late is discarded (T3.5). See ``sync_all``
+        for what it returns.
         """
         from app.recurring_charges.service import detect_and_upsert
         from app.refunds.service import match_refunds
@@ -1647,8 +1734,28 @@ class BankingService:
             if account.id not in unchanged:
                 continue
             found.setdefault(account.connection_id, []).extend(data.errors)
-        errors = {id_: _worst_error(list_) for id_, list_ in found.items()}
-        ended = [id_ for id_, error in errors.items() if error == "session_expired"]
+        # The user may have renewed the consent meanwhile. If the connection is the same
+        # and not all of its accounts are in this answer, it is not up to date.
+        missing = (
+            await self._db.execute(
+                select(BankAccount.connection_id, BankAccount.id).where(
+                    BankAccount.connection_id.in_(list(found)),
+                    BankAccount.id.not_in(list(unchanged)),
+                )
+            )
+        ).all()
+        incomplete = {connection_id for connection_id, _ in missing}
+        renewed = {connection_id for connection_id, id_ in missing if id_ in asked_for}
+        errors = {
+            id_: _worst_error(list_)
+            for id_, list_ in found.items()
+            if list_ or id_ not in incomplete
+        }
+        ended = [
+            id_
+            for id_, error in errors.items()
+            if error == "session_expired" and id_ not in renewed
+        ]
         if ended:
             await self._db.execute(
                 update(BankConnection)

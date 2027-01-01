@@ -11,6 +11,7 @@ import {
   markExternalSessionChange,
   markLoginSyncPending,
   retryInitialSync,
+  startedAt,
   takeInitialSyncMode,
 } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
@@ -28,9 +29,9 @@ beforeEach(() => {
 
 afterEach(() => client.clear());
 
-function signIn(token = 'token-ana'): void {
+function signIn(token = 'token-ana', at = Date.now()): void {
   startSession(client, token);
-  markLoginSyncPending();
+  markLoginSyncPending(at);
 }
 
 const takeBoth = () => [takeInitialSyncMode('banking'), takeInitialSyncMode('investments')];
@@ -39,6 +40,30 @@ describe('the first sync of a session', () => {
   it('knows that the user has just signed in, for each source', () => {
     signIn();
     assert.deepEqual(takeBoth(), ['login', 'login']);
+  });
+
+  for (const [name, age, mode] of [
+    ['a minute ago', 60_000, 'login'],
+    ['more than a minute ago', 60_001, 'automatic'],
+    ['an hour ago', 3_600_000, 'automatic'],
+    ['later than now', -1, 'automatic'],
+    ['nobody knows when', NaN, 'automatic'],
+  ] as const) {
+    it(`is ${mode === 'login' ? 'a login' : 'an ordinary one'} if they signed in ${name}`, () => {
+      mock.method(Date, 'now', () => 1_800_000_000_000);
+      signIn('token-ana', Date.now() - age);
+      assert.deepEqual(takeBoth(), [mode, mode]);
+      mock.restoreAll();
+    });
+  }
+
+  it('says when they did it, not when it starts', () => {
+    const at = Date.now() - 50_000;
+    signIn('token-ana', at);
+    assert.equal(startedAt('login'), at);
+    assert.equal(startedAt('reload'), performance.timeOrigin);
+    endSession(client);
+    assert.ok(Number.isNaN(startedAt('login')));
   });
 
   it('starts once, although React mounts everything twice in development', () => {
