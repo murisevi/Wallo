@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import io
+import json
 import os
 import shutil
 import signal
@@ -27,6 +28,7 @@ SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 PRIVATE = "Secreto, inventado"
 HEADERS = ["Fecha operación", "Fecha valor", "Concepto", "Importe", "Saldo"]
 VALUES = ["05/02/2034", "06/02/2034", PRIVATE, "-5,10", "15,80"]
+MEASURED = ["--ocultas", "one", "--cierre=15.80"]
 
 
 def sheet(*rows):
@@ -80,14 +82,18 @@ cp statement.xls statement.fods
         path.write_text("#!/bin/sh\nset -eu\n" + body)
         path.chmod(0o700)
 
-    def start(self, digest=None, action="preview", options=("--limit", "3"), path=None):
+    def start(
+        self, digest=None, action="preview", options=(), path=None, measured=MEASURED
+    ):
         digest = digest or hashlib.sha256(self.source.read_bytes()).hexdigest()
+        data = self.root / "data"
+        data.write_text("\n".join([digest, *measured]) + "\n")
         return subprocess.Popen(
             [
                 SCRIPT,
                 "xls-test",
                 self.source,
-                digest,
+                data,
                 self.output,
                 action,
                 *options,
@@ -135,22 +141,12 @@ cp statement.xls statement.fods
             timeout=30,
         )
         self.assertEqual(self.check_exit(self.start(), 0), "created 1\n")
-        data = (self.root / "received").read_text()
+        data = (self.root / "received").read_text().split("\n", 1)[1]
         self.assertEqual(list(csv.reader(io.StringIO(data))), [HEADERS, VALUES])
         parsed = read_statement(
             io.StringIO(data), currency="EUR", expected_rows=1, closing=Decimal("15.80")
         )
         self.assertEqual(parsed.opening, Decimal("20.90"))
-        args = (self.root / "args").read_text().splitlines()
-        self.assertEqual(
-            args[-4:],
-            [
-                "--sha256",
-                hashlib.sha256(self.source.read_bytes()).hexdigest(),
-                "--limit",
-                "3",
-            ],
-        )
         self.assertEqual(self.output.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.output.read_text(), PRIVATE)
 
@@ -162,7 +158,7 @@ cp statement.xls statement.fods
         )
         self.source.write_text(xml)
         self.check_exit(self.start(), 0)
-        data = (self.root / "received").read_text()
+        data = (self.root / "received").read_text().split("\n", 1)[1]
         with self.assertRaises(StatementError):
             read_statement(
                 io.StringIO(data),
@@ -184,6 +180,42 @@ cp statement.xls statement.fods
 
     def test_hash_cannot_be_given_twice_even_abbreviated(self):
         for option in ("--sha256", "--sha256=" + "a" * 64, "--sha", "--s=a"):
+            self.check_exit(self.start(measured=(option,)))
+            self.assertFalse((self.root / "profile").exists())
+
+    def test_what_was_measured_only_goes_by_stdin(self):
+        code = "--codigo=" + "a" * 64
+        for action, options in (
+            ("preview", ["--revisados=2"]),
+            ("apply", [code, "--revisados=2"]),
+            ("undo", []),
+            ("status", []),
+        ):
+            self.program(
+                "docker",
+                """cat >received
+printf '%s\\n' "$@" >args
+env >environment
+tr '\\0' '\\n' </proc/$PPID/cmdline >parent
+echo '{"counts":{},"html":""}'
+""",
+            )
+            self.check_exit(self.start(action=action, options=options), 0)
+            self.output.unlink()
+            self.assertEqual(
+                (self.root / "args").read_text().split(),
+                "exec -i xls-test python -m app.banking.recovery".split() + [action],
+            )
+            header, *_ = (self.root / "received").read_text().splitlines()
+            digest = hashlib.sha256(self.source.read_bytes()).hexdigest()
+            self.assertEqual(
+                json.loads(header), [f"--sha256={digest}", *MEASURED, *options]
+            )
+            for name in ("environment", "parent"):
+                self.assertNotIn("15.80", (self.root / name).read_text())
+
+    def test_nothing_else_is_accepted_in_the_command_line(self):
+        for option in ("--cierre=15.80", "--revisados", "--codigo=a", "x"):
             self.check_exit(self.start(options=(option,)))
             self.assertFalse((self.root / "profile").exists())
 
@@ -541,5 +573,5 @@ cp ../statement.xls ../statement.fods
                 process.send_signal(sig)
                 self.check_exit(process, 130)
             ready.unlink()
-            fakes = {self.root / "profile", self.root / "network"}
+            fakes = {self.root / name for name in ("profile", "network", "data")}
             self.assertEqual(set(self.root.iterdir()), before | fakes)

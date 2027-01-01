@@ -1,7 +1,11 @@
 #!/bin/bash
-# santander.sh CONTAINER XLS SHA256 NEW_HTML {preview|apply|undo|status} [recovery options...]
-# recovery reads five UTF-8 CSV columns on stdin. Its only stdout is one JSON
-# object with html, counts, state and (for an approved preview) code. Never echo logs.
+# santander.sh CONTAINER XLS DATA NEW_HTML {preview|apply|undo|status} [--codigo=C] [--revisados=N]
+# DATA is the private file of the measurement: the SHA256 of the XLS in the first line
+# and then one recovery option per line. It has the closing balance, so none of it may
+# be in a command line or in the environment: Docker keeps the ones of docker exec in
+# its events. recovery gets it on stdin, as a JSON list in the first line. After it, the
+# five UTF-8 CSV columns. Its only stdout is one JSON object with html, counts, state
+# and (for an approved preview) code. Never echo logs.
 # If it stops on purpose, after rolling back, it still exits with 0 and adds one
 # of the STOPPED codes: the private html then says which rows and why.
 # apply and undo must only answer once they have committed or rolled back.
@@ -299,22 +303,27 @@ NOTHING = "" if sys.argv[5:6] == ["status"] else " No se ha guardado nada."
 
 def main():
     global may_have_saved
-    container, source, digest, output, action, *options = sys.argv[1:]
+    container, source, measured, output, action, *options = sys.argv[1:]
     destination = Path(output)
+    digest, *measured = Path(measured).read_text(encoding="utf-8").splitlines()
     if (action not in ("preview", "apply", "undo", "status")
             or not re.fullmatch("[0-9a-f]{64}", digest)
             or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_.-]*", container)
-            or any("--sha256".startswith(arg.split("=")[0]) for arg in options)
+            or any("--sha256".startswith(arg.split("=")[0]) for arg in measured)
+            # Nothing else: whatever is here can be seen by every user of the server.
+            or not all(re.fullmatch("--codigo=[0-9a-f]{64}|--revisados=[0-9]{1,4}", arg)
+                       for arg in options)
             or os.path.lexists(destination)):
         raise ValueError
-    data = convert(Path(source), digest)
+    header = json.dumps([f"--sha256={digest}", *measured, *options]).encode() + b"\n"
+    data = header + convert(Path(source), digest)
     with reserve(destination) as private:
         # Killing docker exec does not stop what already runs in the container.
         # Before launching it: a signal can arrive as soon as it runs.
         may_have_saved = action in ("apply", "undo")
         try:
             response = run(["docker", "exec", "-i", container, "python", "-m",
-                            "app.banking.recovery", action, "--sha256", digest, *options],
+                            "app.banking.recovery", action],
                            data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         except NotStarted:
             may_have_saved = False

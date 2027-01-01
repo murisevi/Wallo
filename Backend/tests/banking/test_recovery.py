@@ -813,23 +813,36 @@ async def test_if_it_takes_too_long_it_gives_up(
 # ── Command ───────────────────────────────────────────────────────────────────
 
 
-def test_arguments() -> None:
+def test_options() -> None:
     given = arguments(MEASURED_EXAMPLE)
-    options = recovery.parse_arguments(["preview", *given])
+    options = recovery.parse_options("preview", given)
     assert recovery.read_measurement(options) == MEASURED_EXAMPLE
     code = f"--codigo={'a' * 64}"
-    assert recovery.parse_arguments(["apply", *given, code]).codigo == "a" * 64
-    for wrong in (
-        ["preview", *given[1:]],
-        ["preview", *given, code],
-        ["apply", *given],
-        ["preview", *given, "--medido=2026-12-31T15:41:00"],  # Without its time zone
-        ["preview", *given, "--cierre=x"],
-        ["preview", *given, "--cod=" + "a" * 64],
-        ["other", *given],
-    ):
-        with pytest.raises(SystemExit):
-            recovery.parse_arguments(wrong)
+    assert recovery.parse_options("apply", [*given, code]).codigo == "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("action", "start", "more"),
+    [
+        ("preview", 1, []),
+        ("preview", 0, [f"--codigo={'a' * 64}"]),
+        ("apply", 0, []),
+        ("preview", 0, ["--medido=2026-12-31T15:41:00"]),  # Without its time zone
+        ("preview", 0, ["--cierre=1.264x"]),
+        ("preview", 0, ["--cod=" + "a" * 64]),
+        ("preview", 0, ["--help"]),
+    ],
+)
+def test_a_wrong_option_is_never_repeated(
+    capfd: pytest.CaptureFixture[str],
+    action: recovery.Action,
+    start: int,
+    more: list[str],
+) -> None:
+    given = arguments(MEASURED_EXAMPLE)[start:]
+    with pytest.raises(ValueError, match=r"^$"):
+        recovery.parse_options(action, [*given, *more])
+    assert capfd.readouterr() == ("", "")
 
 
 MEASURED_EXAMPLE = Measurement(
@@ -850,18 +863,24 @@ MEASURED_EXAMPLE = Measurement(
 )
 
 
-def test_an_error_does_not_say_what_it_had() -> None:
-    private = "Secreto inventado"
-    command = [sys.executable, "-m", "app.banking.recovery", "preview"]
-    done = subprocess.run(  # noqa: S603
-        [*command, *arguments(MEASURED_EXAMPLE)],
-        input=private.encode() + b"\xff",
+@pytest.mark.parametrize(
+    ("given", "error"),
+    [
+        (b"Secreto inventado\xff", "UnicodeDecodeError"),
+        (b"Secreto inventado", "JSONDecodeError"),
+        (b'["--cierre=Secreto inventado"]\n', "ValueError"),
+    ],
+)
+def test_an_error_does_not_say_what_it_had(given: bytes, error: str) -> None:
+    done = subprocess.run(
+        [sys.executable, "-m", "app.banking.recovery", "preview"],
+        input=given,
         capture_output=True,
         cwd=Path(__file__).parents[2],
         timeout=60,
     )
     assert done.returncode == 1 and done.stdout == b""
-    assert done.stderr == b"Failed: UnicodeDecodeError\n"
+    assert done.stderr == f"Failed: {error}\n".encode()
 
 
 async def test_the_script_knows_every_reason_and_state(world: World) -> None:

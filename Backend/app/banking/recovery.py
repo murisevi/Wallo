@@ -1,13 +1,16 @@
 """Bring a Santander statement into Wallo, after looking at it, and take it back.
 
-Only through tools/extracto/santander.sh, which converts the file and sends its five
-columns as CSV:
+Only through tools/extracto/santander.sh, which converts the file:
 
-    python -m app.banking.recovery {preview|apply|undo|status} --sha256 HASH [options]
+    python -m app.banking.recovery {preview|apply|undo|status}
+
+It reads the options of ``parse_options`` from the first line of the standard input, as
+a JSON list, and then the five columns of the file as CSV. Never as arguments: one of
+them is the balance, and Docker remembers the command lines that it runs.
 
 ``preview`` does the same as ``apply`` in a transaction that is always rolled back, so
-what is saved is what was looked at. Everything measured beforehand comes as an
-argument, and if Wallo does not have that any more, it stops.
+what is saved is what was looked at. Everything measured beforehand comes in an option,
+and if Wallo does not have that any more, it stops.
 
 The only output is a JSON object, written once the transaction has ended. What the bank
 sent is only in its ``html``: nothing else, not even an error, may have any of it.
@@ -33,7 +36,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NoReturn, get_args
 
 from sqlalchemy import Row as Record
 from sqlalchemy import delete, func, or_, select, text, update
@@ -895,14 +898,17 @@ def _hash(value: str) -> str:
     return value
 
 
-def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        prog="python -m app.banking.recovery",
-        description="Trae a Wallo un extracto de Santander, después de mirarlo. Se "
-        "lanza con tools/extracto/santander.sh.",
-        allow_abbrev=False,
-    )
-    parser.add_argument("action", choices=("preview", "apply", "undo", "status"))
+class _PrivateParser(argparse.ArgumentParser):
+    """The usual one writes the value that is wrong."""
+
+    def error(self, message: str) -> NoReturn:
+        del message
+        raise ValueError
+
+
+def parse_options(action: Action, given: Sequence[str]) -> argparse.Namespace:
+    """Raises ValueError, without saying what was wrong: it could be the balance."""
+    parser = _PrivateParser(add_help=False, allow_abbrev=False)
     for name, kind, what in (
         ("--sha256", _hash, "huella del archivo"),
         ("--usuario", uuid.UUID, "identificador del usuario"),
@@ -924,9 +930,9 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
     )
     parser.add_argument("--codigo", type=_hash, help="el de la vista previa, con apply")
     parser.add_argument("--revisados", type=int, default=0, help="altas ya revisadas")
-    options = parser.parse_args(arguments)
-    if (options.action == "apply") != (options.codigo is not None):
-        parser.error("--codigo va con apply, y solo con apply")
+    options = parser.parse_args(given)
+    if (action == "apply") != (options.codigo is not None):
+        raise ValueError
     return options
 
 
@@ -949,14 +955,14 @@ def read_measurement(options: argparse.Namespace) -> Measurement:
     )
 
 
-async def _main(options: argparse.Namespace, source: str) -> str:
+async def _main(action: Action, options: argparse.Namespace, source: str) -> str:
     from redis.asyncio import Redis
 
     redis = Redis.from_url(settings.redis_url, socket_connect_timeout=1)
     try:
         answer = await run(
             AsyncSessionLocal,
-            options.action,
+            action,
             read_measurement(options),
             source,
             code=options.codigo,
@@ -970,12 +976,19 @@ async def _main(options: argparse.Namespace, source: str) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.banking.recovery",
+        description="Trae a Wallo un extracto de Santander, después de mirarlo. Se "
+        "lanza con tools/extracto/santander.sh, que le pasa lo demás por su entrada.",
+    )
+    parser.add_argument("action", choices=get_args(Action))
+    action: Action = parser.parse_args().action
     # Whatever a log or a traceback says could have data of the bank.
     logging.disable(logging.CRITICAL)
     try:
-        options = parse_arguments()
-        source = sys.stdin.buffer.read().decode("utf-8")
-        answer = asyncio.run(_main(options, source))
+        header, _, source = sys.stdin.buffer.read().decode("utf-8").partition("\n")
+        options = parse_options(action, json.loads(header))
+        answer = asyncio.run(_main(action, options, source))
     except Exception as error:
         print(f"Failed: {type(error).__name__}", file=sys.stderr)
         return 1
