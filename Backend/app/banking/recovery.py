@@ -39,6 +39,7 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from itertools import batched
 from pathlib import Path
 from typing import Any, Literal, NoReturn, get_args
 
@@ -627,20 +628,30 @@ def _own_transfers(
 Questions = Mapping[uuid.UUID, tuple[str, Question | None]]
 
 
-def _ask_about(
-    before: Questions, after: Questions, ids: Collection[uuid.UUID]
+async def _ask_about(
+    db: AsyncSession, m: Measurement, before: Questions, ids: Collection[uuid.UUID]
 ) -> tuple[list[str], int]:
     """The names that Claude can receive because of this, as they would be sent.
 
-    Those of the movements of the statement, and those of others that start to need it,
-    like one that stops being a transfer. Also how many shops of the statement cannot be
-    asked about.
+    Only one movement of each shop is looked at, and if its name cannot leave, nothing
+    is asked. So, as soon as one of them starts or stops counting, any other can be the
+    chosen one, also of another user: then the list has the name that this one knows.
+    Also returns how many shops of the statement cannot be asked about.
     """
-    found = {
-        (question.name, key)
-        for id_, (key, question) in after.items()
-        if question and (id_ in ids or before.get(id_) != (key, question))
+    after = await find_questions(db, Transaction.user_id == m.user_id)
+    changed = {
+        key
+        for questions, others in ((before, after), (after, before))
+        for id_, (key, question) in questions.items()
+        if others.get(id_) != (key, question)
     }
+    found = {(q.name, key) for key, q in after.values() if q and key in changed}
+    names = {name for name, _ in found}
+    for batch in batched(sorted(changed), 500):
+        theirs = await find_questions(
+            db, Transaction.user_id != m.user_id, Transaction.merchant_key.in_(batch)
+        )
+        found |= {(key, key) for key, q in theirs.values() if q and q.name not in names}
     keys = {key for id_, (key, _) in after.items() if id_ in ids}
     return [name for name, _ in sorted(found)], len(keys - {key for _, key in found})
 
@@ -703,7 +714,7 @@ async def _recover(
 
     before = await _snapshot(db, m.user_id)
     figures = await _figures(db, scope.user)
-    questions = await find_questions(db, m.user_id)
+    questions = await find_questions(db, Transaction.user_id == m.user_id)
     ids = await _bring(db, scope, m, recovery)
     await _categorise(db, m, ids)
     await match_transfers(db, m.user_id)
@@ -761,9 +772,7 @@ async def _recover(
     recovery.refunds_removed = before.refunds - after.refunds
     recovery.in_transfer = in_transfer
     recovery.own = _own_transfers(scope, m, rows, in_transfer)
-    recovery.shops, recovery.unsendable = _ask_about(
-        questions, await find_questions(db, m.user_id), ids
-    )
+    recovery.shops, recovery.unsendable = await _ask_about(db, m, questions, ids)
     recovery.gaps = len(gaps)
     recovery.gaps_without_shop = Counter(
         party.type

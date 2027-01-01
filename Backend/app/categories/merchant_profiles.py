@@ -135,9 +135,9 @@ def question_about(
 
 
 async def find_questions(
-    db: AsyncSession, user_id: uuid.UUID
+    db: AsyncSession, *whose: ColumnElement[bool]
 ) -> dict[uuid.UUID, tuple[str, Question | None]]:
-    """Every movement of the user that can be asked about, now or in another try.
+    """Every one of these movements that can be asked about, now or in another try.
 
     With the key of its shop, and None if its name cannot leave. ``find_shops`` looks at
     the last movement of each shop and at those that are due, but both things change on
@@ -150,7 +150,7 @@ async def find_questions(
             .join(BankAccount, BankAccount.id == Transaction.account_id)
             .outerjoin(Merchant, _ITS_PROFILE)
             .where(
-                Transaction.user_id == user_id,
+                *whose,
                 needs_a_profile(),
                 or_(Merchant.key.is_(None), Merchant.status == "pending"),
             )
