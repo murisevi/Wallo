@@ -1,0 +1,200 @@
+"""What a bank has served still counts after renewing its consent. It is simulated."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+
+from app.banking import sync
+from app.banking.exceptions import EnableBankingAPIError
+from app.banking.models import BankAccount, BankConnection, BankSyncAttempt
+from app.banking.service import BankingService
+from app.banking.sync import Trigger, sync_user
+from tests.banking.support import (
+    JTI,
+    Sessions,
+    add_connection,
+    add_user,
+    bank_session,
+    make_bank,
+)
+
+PSU = {"psu_ip": "203.0.113.7", "psu_user_agent": "browser"}
+
+
+class Wallo:
+    """A user, their simulated bank and a clock that the test moves."""
+
+    def __init__(self, sessions: Sessions, user_id: uuid.UUID) -> None:
+        self.sessions = sessions
+        self.user_id = user_id
+        self.bank = make_bank()
+        self.renewed_at = datetime.now(timezone.utc)  # What the service looks at
+        self.now = self.renewed_at
+
+    async def ask(self, trigger: Trigger, hours: float) -> bool:
+        """``hours`` are since the renewal, or until it if they are negative."""
+        self.now = self.renewed_at + timedelta(hours=hours)
+        async with self.sessions() as db:
+            return await sync_user(db, self.bank, self.user_id, trigger, **PSU)
+
+    async def renew(self, *uids: str, accounts: str = "BBVA") -> None:
+        """The bank gives a new session, with these accounts in this order."""
+        name = uuid.uuid4().hex
+        self.bank.create_session.return_value = bank_session(
+            name, *uids, same_accounts_as=accounts
+        )
+        async with self.sessions() as db:
+            service = BankingService(db, self.bank)
+            started = await service.initiate_connection(
+                self.user_id, "BBVA", "ES", session_jti=JTI
+            )
+            await service.complete_connection(
+                self.user_id, "code", state=started["state"], session_jti=JTI, **PSU
+            )
+
+    def asked_as_automatic(self) -> list[str]:
+        """The accounts asked for without saying that the user is there."""
+        calls = self.bank.get_account_balances.await_args_list
+        return [call.args[0] for call in calls if not call.kwargs["psu_ip"]]
+
+    async def connections(self) -> dict[uuid.UUID, Any]:
+        async with self.sessions() as db:
+            listed = await BankingService(db).get_connections(self.user_id)
+        return {connection.id: connection for connection in listed}
+
+
+@pytest.fixture
+async def wallo(committed: Sessions, monkeypatch: pytest.MonkeyPatch) -> Wallo:
+    async with committed() as db:
+        value = Wallo(committed, await add_user(db))
+    monkeypatch.setattr(sync, "_now", lambda: value.now)
+    return value
+
+
+async def test_renewing_does_not_give_another_four(wallo: Wallo) -> None:
+    async with wallo.sessions() as db:
+        await add_connection(db, wallo.user_id, "old", session_id="old")
+    visits = [await wallo.ask(Trigger.VISIT, hours) for hours in (-10, -8, -6, -4, -2)]
+    assert visits == [True, True, True, True, False]
+
+    await wallo.renew("new")
+
+    assert not await wallo.ask(Trigger.VISIT, 3)
+    assert wallo.asked_as_automatic() == ["old"] * 4
+    # A request of the user is not limited.
+    assert await wallo.ask(Trigger.RELOAD, 3)
+    # Until the first one is more than a day old, and only one each time.
+    assert not await wallo.ask(Trigger.VISIT, 14.1)
+    assert await wallo.ask(Trigger.VISIT, 14.2)
+    assert not await wallo.ask(Trigger.VISIT, 16.1)
+    assert await wallo.ask(Trigger.VISIT, 16.2)
+
+
+async def test_disconnecting_first_does_not_either(wallo: Wallo) -> None:
+    async with wallo.sessions() as db:
+        connection_id = await add_connection(db, wallo.user_id, "old")
+    for hours in (-10, -8, -6, -4):
+        assert await wallo.ask(Trigger.VISIT, hours)
+    async with wallo.sessions() as db:
+        await BankingService(db).disconnect_bank(wallo.user_id, connection_id)
+    await wallo.renew("new")
+    assert not await wallo.ask(Trigger.VISIT, 3)
+
+
+async def test_renewing_by_parts_counts_each_one_once(wallo: Wallo) -> None:
+    async with wallo.sessions() as db:
+        await add_connection(db, wallo.user_id, "one", "two", session_id="old")
+    for hours in (-9, -7, -5):
+        assert await wallo.ask(Trigger.VISIT, hours)
+
+    await wallo.renew("one again")
+    async with wallo.sessions() as db:
+        accounts = await db.scalars(select(BankAccount))
+        assert len({account.connection_id for account in accounts}) == 2
+    # The fourth of both, at the same time and each with its own consent.
+    assert await wallo.ask(Trigger.VISIT, 3)
+    assert not await wallo.ask(Trigger.VISIT, 6)
+    assert sorted(wallo.asked_as_automatic()[-2:]) == ["one again", "two"]
+
+    # Together again: each account has spent four, not eight.
+    await wallo.renew("one more", "two more")
+    assert not await wallo.ask(Trigger.VISIT, 9)
+    assert not await wallo.ask(Trigger.VISIT, 15.1)
+    assert await wallo.ask(Trigger.VISIT, 15.2)
+    assert len(wallo.asked_as_automatic()) == 10
+
+
+async def attempts_at(
+    wallo: Wallo, connection_id: uuid.UUID, *hours: float, **values: Any
+) -> None:
+    """Attempts of before the renewal, which took no time."""
+    async with wallo.sessions.begin() as db:
+        for each in hours:
+            at = wallo.renewed_at - timedelta(hours=each)
+            db.add(
+                BankSyncAttempt(
+                    connection_id=connection_id,
+                    started_at=at,
+                    **{"is_attended": False, "finished_at": at, **values},
+                )
+            )
+
+
+async def test_two_consents_that_become_one_do_not_add_up(wallo: Wallo) -> None:
+    """Each account has spent two, at different times. So has the new connection."""
+    async with wallo.sessions() as db:
+        first = await add_connection(db, wallo.user_id, "one")
+        second = await add_connection(db, wallo.user_id, "two", bank_name="Other")
+    await attempts_at(wallo, first, 9, 5)
+    await attempts_at(wallo, second, 7, 3)
+    async with wallo.sessions.begin() as db:
+        # The bank knows them as the first and the second account of the same session.
+        account = await db.scalar(
+            select(BankAccount).where(BankAccount.external_uid == "two")
+        )
+        assert account is not None
+        account.identification_hash = "hash-BBVA-1"
+
+    await wallo.renew("one again", "two again")
+
+    async with wallo.sessions() as db:
+        active = await db.scalar(
+            select(BankConnection.id).where(BankConnection.status == "active")
+        )
+    assert active not in (first, second)
+    assert [await wallo.ask(Trigger.VISIT, hours) for hours in (3, 6, 9)] == [
+        True,
+        True,
+        False,
+    ]
+
+
+async def test_the_break_that_the_bank_asked_for_goes_on(wallo: Wallo) -> None:
+    async with wallo.sessions() as db:
+        old = await add_connection(db, wallo.user_id, "old")
+    await attempts_at(wallo, old, 4)
+    await attempts_at(wallo, old, 1, is_attended=True, error="rate_limited")
+    wallo.bank.get_account_balances.side_effect = EnableBankingAPIError(500, "down")
+
+    await wallo.renew("new")
+
+    # What was downloaded for the previous one is not a success of this one.
+    (connection,) = (await wallo.connections()).values()
+    assert (connection.sync_error, connection.last_success_at) == ("failed", None)
+    for trigger in (Trigger.RELOAD, Trigger.LOGIN, Trigger.VISIT):
+        assert not await wallo.ask(trigger, 4.9)
+    wallo.bank.get_account_balances.side_effect = None
+    assert await wallo.ask(Trigger.RELOAD, 5)
+
+
+async def test_a_renewal_that_works_ends_the_break(wallo: Wallo) -> None:
+    async with wallo.sessions() as db:
+        old = await add_connection(db, wallo.user_id, "old")
+    await attempts_at(wallo, old, 1, error="rate_limited")
+    await wallo.renew("new")
+    assert await wallo.ask(Trigger.RELOAD, 1)

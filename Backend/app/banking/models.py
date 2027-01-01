@@ -94,6 +94,7 @@ class BankSyncAttempt(Base):
     """One download of a connection's accounts, whether or not it worked.
 
     The banks limit how many a day can happen without the user, so they are counted.
+    A renewed consent also has those of the previous one: see ``_carry_attempts``.
     """
 
     __tablename__ = "bank_sync_attempts"
@@ -109,7 +110,8 @@ class BankSyncAttempt(Base):
     # Whether the user asked for it. Those do not count towards the limit.
     is_attended: Mapped[bool] = mapped_column(Boolean, nullable=False)
     started_at: Mapped[datetime] = mapped_column(_TZ, nullable=False)
-    # Empty while it runs, and for good if the server stopped meanwhile.
+    # Empty while it runs, and for good if it says nothing about this connection: the
+    # server stopped meanwhile, or it was spent with another consent.
     finished_at: Mapped[datetime | None] = mapped_column(_TZ, nullable=True)
     # A SyncError, or empty if everything was downloaded and stored.
     error: Mapped[str | None] = mapped_column(String(20), nullable=True)

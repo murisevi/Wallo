@@ -28,10 +28,12 @@ from app.banking.client import EnableBankingClient
 from app.banking.models import BankConnection, BankSyncAttempt
 from app.banking.schemas import SyncError
 from app.banking.service import (
+    LIMIT_WINDOW,
     BankingService,
     as_aware,
     cleanup_abandoned_authorizations,
     has_expired,
+    limit_reached,
     process_pending_session_closures,
 )
 from app.categories import merchant_profiles
@@ -41,8 +43,6 @@ from app.core.logging_utils import opaque_ref
 logger = logging.getLogger(__name__)
 
 MAX_UNATTENDED_SYNCS = 4
-# Slightly over a day: the requests go out a little after the sync starts.
-LIMIT_WINDOW = timedelta(hours=24, minutes=10)
 # Data newer than this is recent enough for someone who opens the app.
 RECENT = timedelta(hours=2)
 # And than this, for someone who reloads the page to have the latest.
@@ -102,22 +102,13 @@ def _last_success(attempts: Sequence[BankSyncAttempt]) -> datetime | None:
 
 
 def _is_paused(attempts: Sequence[BankSyncAttempt], now: datetime) -> bool:
-    """Whether the bank said not long ago that it accepts no more requests.
-
-    Another failure since then does not mean that it accepts them again. A success does.
-    """
-    limited = max(
-        (
-            as_aware(attempt.finished_at)
-            for attempt in attempts
-            if attempt.finished_at and attempt.error == "rate_limited"
-        ),
-        default=None,
+    """Whether the bank said not long ago that it accepts no more requests."""
+    limited = limit_reached(attempts)
+    return (
+        limited is not None
+        and limited.finished_at is not None
+        and now - as_aware(limited.finished_at) < AFTER_LIMIT_REACHED
     )
-    if limited is None or now - limited >= AFTER_LIMIT_REACHED:
-        return False
-    success = _last_success(attempts)
-    return success is None or success < limited
 
 
 def is_due(
