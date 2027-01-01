@@ -3,7 +3,7 @@
 Only through tools/extracto/santander.sh, which converts the file and sends its five
 columns as CSV:
 
-    python -m app.banking.recovery {preview|apply|undo|status} --sha256 HASH [options]
+    python -m app.banking.recovery {preview|apply} --sha256 HASH [options]
 
 ``preview`` does the same as ``apply`` in a transaction that is always rolled back, so
 what is saved is what was looked at. Everything measured beforehand comes as an
@@ -15,20 +15,27 @@ sent is only in its ``html``: nothing else, not even an error, may have any of i
 
 from __future__ import annotations
 
+import argparse
+import asyncio
+import csv
 import hashlib
 import io
 import json
+import logging
 import re
+import sys
 import uuid
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 from sqlalchemy import Row as Record
 from sqlalchemy import func, or_, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.models import User
@@ -36,7 +43,9 @@ from app.banking.models import BankAccount, BankConnection
 from app.banking.recovery_list import (
     Link,
     Recovery,
+    render_notice,
     render_recovery,
+    render_stop,
 )
 from app.banking.service import _lock_connections, as_aware
 from app.banking.statement import (
@@ -54,7 +63,10 @@ from app.categories.merchant_name import fold
 from app.categories.merchant_profiles import find_shops, needs_a_profile, was_undone
 from app.categories.models import Category, CategoryCorrection, Merchant
 from app.categories.service import categorize_batch, lock_corrections, read_merchants
+from app.config import settings
+from app.core.cache import commit_and_invalidate_dashboard
 from app.dashboard.service import DashboardService
+from app.database import AsyncSessionLocal, engine
 from app.goals.service import get_available_to_reserve
 from app.recurring_charges.models import RecurringOccurrence
 from app.refunds.models import Refund
@@ -66,6 +78,7 @@ from app.transfers.models import Transfer
 from app.transfers.service import lock_transfers, match_transfers
 
 Sessions = async_sessionmaker[AsyncSession]
+Action = Literal["preview", "apply"]
 State = Literal["absent", "applied", "undone"]
 Figures = dict[str, Any]
 
@@ -679,3 +692,199 @@ async def _recover(
     )
     body = render_recovery(recovery)
     return recovery, _seal(m, recovery, body, after)
+
+
+# ── The two actions ──────────────────────────────────────────────────────────
+
+
+_NOTICES = {
+    "applied": "El extracto está aplicado.",
+}
+
+
+def _records(source: str) -> list[list[str]]:
+    """The lines of the file, to show those that stop it, also if they are wrong."""
+    records: list[list[str]] = []
+    with suppress(csv.Error):
+        records.extend(csv.reader(io.StringIO(source, newline="")))
+    return records[1:]
+
+
+async def run(
+    sessions: Sessions,
+    action: Action,
+    m: Measurement,
+    source: str = "",
+    *,
+    code: str | None = None,
+    reviewed: int = 0,
+    redis: Any | None = None,
+) -> Answer:
+    """Do it and answer, always after the transaction has ended."""
+    try:
+        try:
+            return await _run(sessions, action, m, source, code, reviewed, redis)
+        except DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) not in _BUSY:
+                raise
+            raise BusyError("Otra operación tiene ocupados los movimientos.") from None
+    except StatementError as error:
+        return Answer(render_stop(error, _records(source)), stopped=error.code)
+
+
+async def _run(
+    sessions: Sessions,
+    action: Action,
+    m: Measurement,
+    source: str,
+    code: str | None,
+    reviewed: int,
+    redis: Any | None,
+) -> Answer:
+    # Leaving the block rolls back whatever has not been committed.
+    async with sessions(autoflush=False) as db:
+        scope = await _lock(db, m)
+        state = await _read_state(db, m)
+        if state == "applied":
+            return Answer(
+                render_notice(f"{_NOTICES[state]} No se ha cambiado nada."),
+                state=state if action == "preview" else "unchanged",
+            )
+        recovery, seal = await _recover(db, scope, m, source, reviewed)
+        counts = recovery.counts
+        if recovery.to_review:
+            warning = (
+                "No se ha guardado nada. Movimientos posteriores por revisar: "
+                f"{counts['review']}. Has indicado {reviewed}."
+            )
+            html = render_recovery(recovery, warning)
+            return Answer(html, counts, stopped=ReviewRequired.code)
+        if action == "preview":
+            html = render_recovery(recovery, "Vista previa. No se ha guardado nada.")
+            return Answer(html, counts, code=seal)
+        if seal != code:
+            warning = (
+                "No se ha guardado nada. La lista ya no es la que se aprobó: repite la "
+                "vista previa."
+            )
+            html = render_recovery(recovery, warning)
+            return Answer(html, counts, stopped=StaleError.code)
+        html = render_recovery(recovery, "Aplicado.")
+        await commit_and_invalidate_dashboard(db, redis, m.user_id)
+        return Answer(html, counts, state="applied")
+
+
+# ── Command ───────────────────────────────────────────────────────────────────
+
+
+def _moment(value: str) -> datetime:
+    moment = datetime.fromisoformat(value)
+    if moment.utcoffset() is None:
+        raise ValueError
+    return moment
+
+
+def _money(value: str) -> Decimal:
+    try:
+        return Decimal(value)
+    except InvalidOperation:
+        raise ValueError from None
+
+
+def _hash(value: str) -> str:
+    if not re.fullmatch("[0-9a-f]{64}", value):
+        raise ValueError
+    return value
+
+
+def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.banking.recovery",
+        description="Trae a Wallo un extracto de Santander, después de mirarlo. Se "
+        "lanza con tools/extracto/santander.sh.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("action", choices=("preview", "apply"))
+    for name, kind, what in (
+        ("--sha256", _hash, "huella del archivo"),
+        ("--usuario", uuid.UUID, "identificador del usuario"),
+        ("--cuenta", uuid.UUID, "cuenta que se ve ahora"),
+        ("--visible-desde", date.fromisoformat, "primer día de esa cuenta"),
+        ("--medido", _moment, "cuándo se midió, con su zona horaria"),
+        ("--filas", int, "filas del extracto"),
+        ("--cierre", _money, "último saldo"),
+        ("--originales", int, "visibles al medir"),
+        ("--huella-originales", _hash, "huella de sus identificadores"),
+        ("--confirmados", int, "ocultos confirmados que se recuperan"),
+        ("--sin-confirmar", int, "ocultos sin confirmar que se recuperan"),
+        ("--nuevos", int, "filas que se crean"),
+        ("--otro-texto", int, "pendientes ocultos que siguen así por su texto"),
+    ):
+        parser.add_argument(name, required=True, type=kind, help=what)
+    parser.add_argument(
+        "--ocultas", required=True, nargs="+", type=uuid.UUID, help="cuentas de origen"
+    )
+    parser.add_argument("--codigo", type=_hash, help="el de la vista previa, con apply")
+    parser.add_argument("--revisados", type=int, default=0, help="altas ya revisadas")
+    options = parser.parse_args(arguments)
+    if (options.action == "apply") != (options.codigo is not None):
+        parser.error("--codigo va con apply, y solo con apply")
+    return options
+
+
+def read_measurement(options: argparse.Namespace) -> Measurement:
+    return Measurement(
+        sha256=options.sha256,
+        user_id=options.usuario,
+        active_id=options.cuenta,
+        hidden_ids=frozenset(options.ocultas),
+        visible_from=options.visible_desde,
+        measured_at=options.medido,
+        rows=options.filas,
+        closing=options.cierre,
+        originals=options.originales,
+        originals_sha256=options.huella_originales,
+        booked=options.confirmados,
+        pending=options.sin_confirmar,
+        created=options.nuevos,
+        other_text=options.otro_texto,
+    )
+
+
+async def _main(options: argparse.Namespace, source: str) -> str:
+    from redis.asyncio import Redis
+
+    redis = Redis.from_url(settings.redis_url, socket_connect_timeout=1)
+    try:
+        answer = await run(
+            AsyncSessionLocal,
+            options.action,
+            read_measurement(options),
+            source,
+            code=options.codigo,
+            reviewed=options.revisados,
+            redis=redis,
+        )
+    finally:
+        await redis.aclose()
+        await engine.dispose()
+    return answer.as_json()
+
+
+def main() -> int:
+    # Whatever a log or a traceback says could have data of the bank.
+    logging.disable(logging.CRITICAL)
+    try:
+        options = parse_arguments()
+        source = sys.stdin.buffer.read().decode("utf-8")
+        answer = asyncio.run(_main(options, source))
+    except Exception as error:
+        print(f"Failed: {type(error).__name__}", file=sys.stderr)
+        return 1
+    sys.stdout.buffer.write(answer.encode())
+    sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
