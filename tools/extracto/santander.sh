@@ -46,6 +46,10 @@ class Interrupted(BaseException):
     """Unlike InterruptedError, this isn't retried by pipe polling."""
 
 
+class NotStarted(Exception):
+    """The command could not even be launched, so it has not done anything."""
+
+
 SIGNALS = (signal.SIGHUP, signal.SIGINT, signal.SIGQUIT, signal.SIGTERM)
 
 
@@ -61,7 +65,12 @@ def interrupt(*_):
 
 
 def run(command, data=None, **kwargs):
-    with subprocess.Popen(command, start_new_session=True, **kwargs) as process:
+    try:
+        # If the program cannot be executed, this already fails here.
+        started = subprocess.Popen(command, start_new_session=True, **kwargs)
+    except OSError:
+        raise NotStarted from None
+    with started as process:
         try:
             output, _ = process.communicate(data, timeout=120)
             if process.returncode:
@@ -280,10 +289,15 @@ def main():
     data = convert(Path(source), digest)
     with reserve(destination) as private:
         # Killing docker exec does not stop what already runs in the container.
+        # Before launching it: a signal can arrive as soon as it runs.
         may_have_saved = action != "preview"
-        response = run(["docker", "exec", "-i", container, "python", "-m",
-                        "app.banking.recovery", action, "--sha256", digest, *options],
-                       data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            response = run(["docker", "exec", "-i", container, "python", "-m",
+                            "app.banking.recovery", action, "--sha256", digest, *options],
+                           data=data, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        except NotStarted:
+            may_have_saved = False
+            raise
         # The answer is here: publish it whole.
         ignore_signals()
         html, counts, code, stopped = check(json.loads(response))

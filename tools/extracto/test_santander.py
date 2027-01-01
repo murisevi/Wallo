@@ -372,6 +372,14 @@ echo '{"counts":{},"html":"Secreto, inventado"}'
         self.assertEqual(self.output.stat().st_nlink, 1)
         self.assertEqual((self.root / "archived").read_text(), "")
 
+    def test_backend_that_cannot_be_launched_saves_nothing(self):
+        (self.root / "docker").write_text("#!/absent/interpreter\n")
+        # The real one would be the next in the PATH.
+        for name in ("sh", "python3", "unshare", "cp", "dirname", "readlink"):
+            (self.root / name).symlink_to(shutil.which(name))
+        output = self.check_exit(self.start(action="apply", path=str(self.root)))
+        self.assertIn("No se ha guardado nada", output)
+
     def test_cleanup_recovers_permissions_without_following_links(self):
         outside = self.root / "outside"
         outside.mkdir(mode=0o500)
