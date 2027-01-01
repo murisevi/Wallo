@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useBankTrip } from '@/hooks/useBankTrip';
 import { useVisits, type Visit } from '@/hooks/useVisits';
 import { bankingApi, mayHaveHappened, SessionChangedError } from '@/lib/api';
 import { getSessionMark } from '@/lib/auth';
 import { isServerSyncing } from '@/lib/bank-status';
 import { BANK_SYNC, syncBanksNow, syncBanksOnVisit, type BankVisit } from '@/lib/bank-sync';
-import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
+import type { BankReturnPath } from '@/lib/banking-state';
 import { finishBankSync, forgetBankData, invalidateAfter } from '@/lib/invalidation';
 import { startedAt } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
@@ -144,8 +145,8 @@ export function useIsSyncingBanks(): boolean {
 
 /** Take the user to the bank to renew its consent, and back to `returnTo` afterwards. */
 export function useRenewConsent(returnTo: BankReturnPath) {
+  const goToBank = useBankTrip(returnTo);
   return useMutation({
-    mutationFn: async (connection: BankConnection) =>
-      leaveForBank(await bankingApi.renew(connection), returnTo),
+    mutationFn: (connection: BankConnection) => goToBank(() => bankingApi.renew(connection)),
   });
 }

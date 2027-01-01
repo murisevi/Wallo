@@ -3,11 +3,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ExternalLink, Globe, Loader2, Search } from 'lucide-react';
 import { BankLogo } from '@/components/features/banking/BankLogo';
+import { useBankTrip } from '@/hooks/useBankTrip';
 import { useInstitutions } from '@/hooks/useConnections';
 import { useDialogOperation } from '@/components/features/ModalDialog';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { bankingApi } from '@/lib/api';
-import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
+import type { BankReturnPath } from '@/lib/banking-state';
 import {
   ALL_COUNTRIES,
   DEFAULT_BANK_COUNTRY,
@@ -31,6 +32,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
   const [search, setSearch] = useState('');
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
   const { sentence } = useAmountText();
+  const goToBank = useBankTrip(returnTo);
   const [isAsking, setIsAsking] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
 
@@ -66,7 +68,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
     setConnectError(null);
     setIsAsking(true);
     try {
-      leaveForBank(await bankingApi.connect(bank.name, bank.country), returnTo);
+      await goToBank(() => bankingApi.connect(bank.name, bank.country));
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : 'Error al conectar con el banco.');
       setConnectingKey(null);

@@ -194,6 +194,47 @@ async function addBank(browser, url, size) {
   await close();
 }
 
+/** Leaving the page cancels the trip to the bank, whatever asked for it, also if they come back. */
+async function leaveBeforeBank(browser, url, size) {
+  const bankPage = 'https://bank.test/';
+  const answer = { json: { url: `${bankPage}login`, state: 's', authorization_id: 'x' } };
+  const asks = {
+    'Añadir banco': async (page) => {
+      await page.getByRole('button', { name: 'Añadir banco' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: /Banco Norte/ }).click();
+    },
+    Renovar: (page) => page.getByRole('button', { name: 'Renovar', exact: true }).click(),
+  };
+  await Promise.all(Object.entries(asks).map(async ([what, ask]) => {
+    for (const comesBack of [false, true]) {
+      const { page, server, close } = await open(browser, url, size);
+      await page.route(`${bankPage}**`, (route) => route.fulfill({ contentType: 'text/html', body: 'The bank' }));
+      await page.goto(`${url}/dashboard`);
+      if (size === 'phone') await page.getByRole('button', { name: 'Más' }).click();
+      await page.locator('a[href="/settings"]').filter({ visible: true }).first().click();
+      await page.waitForURL('**/settings');
+      await ask(page);
+      await page.waitForTimeout(A_MOMENT);
+      await page.goBack();
+      await page.waitForURL('**/dashboard');
+      if (comesBack) {
+        await page.goForward();
+        await page.getByRole('button', { name: 'Añadir banco' }).waitFor();
+      }
+      await server.end(answer);
+      await page.waitForTimeout(A_MOMENT);
+      assert.equal(new URL(page.url()).pathname, comesBack ? '/settings' : '/dashboard', `${what}, ${comesBack ? 'back again' : 'left'}`);
+      // And it can be asked for again.
+      if (comesBack) {
+        await ask(page);
+        await server.end(answer);
+        await page.waitForURL(`${bankPage}**`);
+      }
+      await close();
+    }
+  }));
+}
+
 /** B5: disconnecting a bank ends in its own window. */
 async function disconnectBank(browser, url, size) {
   const { page, server, question, close } = await open(browser, url, size);
@@ -362,7 +403,7 @@ async function offline(browser, url, size) {
   assert.equal(failed.length, 0, failed.join('\n'));
 }
 
-const TESTS = { eachWindow, connection, addBank, disconnectBank, movement, offline };
+const TESTS = { eachWindow, connection, addBank, leaveBeforeBank, disconnectBank, movement, offline };
 const only = process.env.ONLY?.split(',');
 const app = await startApp();
 try {
