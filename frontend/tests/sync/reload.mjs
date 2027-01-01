@@ -192,6 +192,7 @@ async function whatIsOnScreenMeanwhile(browser, url) {
   await announced.waitFor();
   const add = page.getByRole('button', { name: 'Nuevo presupuesto' });
   await add.click();
+  await page.getByRole('dialog').getByText('Ocio', { exact: true }).click();
   await page.getByLabel('Límite mensual').fill('123.45');
   await page.evaluate(() => window.scrollTo(0, 200));
   const before = await page.evaluate(() => [scrollY, document.documentElement.scrollHeight]);

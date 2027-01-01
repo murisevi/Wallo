@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useBudgetCategories, useCreateBudget } from '@/hooks/useBudgets';
 import { useHasChanged } from '@/hooks/useHasChanged';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
@@ -24,14 +25,17 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
   const createMutation = useCreateBudget();
 
   const [categoryId, setCategoryId] = useState<string | null>();
+  // On a phone, first the category and then its limit: together they do not fit.
+  const isPhone = useIsPhone();
+  const [isListOpen, setIsListOpen] = useState(true);
+  const isChoosing = isPhone && isListOpen;
   const [limit, setLimit] = useState('');
   const { problem } = useAmountText();
   const [error, setError] = useState('');
   const hasChanges = useHasChanged(categoryId, limit);
 
-  const availableCategories = budgetableCategories(categories).filter(
-    (c) => !usedCategoryIds.has(c.id),
-  );
+  const budgetable = budgetableCategories(categories);
+  const availableCategories = budgetable.filter((c) => !usedCategoryIds.has(c.id));
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -90,11 +94,14 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
                   categories={availableCategories}
                   value={categoryId}
                   onChange={setCategoryId}
+                  isOpen={isListOpen}
+                  onOpenChange={setIsListOpen}
+                  used={budgetable.filter((c) => usedCategoryIds.has(c.id))}
                 />
               )}
             </div>
 
-            <div>
+            <div className={isChoosing ? 'hidden' : undefined}>
               <label
                 htmlFor="new-budget-limit"
                 className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[#5d605f]"
@@ -104,6 +111,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
               <AmountInput
                 id="new-budget-limit"
                 type="number"
+                inputMode="decimal"
                 min="0.01"
                 step="0.01"
                 placeholder="0,00"
@@ -124,7 +132,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
             </CloseButton>
             <button
               type="submit"
-              disabled={createMutation.isPending || availableCategories.length === 0}
+              disabled={createMutation.isPending || availableCategories.length === 0 || isChoosing}
               className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-50 transition-all"
             >
               {createMutation.isPending ? 'Creando…' : 'Crear Presupuesto'}

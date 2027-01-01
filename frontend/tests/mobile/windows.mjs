@@ -87,7 +87,10 @@ export const WINDOWS = [
     name: 'Nuevo Presupuesto', path: 'budgets',
     open: (page) => page.getByRole('button', { name: 'Nuevo presupuesto' }).filter({ visible: true }).click(),
     field: (it) => it.getByLabel(/Límite mensual/), value: '321', save: 'Crear Presupuesto', says: 'Creando el presupuesto…',
-    before: (it) => it.getByText('Ocio y deporte', { exact: true }).click(),
+    before: async (it) => {
+      // Once chosen, on a phone it is what opens the list again.
+      if ((await it.getByRole('button', { name: /Cambiar$/ }).count()) === 0) await it.getByText('Ocio y deporte', { exact: true }).click();
+    },
   },
   {
     name: 'Configurar objetivo', path: 'goals', opened: 'Nuevo objetivo',

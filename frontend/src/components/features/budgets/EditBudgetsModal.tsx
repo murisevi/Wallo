@@ -1,9 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState, type SyntheticEvent } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
@@ -17,6 +18,12 @@ interface EditBudgetsModalProps {
 
 const savedLimit = (budget: Budget) => parseFloat(budget.amount_limit).toFixed(2);
 
+/** What is written takes the place of what there was. WebKit moves the cursor after the click. */
+function selectAll({ currentTarget: field }: SyntheticEvent<HTMLInputElement>) {
+  field.select();
+  setTimeout(() => field.select());
+}
+
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const updateMutation = useUpdateBudgets();
@@ -27,6 +34,10 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   );
   const { sentence, problem } = useAmountText();
   const [error, setError] = useState('');
+  const isPhone = useIsPhone();
+  const formId = useId();
+  /** On a phone, the one that the user is asked about: a finger may miss. */
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   async function handleSave() {
     setError('');
@@ -98,33 +109,83 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
             )}
             {budgets.map((b) => {
               const categoryName = sentence(b.category_display_name ?? b.category_name);
+              if (isPhone && removingId === b.id) {
+                return (
+                  <div
+                    key={b.id}
+                    role="group"
+                    aria-label={`Quitar ${categoryName}`}
+                    className="flex min-h-[4.375rem] flex-wrap items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3"
+                  >
+                    <p className="min-w-24 flex-1 text-sm font-semibold break-words text-[#303333]">
+                      ¿Quitar el límite de {categoryName}?
+                    </p>
+                    <button
+                      type="button"
+                      autoFocus
+                      onClick={() => setRemovingId(null)}
+                      className="min-h-11 rounded-xl bg-white px-4 text-sm font-semibold text-[#303333]"
+                    >
+                      No
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(b.id)}
+                      disabled={isPending}
+                      className="min-h-11 rounded-xl bg-red-600 px-4 text-sm font-semibold text-white disabled:opacity-40"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                );
+              }
+              const fieldId = `${formId}-${b.id}`;
+              const name = (
+                <>
+                  <span className="shrink-0 max-[22.5rem]:hidden">
+                    <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333] movil:line-clamp-2 movil:break-words movil:whitespace-normal">
+                    {categoryName}
+                  </span>
+                </>
+              );
               return (
                 <div
                   key={b.id}
-                  className="flex items-center gap-3 rounded-xl border border-[#f3f4f3] p-3"
+                  className="flex items-center gap-3 rounded-xl border border-[#f3f4f3] p-3 movil:gap-2"
                 >
-                  <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333]">
-                    {categoryName}
-                  </span>
+                  {/* On a phone, touching the category is writing its limit. */}
+                  {isPhone ? (
+                    <label htmlFor={fieldId} className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
+                      {name}
+                    </label>
+                  ) : (
+                    name
+                  )}
                   <AmountInput
+                    id={fieldId}
                     aria-label={`Límite de ${categoryName}`}
                     type="number"
+                    inputMode="decimal"
+                    required={isPhone}
+                    onFocus={isPhone ? selectAll : undefined}
+                    onClick={isPhone ? selectAll : undefined}
                     min="0.01"
                     step="0.01"
                     align="right"
                     wrapperClassName="w-24 text-sm"
                     value={limits[b.id] ?? ''}
                     onChange={(e) => setLimits((prev) => ({ ...prev, [b.id]: e.target.value }))}
-                    className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
+                    className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 movil:min-h-11"
                   />
                   <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
                   <button
                     type="button"
-                    onClick={() => handleDelete(b.id)}
+                    onClick={() => (isPhone ? setRemovingId(b.id) : handleDelete(b.id))}
                     disabled={isPending}
                     aria-label={`Eliminar presupuesto de ${categoryName}`}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition-colors"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition-colors movil:-mr-2 movil:h-11 movil:w-11"
                     title="Eliminar presupuesto"
                   >
                     <Trash2 size={14} aria-hidden="true" />

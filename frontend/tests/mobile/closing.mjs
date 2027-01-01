@@ -63,7 +63,8 @@ async function oneWindow(browser, url, size, one) {
   const field = one.field(sheet);
   const show = async () => {
     await one.open(page);
-    await field.waitFor();
+    // On a phone, the limit of a budget is seen once its category is chosen.
+    await field.waitFor({ state: 'attached' });
   };
   await page.goto(`${url}/${one.path}`);
   await show();
@@ -85,6 +86,7 @@ async function oneWindow(browser, url, size, one) {
 
     // With them, it asks, and staying loses nothing.
     const before = await field.inputValue();
+    await one.before?.(sheet);
     await field.fill(one.value);
     await leave();
     await question.waitFor().catch(() => assert.fail(`it does not ask: ${what}`));
@@ -107,6 +109,7 @@ async function oneWindow(browser, url, size, one) {
   }
 
   // Pressing it again and again does not force it either.
+  await one.before?.(sheet);
   await field.fill(one.value);
   for (let times = 0; times < 5; times += 1) await page.keyboard.press('Escape');
   await page.waitForTimeout(A_MOMENT);
@@ -391,7 +394,10 @@ async function offline(browser, url, size) {
   const buttons = [
     ['budgets', async (page) => {
       await WINDOWS[0].open(page);
-      return () => page.getByRole('button', { name: /^Eliminar presupuesto/ }).first().click();
+      const remove = page.getByRole('button', { name: /^Eliminar presupuesto/ }).first();
+      if (size === 'computer') return () => remove.click();
+      await remove.click();
+      return () => page.getByRole('button', { name: 'Quitar', exact: true }).click();
     }],
     ['goals', async (page) => {
       await page.getByRole('button', { name: 'Eliminar objetivo Viaje' }).click();
@@ -563,6 +569,8 @@ async function oneAtATime(browser, url, size) {
     await isBlocked('confirming');
     await server.end(answer);
     await choose.click({ timeout: 3000 });
+    // It opens with the suggestion.
+    await dialog.getByRole('button', { name: /Cambiar$/ }).click();
     await dialog.getByText('Transporte', { exact: true }).click();
     await save.click();
     await page.waitForTimeout(A_MOMENT);
@@ -654,7 +662,7 @@ async function backFrom(browser, url, size, one) {
   await show();
   await page.reload();
   await one.open(page);
-  await field.waitFor();
+  await field.waitFor({ state: 'attached' });
   await page.keyboard.press('Escape');
   await settled(page);
   await goBack(page);

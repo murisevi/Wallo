@@ -23,7 +23,7 @@ export async function startApp() {
 }
 
 const MONEY = { currency: 'EUR', unconverted_currencies: [] };
-const CATEGORY = { id: 'c1', name: 'Ocio', display_name: 'Ocio', icon: '🎭', color: '#888888', is_system: true };
+const CATEGORY = { id: 'c1', name: 'Ocio', display_name: 'Ocio', icon: '🎭', color: '#888888', type: 'expense', is_system: true };
 const budget = (index) => ({
   id: `b${index}`, category_id: `x${index}`, category_name: `Categoría ${index}`, category_icon: '🏠',
   amount_limit: '100.00', amount_spent: '40.00', percentage: 40, month: 1, year: 2026,

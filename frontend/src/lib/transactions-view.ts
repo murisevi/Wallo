@@ -65,8 +65,13 @@ export function emptyTransactionsMessage({
   return 'Aún no hay transacciones. Conecta un banco para empezar.';
 }
 
-/** What is open over the list on a phone. */
-export type Sheet = 'filters' | 'unconfirmed' | { movement: string };
+/** What is open over the page on a phone. */
+export type Sheet =
+  | 'filters'
+  | 'unconfirmed'
+  | 'new-budget'
+  | 'edit-budgets'
+  | { movement: string };
 
 export interface ViewMemory {
   /** On a phone, this entry is only for that sheet: going back closes it. */

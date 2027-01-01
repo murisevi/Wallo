@@ -19,11 +19,14 @@ import { UpdatingArea } from '@/components/features/UpdatingArea';
 import { EditBudgetsModal } from '@/components/features/budgets/EditBudgetsModal';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useIsPhone } from '@/hooks/useIsPhone';
+import { useSheetSteps } from '@/hooks/useSheetSteps';
 
 const MONTH_NAMES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
 ];
+
+type BudgetWindow = 'new-budget' | 'edit-budgets';
 
 function Skeleton({ className }: { className?: string }) {
   return <div className={`animate-pulse rounded-lg bg-gray-200 ${className ?? ''}`} />;
@@ -46,8 +49,10 @@ export default function BudgetsPage() {
   const today = new Date();
   const [month, setMonth] = useState(today.getMonth() + 1);
   const [year, setYear] = useState(today.getFullYear());
-  const [showNewModal, setShowNewModal] = useState(false);
-  const [showEditModal, setShowEditModal] = useState(false);
+  // On a phone each window is one more step, so that going back closes only the window.
+  const { entry, openSheet, closeSheet } = useSheetSteps('/budgets');
+  const [computerWindow, setComputerWindow] = useState<BudgetWindow | null>(null);
+  const openedWindow = entry.sheet ?? computerWindow;
   const [dismissedCopy, setDismissedCopy] = useState(false);
 
   const { data, isLoading, isError, isPlaceholderData, refetch } = useBudgetSummary(month, year);
@@ -85,6 +90,16 @@ export default function BudgetsPage() {
     }
   }
 
+  function openWindow(opened: BudgetWindow) {
+    if (isPhone) openSheet(opened);
+    else setComputerWindow(opened);
+  }
+
+  function closeWindow() {
+    setComputerWindow(null);
+    if (entry.sheet) closeSheet();
+  }
+
   const usedCategoryIds = new Set(data?.budgets.map((b) => b.category_id) ?? []);
 
   return (
@@ -94,7 +109,7 @@ export default function BudgetsPage() {
         <HeaderAction
           label="Nuevo presupuesto"
           icon={Plus}
-          onClick={() => setShowNewModal(true)}
+          onClick={() => openWindow('new-budget')}
           disabled={isPlaceholderData}
         />
       )}
@@ -185,7 +200,7 @@ export default function BudgetsPage() {
                   <div className="flex items-center gap-2">
                     {data.budgets.length > 0 && (
                       <button
-                        onClick={() => setShowEditModal(true)}
+                        onClick={() => openWindow('edit-budgets')}
                         disabled={isPlaceholderData}
                         aria-label="Editar presupuestos"
                         className="flex items-center gap-1.5 rounded-full border border-[#e8e9e8] bg-white px-3 py-2.5 text-sm font-semibold text-[#303333] shadow-sm transition-colors hover:bg-[#f3f4f3] sm:px-4"
@@ -195,7 +210,7 @@ export default function BudgetsPage() {
                       </button>
                     )}
                     <button
-                      onClick={() => setShowNewModal(true)}
+                      onClick={() => openWindow('new-budget')}
                       disabled={isPlaceholderData}
                       aria-label="Nuevo presupuesto"
                       className="flex items-center gap-1.5 rounded-full bg-[#0060ad] px-3 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] sm:px-4"
@@ -213,7 +228,7 @@ export default function BudgetsPage() {
                     No tienes presupuestos para este mes.
                   </p>
                   <button
-                    onClick={() => setShowNewModal(true)}
+                    onClick={() => openWindow('new-budget')}
                     className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all movil:min-h-11"
                   >
                     <Plus size={14} />
@@ -225,7 +240,7 @@ export default function BudgetsPage() {
                   <PhoneBudgets
                     budgets={data.budgets}
                     isDisabled={isPlaceholderData}
-                    onEdit={() => setShowEditModal(true)}
+                    onEdit={() => openWindow('edit-budgets')}
                   />
                 )
               ) : (
@@ -241,18 +256,18 @@ export default function BudgetsPage() {
       )}
 
       {/* Modales */}
-      {showNewModal && (
+      {openedWindow === 'new-budget' && (
         <NewBudgetModal
           month={month}
           year={year}
           usedCategoryIds={usedCategoryIds}
-          onClose={() => setShowNewModal(false)}
+          onClose={closeWindow}
         />
       )}
-      {showEditModal && data && !isPlaceholderData && (
+      {openedWindow === 'edit-budgets' && data && !isPlaceholderData && (
         <EditBudgetsModal
           budgets={data.budgets}
-          onClose={() => setShowEditModal(false)}
+          onClose={closeWindow}
         />
       )}
     </div>

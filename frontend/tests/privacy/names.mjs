@@ -158,6 +158,10 @@ async function movementsAreCovered(browser, url, isPhone) {
         await dialog.waitFor({ state: 'detached' });
         continue;
       }
+      // It opens with the suggestion, and the list is behind "Cambiar".
+      await nothingIn('the suggested category');
+      await picker.getByRole('button', { name: /Cambiar$/ }).tap();
+      await nothingIn('the categories');
       await picker.getByText('Transporte').tap();
       await picker.getByRole('button', { name: 'Guardar' }).tap();
       await picker.getByText(NEUTRAL).waitFor();

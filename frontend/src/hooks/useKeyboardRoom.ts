@@ -49,7 +49,29 @@ export function useKeyboardRoom(): void {
     }
     // From one field to the next the focus goes through the page, with the keyboard still up.
     let settled: ReturnType<typeof setTimeout> | undefined;
+    // A finger on a button takes the focus from the field before the click. If the sheet moved
+    // in between, the click would be on something else: it waits until the finger is done.
+    let isPressing = false;
+    let afterPress: (() => void) | null = null;
+    function handlePress() {
+      isPressing = true;
+      afterPress = null;
+    }
+    function handleRelease() {
+      isPressing = false;
+      if (!afterPress) return;
+      clearTimeout(settled);
+      settled = setTimeout(afterPress);
+    }
+    function handleFocusIn() {
+      if (isPressing) afterPress = keepFieldInSight;
+      else keepFieldInSight();
+    }
     function handleFocusOut() {
+      if (isPressing) {
+        afterPress = measure;
+        return;
+      }
       clearTimeout(settled);
       settled = setTimeout(measure);
     }
@@ -61,8 +83,10 @@ export function useKeyboardRoom(): void {
     window.addEventListener('scroll', measure, { passive: true });
     window.addEventListener('pageshow', measure);
     document.addEventListener('visibilitychange', measure);
-    document.addEventListener('focusin', keepFieldInSight);
+    document.addEventListener('focusin', handleFocusIn);
     document.addEventListener('focusout', handleFocusOut);
+    document.addEventListener('mousedown', handlePress, true);
+    document.addEventListener('mouseup', handleRelease, true);
     return () => {
       clearTimeout(settled);
       viewport.removeEventListener('resize', keepFieldInSight);
@@ -70,8 +94,10 @@ export function useKeyboardRoom(): void {
       window.removeEventListener('scroll', measure);
       window.removeEventListener('pageshow', measure);
       document.removeEventListener('visibilitychange', measure);
-      document.removeEventListener('focusin', keepFieldInSight);
+      document.removeEventListener('focusin', handleFocusIn);
       document.removeEventListener('focusout', handleFocusOut);
+      document.removeEventListener('mousedown', handlePress, true);
+      document.removeEventListener('mouseup', handleRelease, true);
       for (const name of VARIABLES) style.removeProperty(name);
     };
   }, []);

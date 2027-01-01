@@ -6,6 +6,7 @@ import { CloseButton, DialogFields, ModalDialog } from '@/components/features/Mo
 import { Amount } from '@/components/features/amounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useHasChanged } from '@/hooks/useHasChanged';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useSetTransactionCategory } from '@/hooks/useTransactions';
@@ -45,6 +46,10 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
   const [selected, setSelected] = useState<string | null | undefined>(
     current ?? suggestedId ?? undefined,
   );
+  // On a phone, what depends on the category comes after choosing it. A suggestion is enough.
+  const isPhone = useIsPhone();
+  const [isListOpen, setIsListOpen] = useState(current !== undefined || !suggestedId);
+  const isChoosing = isPhone && isListOpen;
   // What the user says of the others. Until then, it depends on the category.
   const [saidFollow, setSaidFollow] = useState<boolean | null>(null);
   const mutation = useSetTransactionCategory();
@@ -78,6 +83,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
     setShowsOther(!showsOther);
     // What was chosen in the other list would be saved without seeing it.
     setSelected(current);
+    setIsListOpen(true);
   }
 
   const forAll = (
@@ -152,12 +158,14 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
             onChange={setSelected}
             suggestedId={suggestedId}
             allowNone={!isShop}
+            isOpen={isListOpen}
+            onOpenChange={setIsListOpen}
           />
-          {!isShop && (
+          {!isShop && (!isPhone || isChoosing) && (
             <button
               type="button"
               onClick={handleOther}
-              className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline"
+              className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline movil:min-h-11"
             >
               {isIncome
                 ? showsOther
@@ -169,7 +177,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
             </button>
           )}
 
-          {selected === undefined ? null : onlyThisBecause ? (
+          {selected === undefined || isChoosing ? null : onlyThisBecause ? (
             <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
           ) : (
             <fieldset className="mt-3 space-y-0.5">
@@ -189,7 +197,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
             <button
               type="button"
               onClick={handleSave}
-              disabled={isChanging || selected === undefined}
+              disabled={isChanging || selected === undefined || isChoosing}
               className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
             >
               {isChanging ? 'Guardando…' : 'Guardar'}
