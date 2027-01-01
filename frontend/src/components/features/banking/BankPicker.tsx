@@ -31,7 +31,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
   const [country, setCountry] = useState<string>(DEFAULT_BANK_COUNTRY);
   const [search, setSearch] = useState('');
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
-  const { sentence } = useAmountText();
+  const { problem } = useAmountText();
   const goToBank = useBankTrip(returnTo);
   const [isAsking, setIsAsking] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -143,7 +143,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
             isGrid ? 'px-5 py-4 text-sm' : 'px-4 py-2.5 text-xs'
           }`}
         >
-          {sentence(connectError)}
+          {problem(connectError)}
         </div>
       )}
 
@@ -162,7 +162,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
               No se pudieron cargar los bancos.
             </p>
             <p className="mt-1 text-xs text-red-600">
-              {error instanceof Error ? error.message : 'Error desconocido'}
+              {problem(error instanceof Error ? error.message : 'Error desconocido')}
             </p>
             <button
               type="button"

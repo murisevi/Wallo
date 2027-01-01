@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   AlertCircle,
 } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useConnectBroker } from '@/hooks/useInvestments';
 import { validateQueryId, validateToken } from './format';
 
@@ -87,6 +88,7 @@ const GENERAL_SETTINGS: { label: string; value: string }[] = [
 ];
 
 export function ConnectWizard() {
+  const { problem } = useAmountText();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [token, setToken] = useState('');
   const [queryId, setQueryId] = useState('');
@@ -343,7 +345,7 @@ export function ConnectWizard() {
                 className="flex items-start gap-2.5 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700"
               >
                 <AlertCircle size={18} className="mt-0.5 shrink-0" />
-                <span>{errorMessage}</span>
+                <span>{problem(errorMessage)}</span>
               </div>
             )}
 

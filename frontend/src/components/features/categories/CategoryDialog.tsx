@@ -37,7 +37,7 @@ interface CategoryDialogProps {
 }
 
 export function CategoryDialog({ target, categories, onClose, onSaved }: CategoryDialogProps) {
-  const { sentence, name } = useAmountText();
+  const { sentence, name, problem } = useAmountText();
   const { dialogRef, titleId, close } = useModalDialog();
   const { categoryId, suggestedId, isIncome, isShop = false } = target;
   const current = categoryId ?? undefined;
@@ -197,7 +197,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
           </div>
           {mutation.isError && (
             <p role="alert" className="mt-2 text-center text-xs text-red-600">
-              {mutation.error.message}
+              {problem(mutation.error.message)}
             </p>
           )}
         </div>

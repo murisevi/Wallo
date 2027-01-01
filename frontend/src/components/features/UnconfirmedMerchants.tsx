@@ -59,7 +59,7 @@ export function UnconfirmedMerchants({
   onListReady,
 }: UnconfirmedMerchantsProps) {
   const [showAll, setShowAll] = useState(false);
-  const { name } = useAmountText();
+  const { name, sentence } = useAmountText();
   const { data: merchants, isFetching } = useUnconfirmedMerchants(visible);
   const confirm = useAcceptSuggestions();
   const isChanging = useIsChangingMovement();
@@ -86,7 +86,7 @@ export function UnconfirmedMerchants({
         accepted
           ? onDone(
               `${label}: ${movementsLabel(1 + also_updated)} en ${
-                suggested_category && categoryLabel(suggested_category)
+                suggested_category && sentence(categoryLabel(suggested_category))
               }`,
             )
           : onFailed(`${label} ha cambiado mientras tanto. No se ha confirmado.`),
@@ -161,7 +161,7 @@ export function UnconfirmedMerchants({
                       type="button"
                       onClick={() => handleConfirm(merchant)}
                       disabled={busy}
-                      aria-label={`Confirmar ${categoryLabel(merchant.suggested_category)} para ${label}`}
+                      aria-label={`Confirmar ${sentence(categoryLabel(merchant.suggested_category))} para ${label}`}
                       className="rounded-lg bg-[#0060ad] px-2.5 py-1.5 text-xs font-bold text-white transition-all hover:opacity-90 disabled:opacity-60 sm:px-3 movil:order-last movil:min-h-11 movil:flex-1 movil:rounded-xl movil:text-sm"
                     >
                       Confirmar

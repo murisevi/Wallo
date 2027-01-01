@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SavingsSummary } from '@/types';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
-import { useHiddenAmounts } from '@/hooks/useHiddenAmounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useCorrectSavings } from '@/hooks/useTransfers';
 import { areAmountsHidden } from '@/lib/hidden-amounts';
@@ -17,7 +17,7 @@ interface CorrectSavingsDialogProps {
 
 /** Type the balance that Revolut shows, to include the interests. */
 export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogProps) {
-  const hidden = useHiddenAmounts();
+  const { hidden, problem } = useAmountText();
   const saved = savings.balance.replace('.', ',');
   const [typed, setTyped] = useState(saved);
   const correct = useCorrectSavings(savings);
@@ -84,7 +84,7 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
         </DialogFields>
         <p id="savings-balance-error" role="alert" className="mt-1.5 text-xs text-red-600">
           {correct.isError
-            ? correct.error.message
+            ? problem(correct.error.message)
             : balance === null && typed.trim() !== ''
               ? 'Escribe un importe, por ejemplo 2.010,50.'
               : null}

@@ -10,7 +10,7 @@ import { bankNotice } from '@/lib/bank-status';
 export function BankNotices() {
   const { data: connections = [] } = useConnections();
   const renew = useRenewConsent('/dashboard');
-  const { sentence } = useAmountText();
+  const { sentence, problem } = useAmountText();
   useMinuteTick();
   const notices = connections.flatMap((connection) => bankNotice(connection) ?? []);
   if (notices.length === 0) return null;
@@ -40,7 +40,7 @@ export function BankNotices() {
       ))}
       {renew.isError && (
         <p className="px-5 text-xs text-red-600">
-          No se pudo abrir la página del banco. {sentence(renew.error.message)}
+          No se pudo abrir la página del banco. {problem(renew.error.message)}
         </p>
       )}
     </div>

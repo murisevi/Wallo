@@ -2,6 +2,7 @@
 
 import { AlertTriangle, Clock, RefreshCw, Settings, Settings2 } from 'lucide-react';
 import { HeaderAction } from '@/components/features/mobile/MobileHeader';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { InvestmentConnectionResponse } from '@/types/investments';
 import { formatDayMonth } from './format';
 
@@ -20,6 +21,7 @@ export function ConnectionStatus({
   isSyncing: running,
   syncError,
 }: ConnectionStatusProps) {
+  const { problem } = useAmountText();
   const hasBlockingError = connection.status === 'error';
 
   return (
@@ -79,8 +81,10 @@ export function ConnectionStatus({
             <div>
               <p className="font-semibold">No se ha podido actualizar la conexión</p>
               <p className="mt-0.5 text-amber-800">
-                {connection.last_error_message ??
-                  'Revisa el token y el ID de consulta en Interactive Brokers.'}
+                {problem(
+                  connection.last_error_message ??
+                    'Revisa el token y el ID de consulta en Interactive Brokers.',
+                )}
               </p>
             </div>
           </div>
@@ -101,7 +105,7 @@ export function ConnectionStatus({
           className="flex items-start gap-2.5 rounded-2xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#5d605f]"
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
-          <span>{syncError ?? connection.last_error_message}</span>
+          <span>{problem(syncError ?? connection.last_error_message ?? '')}</span>
         </div>
       )}
 

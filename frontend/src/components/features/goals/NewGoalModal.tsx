@@ -8,6 +8,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useHasChanged } from '@/hooks/useHasChanged';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
@@ -71,6 +72,7 @@ interface NewGoalModalProps {
 }
 
 export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalModalProps) {
+  const { problem, coverField } = useAmountText();
   const { dialogRef, titleId } = useModalDialog();
   const fieldId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
@@ -178,7 +180,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalMo
                   maxLength={100}
                   required
                   placeholder="Ej: Vacaciones en Japón"
-                  className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+                  className={`w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20 ${coverField(name)}`}
                 />
               </div>
               <div>
@@ -266,7 +268,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalMo
             </DialogFields>
             {error && (
               <p role="alert" className="text-xs font-medium text-red-600">
-                {error}
+                {problem(error)}
               </p>
             )}
             <div className="sheet-actions flex gap-3 pt-2">

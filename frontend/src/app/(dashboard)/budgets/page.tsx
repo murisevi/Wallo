@@ -16,6 +16,7 @@ import { PendingNotice } from '@/components/features/PendingNotice';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import { EditBudgetsModal } from '@/components/features/budgets/EditBudgetsModal';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 
 const MONTH_NAMES = [
   'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
@@ -38,6 +39,7 @@ function BudgetSkeleton() {
 }
 
 export default function BudgetsPage() {
+  const { problem } = useAmountText();
   const today = new Date();
   const [month, setMonth] = useState(today.getMonth() + 1);
   const [year, setYear] = useState(today.getFullYear());
@@ -167,7 +169,7 @@ export default function BudgetsPage() {
             )}
             {copyError && (
               <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-600">
-                {copyError}
+                {problem(copyError)}
               </p>
             )}
 

@@ -151,7 +151,7 @@ function TableRow({
           ) : categoryName ? (
             // Fallback: name string without color object (shouldn't happen with new backend)
             <span className="inline-block rounded-full bg-[#f3f4f3] px-3 py-1 text-xs font-semibold text-[#5d605f]">
-              {categoryName}
+              {sentence(categoryName)}
             </span>
           ) : txn.suggested_category ? (
             <span onClick={(event) => event.stopPropagation()}>
@@ -172,7 +172,7 @@ function TableRow({
               }}
               className="inline-block rounded-full border border-dashed border-[#0060ad]/40 bg-[#e8f0f8] px-3 py-1 text-xs font-semibold text-[#0060ad] disabled:opacity-60"
             >
-              Sugerida: {suggestedName}
+              Sugerida: {sentence(suggestedName)}
             </button>
           ) : (
             <button
@@ -263,7 +263,7 @@ function TableRow({
                       </button>
                       {!effectiveCategory && txn.suggested_category && (
                         <span className="text-xs text-[#5d605f]">
-                          Sugerida: {categoryLabel(txn.suggested_category)}
+                          Sugerida: {sentence(categoryLabel(txn.suggested_category))}
                         </span>
                       )}
                     </div>

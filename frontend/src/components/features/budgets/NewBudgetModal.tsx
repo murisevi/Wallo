@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useBudgetCategories, useCreateBudget } from '@/hooks/useBudgets';
 import { useHasChanged } from '@/hooks/useHasChanged';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
@@ -24,6 +25,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
 
   const [categoryId, setCategoryId] = useState<string | null>();
   const [limit, setLimit] = useState('');
+  const { problem } = useAmountText();
   const [error, setError] = useState('');
   const hasChanges = useHasChanged(categoryId, limit);
 
@@ -114,7 +116,7 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
 
           </DialogFields>
 
-          {error && <p role="alert" className="text-xs font-medium text-red-600">{error}</p>}
+          {error && <p role="alert" className="text-xs font-medium text-red-600">{problem(error)}</p>}
 
           <div className="sheet-actions flex gap-3 pt-1">
             <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors">

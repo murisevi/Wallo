@@ -113,10 +113,10 @@ const MovementRow = memo(function MovementRow({ transaction: txn, onOpen }: Move
             <span className="mt-0.5 flex items-center text-[12.5px] text-[#5d605f]">
               {kind === null && suggestion ? (
                 <span className="truncate rounded-full border border-dashed border-[#0060ad] px-2 leading-[1.125rem] font-semibold text-[#0060ad]">
-                  <span className="sr-only">Sugerida: </span>¿{suggestion}?
+                  <span className="sr-only">Sugerida: </span>¿{sentence(suggestion)}?
                 </span>
               ) : (
-                <span className="truncate">{kind ?? NO_CATEGORY_LABEL}</span>
+                <span className="truncate">{kind === null ? NO_CATEGORY_LABEL : sentence(kind)}</span>
               )}
               {isPending && <span className="shrink-0 whitespace-pre"> · Pendiente</span>}
             </span>

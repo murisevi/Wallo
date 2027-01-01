@@ -2,6 +2,7 @@
 
 import { useId, useState } from 'react';
 import { ChevronDown, ChevronUp, Search } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import {
   categoryLabel,
   groupCategories,
@@ -34,6 +35,7 @@ export function CategoryPicker({
   suggestedId = null,
   allowNone = false,
 }: CategoryPickerProps) {
+  const { sentence } = useAmountText();
   const name = useId();
   const [query, setQuery] = useState('');
   // The list must not move under the finger: this is what was chosen when it opened.
@@ -86,8 +88,8 @@ export function CategoryPicker({
             isChosen={value === category.id}
             onChoose={() => onChange(category.id)}
             category={category}
-            label={categoryLabel(category)}
-            example={category.description}
+            label={sentence(categoryLabel(category))}
+            example={category.description && sentence(category.description)}
             note={noteOf(category)}
           />
         ))}
@@ -126,7 +128,7 @@ export function CategoryPicker({
       <p aria-live="polite" className="px-1 text-xs text-[#5d605f]">
         {chosen && !shown.includes(chosen) && (
           <span className="mt-2 block">
-            Elegida: <strong className="text-[#303333]">{categoryLabel(chosen)}</strong>
+            Elegida: <strong className="text-[#303333]">{sentence(categoryLabel(chosen))}</strong>
           </span>
         )}
       </p>

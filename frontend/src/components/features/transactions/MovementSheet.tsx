@@ -94,7 +94,9 @@ export function MovementSheet({
               <span className="min-w-0 flex-1">
                 <span className="block text-[12.5px] text-[#5d605f]">Categoría</span>
                 <span className="block text-[15px] font-bold text-[#303333]">
-                  {category ? categoryLabel(category) : (txn.category_name ?? NO_CATEGORY_LABEL)}
+                  {sentence(
+                    category ? categoryLabel(category) : (txn.category_name ?? NO_CATEGORY_LABEL),
+                  )}
                 </span>
               </span>
               <span className="shrink-0 text-sm font-bold text-[#0060ad]">
@@ -139,6 +141,7 @@ interface ConfirmSuggestionProps {
 
 /** The same as opening the categories and saving what is already chosen there. */
 function ConfirmSuggestion({ transaction, category, onSaved }: ConfirmSuggestionProps) {
+  const { sentence, problem } = useAmountText();
   const mutation = useSetTransactionCategory();
   const isChanging = useIsChangingMovement();
   useDialogOperation(mutation.isPending && 'Guardando la categoría…');
@@ -157,14 +160,14 @@ function ConfirmSuggestion({ transaction, category, onSaved }: ConfirmSuggestion
         disabled={isChanging}
         className="min-h-12 w-full rounded-xl bg-gradient-to-r from-[#0060ad] to-[#1f7bd1] px-4 text-[15px] font-bold text-white active:opacity-90 disabled:opacity-60"
       >
-        {isChanging ? 'Guardando…' : `Confirmar ${categoryLabel(category)}`}
+        {isChanging ? 'Guardando…' : `Confirmar ${sentence(categoryLabel(category))}`}
       </button>
       <p className="mt-1.5 text-center text-xs text-[#5d605f]">
         {follows ? 'Vale para todos los de este comercio.' : 'Solo para este movimiento.'}
       </p>
       {mutation.isError && (
         <p role="alert" className="mt-1.5 text-center text-xs text-red-600">
-          {mutation.error.message}
+          {problem(mutation.error.message)}
         </p>
       )}
     </div>

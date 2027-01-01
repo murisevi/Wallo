@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { Budget } from '@/types/budget';
 import { Amount } from '@/components/features/amounts';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
@@ -28,6 +29,7 @@ interface BudgetCategoryCardProps {
 }
 
 export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
+  const { sentence } = useAmountText();
   const pct = barPercentage(budget.percentage);
 
   const dateFrom = `${budget.year}-${String(budget.month).padStart(2, '0')}-01`;
@@ -53,7 +55,7 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
         />
 
         <p className="flex-1 text-sm font-bold text-[#303333]">
-          {budget.category_display_name ?? budget.category_name}
+          {sentence(budget.category_display_name ?? budget.category_name)}
         </p>
 
         <p className="ml-auto shrink-0 text-xs text-[#5d605f]">

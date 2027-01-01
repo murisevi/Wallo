@@ -25,9 +25,11 @@ const LOOKS = {
   },
 };
 
-interface ToastProps {
+export interface ToastProps {
   message: string;
   type: 'success' | 'error';
+  /** Why it failed, apart from what did. */
+  reason?: string;
   onClose: () => void;
   onUndo?: () => void;
   look?: keyof typeof LOOKS;
@@ -39,8 +41,8 @@ const ON_PAGE =
   'fixed right-6 bottom-6 z-50 movil:right-(--gutter-right) movil:bottom-[calc(var(--tab-bar)+var(--safe-bottom)+0.75rem)] movil:left-(--gutter-left) movil:mx-auto movil:translate-y-(--lift-bottom) movil:max-w-lg';
 
 /** On a phone, above the menu and from side to side. */
-export function Toast({ message, type, onClose, onUndo, look = 'standard', isInSheet = false }: ToastProps) {
-  const { sentence } = useAmountText();
+export function Toast({ message, type, reason, onClose, onUndo, look = 'standard', isInSheet = false }: ToastProps) {
+  const { sentence, problem } = useAmountText();
   const { box, icon, ...colors } = LOOKS[look];
   const Icon = type === 'success' ? Check : X;
   return (
@@ -49,7 +51,10 @@ export function Toast({ message, type, onClose, onUndo, look = 'standard', isInS
       className={`${isInSheet ? '' : ON_PAGE} flex items-center gap-3 text-sm text-white shadow-lg transition-all ${box} ${colors[type]} movil:rounded-2xl movil:py-1 movil:pr-1 movil:pl-4 movil:font-medium`}
     >
       <Icon size={15} aria-hidden="true" className={`shrink-0 ${icon}`} />
-      <span className="movil:min-w-0 movil:flex-1 movil:py-2.5">{sentence(message)}</span>
+      <span className="movil:min-w-0 movil:flex-1 movil:py-2.5">
+        {type === 'error' ? problem(message) : sentence(message)}
+        {reason && ` ${problem(reason)}`}
+      </span>
       {onUndo && (
         <button
           type="button"

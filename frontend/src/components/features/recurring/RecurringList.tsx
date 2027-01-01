@@ -42,7 +42,7 @@ export function RecurringList({
   onResume,
   isResuming = false,
 }: RecurringListProps) {
-  const { name } = useAmountText();
+  const { name, sentence } = useAmountText();
   const [direction, setDirection] = useState<'ALL' | RecurringDirection>('ALL');
   const [query, setQuery] = useState('');
 
@@ -212,7 +212,7 @@ export function RecurringList({
                           })}
                         </>
                       )}
-                      {categoryOf(item) && ` · ${categoryOf(item)}`}
+                      {categoryOf(item) && ` · ${sentence(categoryOf(item) ?? '')}`}
                       {item.occurrence_count > 0 &&
                         ` · ${item.occurrence_count} ${
                           item.occurrence_count === 1 ? 'movimiento' : 'movimientos'

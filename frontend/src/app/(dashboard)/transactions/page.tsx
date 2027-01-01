@@ -64,7 +64,7 @@ function draftOf(filters: TransactionFilters) {
 
 export default function TransactionsPage() {
   const { user } = useAuth();
-  const { name } = useAmountText();
+  const { name, sentence } = useAmountText();
   const isPhone = useIsPhone();
   const searchParams = useSearchParams();
 
@@ -317,7 +317,7 @@ export default function TransactionsPage() {
       : categoryId === TRANSFERS_FILTER
         ? 'Traspasos'
         : chosen
-          ? categoryLabel(chosen)
+          ? sentence(categoryLabel(chosen))
           : categoryId && 'Una categoría';
   const filterSummary = [categoryName, rangeLabel(urlFilters)].filter(Boolean).join(' · ');
   const openedShopLabel = entry.shopName

@@ -23,7 +23,7 @@ import { BankClosures } from '@/components/features/banking/BankClosures';
 import { BankPicker } from '@/components/features/banking/BankPicker';
 import { DisconnectedBanks } from '@/components/features/banking/DisconnectedBanks';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
-import { Toast } from '@/components/features/Toast';
+import { Toast, type ToastProps } from '@/components/features/Toast';
 import { authApi, bankingApi } from '@/lib/api';
 import { normalizeBankSearch } from '@/lib/countries';
 import { formatDate, relativeTime } from '@/lib/format';
@@ -105,7 +105,7 @@ function DisconnectModal({
   isExporting: boolean;
   error: string | null;
 }) {
-  const { sentence } = useAmountText();
+  const { problem } = useAmountText();
   const { dialogRef, titleId } = useModalDialog();
   return (
     <ModalDialog
@@ -158,7 +158,7 @@ function DisconnectModal({
 
         {error && (
           <p role="alert" className="mt-3 text-xs font-medium text-red-600">
-            {sentence(error)}
+            {problem(error)}
           </p>
         )}
 
@@ -241,14 +241,14 @@ export default function SettingsPage() {
   const [disconnectTarget, setDisconnectTarget] = useState<BankConnection | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [lastDisconnectNotice, setLastDisconnectNotice] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [toast, setToast] = useState<Pick<ToastProps, 'message' | 'type' | 'reason'> | null>(null);
   const [saving, setSaving] = useState(false);
 
   const newPwSize = measurePassword(newPassword);
   const newPwProblem = passwordProblem(newPassword);
 
-  function showToast(message: string, type: 'success' | 'error') {
-    setToast({ message, type });
+  function showToast(message: string, type: 'success' | 'error', reason?: string) {
+    setToast({ message, type, reason });
     setTimeout(() => setToast(null), 4000);
   }
 
@@ -269,7 +269,7 @@ export default function SettingsPage() {
 
   function handleRenew(connection: BankConnection) {
     renewConsent.mutate(connection, {
-      onError: (err) => showToast(`No se pudo abrir la página del banco. ${err.message}`, 'error'),
+      onError: (err) => showToast('No se pudo abrir la página del banco.', 'error', err.message),
     });
   }
 
@@ -747,7 +747,7 @@ export default function SettingsPage() {
 
       {/* ── Toast ───────────────────────────────────────────────────────────── */}
       {toast && (
-        <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />
+        <Toast {...toast} onClose={() => setToast(null)} />
       )}
     </div>
   );

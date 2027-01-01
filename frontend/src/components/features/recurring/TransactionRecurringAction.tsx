@@ -32,7 +32,7 @@ export function TransactionRecurringAction({
   const [linking, setLinking] = useState(false);
   const [selectedChargeId, setSelectedChargeId] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const { amount: formatAmountText, name } = useAmountText();
+  const { amount: formatAmountText, name, problem } = useAmountText();
 
   const isTransfer = Boolean(activeTransfer(transaction));
   const isChanging = useIsChangingMovement();
@@ -94,7 +94,7 @@ export function TransactionRecurringAction({
         </button>
         {errorMsg && (
           <p role="alert" className="w-full text-xs text-red-600">
-            {errorMsg}
+            {problem(errorMsg)}
           </p>
         )}
       </div>
@@ -188,7 +188,7 @@ export function TransactionRecurringAction({
           )}
           {errorMsg && (
             <p role="alert" className="text-xs text-red-600">
-              {errorMsg}
+              {problem(errorMsg)}
             </p>
           )}
         </div>

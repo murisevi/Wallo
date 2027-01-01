@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { Transaction, TransferHalf } from '@/types';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useLinkTransfer, useTransferCandidates } from '@/hooks/useTransfers';
@@ -23,6 +24,7 @@ interface LinkTransferDialogProps {
 
 /** Choose the other half of a transfer that Wallo has not recognised. */
 export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTransferDialogProps) {
+  const { problem } = useAmountText();
   const [selected, setSelected] = useState<string | null>(null);
   const candidates = useTransferCandidates(transaction.id);
   const link = useLinkTransfer();
@@ -156,7 +158,7 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
           </div>
           {link.isError && (
             <p role="alert" className="mt-2 text-center text-xs text-red-600">
-              {link.error.message}
+              {problem(link.error.message)}
             </p>
           )}
         </div>

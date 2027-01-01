@@ -70,7 +70,7 @@ export function BankDetails({ transaction: txn, className = '' }: BankDetailsPro
         : (categoryName ?? NO_CATEGORY_LABEL);
   const suggestedName = txn.suggested_category_display_name ?? txn.suggested_category_name;
   const suggestionLabel = suggestedName
-    ? `${suggestedName}${
+    ? `${sentence(suggestedName)}${
         txn.suggested_confidence_score != null
           ? ` (${Math.round(txn.suggested_confidence_score * 100)}%)`
           : ''
@@ -102,7 +102,7 @@ export function BankDetails({ transaction: txn, className = '' }: BankDetailsPro
         label="Tipo"
         value={isCredit ? 'Ingreso (CRDT)' : 'Cargo (DBIT)'}
       />
-      <DetailItem label="Categoría" value={shownCategory} />
+      <DetailItem label="Categoría" value={sentence(shownCategory)} />
       <DetailItem label="Sugerencia" value={suggestionLabel} />
       <DetailItem
         label="Método sugerencia"
@@ -113,8 +113,8 @@ export function BankDetails({ transaction: txn, className = '' }: BankDetailsPro
         value={formatCategorizationMethod(txn.categorization_method)}
       />
       <DetailItem label="Confianza" value={confidenceLabel} />
-      <DetailItem label="Referencia banco" value={txn.entry_reference} />
-      <DetailItem label="Código banco" value={txn.bank_transaction_code} />
+      <DetailItem label="Referencia banco" value={txn.entry_reference && sentence(txn.entry_reference)} />
+      <DetailItem label="Código banco" value={txn.bank_transaction_code && sentence(txn.bank_transaction_code)} />
       <DetailItem label="Moneda" value={txn.currency} />
       {hasEuroAmount && (
         <DetailItem

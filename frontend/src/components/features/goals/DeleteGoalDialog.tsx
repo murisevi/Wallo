@@ -24,7 +24,7 @@ export function DeleteGoalDialog({
   error,
 }: DeleteGoalDialogProps) {
   const { dialogRef, titleId } = useModalDialog();
-  const { name } = useAmountText();
+  const { name, problem } = useAmountText();
   const descId = useId();
   const hasSavings = parseFloat(goal.current_amount) > 0;
 
@@ -52,7 +52,7 @@ export function DeleteGoalDialog({
         </p>
         {error && (
           <p role="alert" className="mt-3 text-xs font-medium text-red-600">
-            {error}
+            {problem(error)}
           </p>
         )}
         <div className="sheet-actions mt-5 flex gap-3">

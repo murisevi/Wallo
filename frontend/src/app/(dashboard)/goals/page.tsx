@@ -15,7 +15,7 @@ import GoalsLoading from './loading';
 import type { GoalCreate, GoalUpdate, SavingsGoal } from '@/types/goals';
 
 export default function GoalsPage() {
-  const { sentence } = useAmountText();
+  const { problem } = useAmountText();
   const { data: summary, isLoading, isError, isFetching, refetch } = useGoals();
   const createGoal = useCreateGoal();
   const updateGoal = useUpdateGoal();
@@ -128,7 +128,7 @@ export default function GoalsPage() {
         <>
           {contributionError && (
             <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-700">
-              {sentence(contributionError)}
+              {problem(contributionError)}
             </div>
           )}
 

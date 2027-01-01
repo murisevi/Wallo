@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import type { Transaction } from '@/types';
 import { useDialogOperation } from '@/components/features/ModalDialog';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useRejectTransfer } from '@/hooks/useTransfers';
 import { activeRefund } from '@/lib/refunds';
@@ -20,6 +21,7 @@ interface TransferDetailsProps {
 
 /** Whether a movement is a transfer, why, and the way to change it. */
 export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
+  const { problem } = useAmountText();
   const [linking, setLinking] = useState(false);
   const reject = useRejectTransfer();
   const isChanging = useIsChangingMovement();
@@ -64,7 +66,7 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
         </button>
         {reject.isError && (
           <p role="alert" className="mt-2 text-xs text-red-600">
-            {reject.error.message}
+            {problem(reject.error.message)}
           </p>
         )}
       </section>

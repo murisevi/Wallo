@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
@@ -24,6 +25,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const [limits, setLimits] = useState<Record<string, string>>(
     Object.fromEntries(budgets.map((b) => [b.id, savedLimit(b)])),
   );
+  const { sentence, problem } = useAmountText();
   const [error, setError] = useState('');
 
   async function handleSave() {
@@ -95,7 +97,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
               </p>
             )}
             {budgets.map((b) => {
-              const categoryName = b.category_display_name ?? b.category_name;
+              const categoryName = sentence(b.category_display_name ?? b.category_name);
               return (
                 <div
                   key={b.id}
@@ -133,7 +135,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
           </DialogFields>
         </div>
 
-        {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{error}</p>}
+        {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{problem(error)}</p>}
 
         <div className="sheet-actions mt-5 flex gap-3">
           <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors">

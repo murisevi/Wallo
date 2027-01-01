@@ -229,7 +229,7 @@ const COMPACT_NODE_WIDTH = 12;
 const COMPACT_LABEL_GAP = 6;
 
 export default function CashflowSankeyChart({ data }: Props) {
-  const { amount } = useAmountText();
+  const { amount, sentence } = useAmountText();
   const containerRef = useRef<HTMLDivElement>(null);
   const [svgWidth, setSvgWidth] = useState(720);
   const [layout, setLayout] = useState<LayoutGraph | null>(null);
@@ -412,7 +412,7 @@ export default function CashflowSankeyChart({ data }: Props) {
             const labelY = isCenter ? node.y0 - 18 : midY;
             const anchor = isCenter ? 'middle' : labelOnLeft ? 'end' : 'start';
 
-            const rawLabel = node.label;
+            const rawLabel = sentence(node.label);
             const displayLabel =
               rawLabel.length > maxLabel ? `${rawLabel.slice(0, maxLabel - 2)}…` : rawLabel;
 
@@ -484,8 +484,8 @@ export default function CashflowSankeyChart({ data }: Props) {
           style={{ left: tooltip.x + 14, top: tooltip.y - 34 }}
         >
           {tooltip.target.kind === 'node'
-            ? `${tooltip.target.label}: ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`
-            : `${tooltip.target.sourceLabel} → ${tooltip.target.targetLabel}  ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`}
+            ? `${sentence(tooltip.target.label)}: ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`
+            : `${sentence(tooltip.target.sourceLabel)} → ${sentence(tooltip.target.targetLabel)}  ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`}
         </div>
       )}
     </div>

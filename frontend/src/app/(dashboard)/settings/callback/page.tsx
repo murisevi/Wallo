@@ -3,9 +3,11 @@
 import { CheckCircle, ExternalLink, Loader2, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useBankCallback } from '@/hooks/useBankCallback';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { ENABLE_BANKING_CP_URL } from '@/lib/countries';
 
 function CallbackContent() {
+  const { problem } = useAmountText();
   const { status, errorMsg, noAccounts } = useBankCallback();
 
   if (status === 'loading') {
@@ -33,7 +35,7 @@ function CallbackContent() {
       <XCircle size={44} className="text-red-400" />
       <div>
         <p className="text-base font-bold text-[#1a1a1a]">No se pudo completar la conexión</p>
-        {errorMsg && <p className="mt-1 text-sm text-red-500">{errorMsg}</p>}
+        {errorMsg && <p className="mt-1 text-sm text-red-500">{problem(errorMsg)}</p>}
         {noAccounts && (
           <a
             href={ENABLE_BANKING_CP_URL}

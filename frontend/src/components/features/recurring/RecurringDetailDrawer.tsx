@@ -91,7 +91,7 @@ export function RecurringDetailDrawer({
 }: RecurringDetailDrawerProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const fieldId = useId();
-  const { hidden, amount: formatAmountText, sentence, name, coverField } = useAmountText();
+  const { hidden, amount: formatAmountText, sentence, name, problem, coverField } = useAmountText();
 
   const { data: detail, isLoading, isError } = useRecurringDetail(chargeId);
   const { data: categories } = useCategories();
@@ -273,7 +273,7 @@ export function RecurringDetailDrawer({
           role="alert"
           className="border-b border-red-100 bg-red-50 px-6 py-3 text-xs font-medium text-red-600"
         >
-          {errorMsg}
+          {problem(errorMsg)}
         </p>
       )}
 

@@ -70,7 +70,7 @@ export function EditGoalModal({
   error,
 }: EditGoalModalProps) {
   const { dialogRef, titleId } = useModalDialog();
-  const { name: shownName, coverField } = useAmountText();
+  const { name: shownName, problem, coverField } = useAmountText();
   const fieldId = useId();
   const completeTriggerRef = useRef<HTMLButtonElement>(null);
   const confirmCancelRef = useRef<HTMLButtonElement>(null);
@@ -280,7 +280,7 @@ export function EditGoalModal({
           </DialogFields>
           {error && (
             <p role="alert" className="text-xs font-medium text-red-600">
-              {error}
+              {problem(error)}
             </p>
           )}
           <div className="sheet-actions flex gap-3 pt-2">

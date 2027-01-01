@@ -46,9 +46,9 @@ if (!contextOptions) {
 }
 
 const AMOUNT_LEAK =
-  /\d[\d.,]*[\s\u00a0\u202f]?(?:€|US\$|£|\$|(?:EUR|DKK|USD|GBP|CHF|SEK|NOK)\b)/g;
+  /\d[\d.,]*\s?(?:€|US\$|£|\$|(?:EUR|DKK|USD|GBP|CHF|SEK|NOK)\b)|[€£$]\s?\d[\d.,]*/gi;
 const IBAN_LEAK =
-  /\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}\b|(?: \d{4}){2,7}(?: \d{1,3}(?![\d.,]))?)/g;
+  /(?<![a-z0-9])[a-z]{2}\d{2}(?:(?=[a-z]*\d)[a-z0-9]{11,30}\b|(?: \d{4}){2,7}(?: \d{1,3}(?![\d.,]))?)/gi;
 const QUANTITY_TIMES_LEAK = /\d[\d.,]*\s*×/g;
 
 const snapshots = {};
@@ -68,7 +68,10 @@ async function waitQuiet(page, timeoutMs = 15_000) {
   await page.waitForTimeout(350);
 }
 
-/** Names as somebody could write them, in the answers of the server and not in its data. */
+/** In capitals and not, before and after its currency, and with digits of another writing. */
+const SAID = '49,90 € 125 DKK €79,90 １２３,４５ € DK0000000000000000 de Es0000000000000000004567';
+
+/** Free texts as somebody could write them, in the answers of the server and not in its data. */
 function withPrivateNames(value) {
   if (Array.isArray(value)) return value.map(withPrivateNames);
   if (value === null || typeof value !== 'object') return value;
@@ -76,10 +79,15 @@ function withPrivateNames(value) {
     Object.entries(value).map(([key, item]) => [key, withPrivateNames(item)]),
   );
   const add = (key) => {
-    if (typeof result[key] === 'string') result[key] += ' 49,90 € DK0000000000000000';
+    if (typeof result[key] === 'string') result[key] += ` ${SAID}`;
   };
   if ('periodicity' in result) add('display_name'); // A recurring charge
   if ('target_amount' in result || 'iban' in result) add('name'); // A goal and an account
+  if ('label' in result && 'amount' in result) add('label'); // Who pays, in a report
+  if ('color' in result || 'percentage' in result) add('display_name'); // A category
+  for (const key of ['category_display_name', 'suggested_category_display_name']) add(key);
+  if ('entry_reference' in result || 'other' in result || 'outflow' in result) add('description');
+  for (const key of ['creditor_name', 'debtor_name', 'entry_reference', 'comparison_message']) add(key);
   add('recurring_display_name');
   add('note');
   add('notes');
@@ -87,7 +95,7 @@ function withPrivateNames(value) {
 }
 
 async function writePrivateNames(page) {
-  const paths = /\/api\/v1\/(dashboard|recurring-charges|goals|transactions|banking\/accounts)\b/;
+  const paths = /\/api\/v1\/(dashboard|recurring-charges|goals|transactions|categories|budgets|reports|banking\/accounts)\b/;
   await page.route(paths, async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
     const response = await route.fetch();
@@ -234,7 +242,7 @@ async function collectScreen(page) {
 
 function scanLeaks(screenName, data) {
   const checkMatches = (source, texts) => {
-    for (const text of texts) {
+    for (const text of texts.map((each) => each.normalize('NFKC'))) {
       for (const match of text.matchAll(AMOUNT_LEAK)) {
         leaks.push(`${screenName} [${source}] amount: "${match[0]}" in "${text.slice(0, 140)}"`);
       }

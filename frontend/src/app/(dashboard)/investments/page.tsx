@@ -19,6 +19,7 @@ import {
   useSyncInvestmentsWhenDue,
   useUpdateConnection,
 } from '@/hooks/useInvestments';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { ApiError } from '@/lib/api';
 import { queries } from '@/lib/queries';
 import { preloadCharts } from '@/components/charts';
@@ -66,6 +67,7 @@ function ErrorWithoutDataView({
 }: {
   connection: InvestmentConnectionResponse;
 }) {
+  const { problem } = useAmountText();
   const [token, setToken] = useState('');
   const [queryId, setQueryId] = useState(connection.query_id);
   const [expiresAt, setExpiresAt] = useState(connection.token_expires_at ?? '');
@@ -140,8 +142,10 @@ function ErrorWithoutDataView({
         <div>
           <p className="font-semibold">Error al conectar con Interactive Brokers</p>
           <p className="mt-1 text-amber-800">
-            {connection.last_error_message ??
-              'Revisa tu token y la configuración de la consulta en Client Portal.'}
+            {problem(
+              connection.last_error_message ??
+                'Revisa tu token y la configuración de la consulta en Client Portal.',
+            )}
           </p>
         </div>
       </div>
@@ -278,6 +282,7 @@ function ErrorWithoutDataView({
 }
 
 export default function InvestmentsPage() {
+  const { problem } = useAmountText();
   const {
     data: connection,
     isLoading,
@@ -387,13 +392,13 @@ export default function InvestmentsPage() {
 
           {connection.last_error_message && (
             <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-xs text-amber-800">
-              {connection.last_error_message}
+              {problem(connection.last_error_message)}
             </p>
           )}
 
           {syncError && (
             <p role="alert" className="mt-4 text-xs font-medium text-red-600">
-              {syncError}
+              {problem(syncError)}
             </p>
           )}
 

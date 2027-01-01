@@ -62,7 +62,7 @@ export function RecurringCreateModal({
   const { data: categories } = useCategories();
   const { create } = useRecurringChargeActions();
   const isChanging = useIsChangingMovement();
-  const { coverField } = useAmountText();
+  const { problem, coverField } = useAmountText();
 
   const [displayName, setDisplayName] = useState(initialValues?.display_name ?? '');
   const [direction, setDirection] = useState<RecurringDirection>(
@@ -381,7 +381,7 @@ export function RecurringCreateModal({
 
           {errorMsg && (
             <p role="alert" className="text-xs font-medium text-red-600">
-              {errorMsg}
+              {problem(errorMsg)}
             </p>
           )}
 

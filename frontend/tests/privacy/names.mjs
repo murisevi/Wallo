@@ -1,17 +1,19 @@
 /**
- * With the eye closed, a name that somebody wrote with an amount or an IBAN is not read
- * anywhere: recurring charges, goals, accounts, the greeting and the notices. After npm run
- * build, with Playwright and its browsers installed:
+ * With the eye closed, no amount and no IBAN is read in what a person, a bank or an error
+ * says, in any kind of digits: names, descriptions, references, categories and notices. After
+ * npm run build, with Playwright and its browsers installed:
  *   node tests/privacy/names.mjs [webkit|chromium ...]
  */
 import assert from 'node:assert/strict';
 import { newPage, playwright, startApp } from '../app.mjs';
+import { CATEGORIES, createBank } from '../mobile/bank.mjs';
 
 const engines = process.argv.length > 2 ? process.argv.slice(2) : ['webkit', 'chromium'];
 const IBAN = 'DK0000000000000000';
-/** All of them invented. The last two are as the server leaves them after cleaning a name. */
-const PRIVATE = ['49,90 €', IBAN, '123.45 Dkk', 'Dk0000000000000000'];
-const SECRET = /49,90|79,90|79,00|123\.45|0{6}/i;
+/** All of them invented. The third and the fourth, as the server leaves them after cleaning a name. */
+const PRIVATE = ['49,90 €', IBAN, '123.45 Dkk', 'Dk0000000000000000', '１２３,４５ €', '€54321'];
+const SECRET = /49,90|79,90|79,00|123[.,]45|54321|0{6}/i;
+const NEUTRAL = 'No se pudo completar la operación. Inténtalo de nuevo.';
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' };
 const COMPUTER = { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' };
 
@@ -51,7 +53,7 @@ function answer(first) {
     if (path === '/recurring-charges/') {
       return { json: { items: charges, summary: {
         ...totals, monthly_expenses: '0', monthly_income: '0', monthly_net: '0', annual_expenses: '0', annual_income: '0',
-        remaining_this_month_expenses: '0', remaining_this_month_income: '0', active_count: 4, suggested_count: 4, overdue_count: 0,
+        remaining_this_month_expenses: '0', remaining_this_month_income: '0', active_count: PRIVATE.length, suggested_count: PRIVATE.length, overdue_count: 0,
       } } };
     }
     if (path === '/recurring-charges/cold-start-hints') return { json: [] };
@@ -60,7 +62,7 @@ function answer(first) {
     if (path === '/goals/') {
       return { json: {
         goals: PRIVATE.map((_, index) => goal(index)), total_saved: '40', total_target: '400', total_balance: '1', reserved_for_goals: '40',
-        available_to_reserve: '1', active_count: 4, completed_count: 0,
+        available_to_reserve: '1', active_count: PRIVATE.length, completed_count: 0,
       } };
     }
     // To open the page of a bank, which fails and says why.
@@ -79,21 +81,162 @@ function readable(page) {
     for (const field of document.querySelectorAll('input:not([data-amount-input]), textarea')) {
       if (getComputedStyle(field).webkitTextSecurity !== 'disc') found.push(field.value);
     }
-    return found.join('\n');
+    return found.join('\n').normalize('NFKC');
   });
+}
+
+async function nothingIsRead(page, what) {
+  const text = await readable(page);
+  assert.deepEqual(text.split('\n').filter((line) => SECRET.test(line)), [], what);
+}
+
+/** What the bank says of a movement, the categories of the user, and why something failed. */
+async function movementsAreCovered(browser, url, isPhone) {
+  const bank = createBank(20);
+  const own = { ...CATEGORIES[3], name: 'Viaje 54321 €', display_name: 'Viaje 54321 €', is_custom: true };
+  const says = ['Cobro 54321 DKK', '€49,90', 'Comercio dk0000000000000000', 'Tienda 1365 １２３,４５ €'];
+  bank.movements = bank.movements.map((one, index) => ({
+    ...one,
+    description: says[index % says.length],
+    creditor_name: PRIVATE[index % PRIVATE.length],
+    debtor_name: 'Ana ٥٤٣٢١ €'.replace('٥٤٣٢١', index % 2 ? '٥٤٣٢١' : '５４３２１'),
+    entry_reference: 'Ref ES0000000000000000004567',
+    bank_transaction_code: 'PAGO 54321 kr',
+    recurring_display_name: one.recurring_display_name && 'Gimnasio 54321',
+    ...(one.category?.id === own.id && { category: own, category_display_name: own.display_name }),
+    ...(one.suggested_category && { suggested_category: own, suggested_category_display_name: own.display_name }),
+    ...(one.refund?.category && { refund: { ...one.refund, category: own } }),
+  }));
+  bank.unconfirmed = bank.unconfirmed.map((one) => ({ ...one, name: says[0], suggested_category: own }));
+  const closed = await newPage(browser, url, isPhone ? PHONE : COMPUTER);
+  const { page } = closed;
+  page.setDefaultTimeout(15_000);
+  closed.answer = (path, request) => {
+    if (path === '/categories/') return { json: [...CATEGORIES.slice(0, 3), own, ...CATEGORIES.slice(4)] };
+    if (request.method() === 'GET' || path === '/transactions/search') return bank.answer(path, request);
+    return { status: 400, json: { detail: 'Ejemplo 79,00 € DK0000000000000000' } };
+  };
+  await page.addInitScript(() => localStorage.setItem('wallo:hide_amounts', '1'));
+  const nothingIn = (what) => nothingIsRead(page, `${what}, ${isPhone ? 'phone' : 'computer'}`);
+  const dialog = page.locator('dialog[open]');
+  const picker = page.getByRole('dialog', { name: 'Editar categoría' });
+  await page.goto(`${url}/transactions`);
+  await page.getByText('Cobro •••• DKK').first().waitFor();
+  assert.ok((await readable(page)).includes('Tienda 1365 •••• €'), 'the number of a shop is still read');
+  await nothingIn('the movements');
+
+  if (isPhone) {
+    const rows = page.locator('[data-movement]');
+    for (const id of ['bread', 'lumen', 'refund', 'music']) {
+      await page.locator(`[data-movement="${id}"]`).tap();
+      await dialog.locator('summary').tap();
+      await nothingIn(`the sheet of ${id}`);
+      if (id === 'lumen') {
+        await dialog.getByRole('button', { name: /^Confirmar/ }).tap();
+        await dialog.getByText(NEUTRAL).waitFor();
+        await nothingIn('the error of a sheet');
+        await dialog.getByRole('button', { name: 'Elegir categoría' }).tap();
+      }
+      if (id === 'refund') {
+        await dialog.getByRole('button', { name: /^No es una devolución/ }).tap();
+        await dialog.getByText(NEUTRAL).waitFor();
+        await nothingIn('the error of a refund');
+      }
+      if (id !== 'lumen') {
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'detached' });
+        continue;
+      }
+      await picker.getByText('Transporte').tap();
+      await picker.getByRole('button', { name: 'Guardar' }).tap();
+      await picker.getByText(NEUTRAL).waitFor();
+      await nothingIn('choosing a category, and its error');
+      await page.reload();
+      await rows.first().waitFor();
+      if (await dialog.count()) await page.keyboard.press('Escape');
+      await dialog.first().waitFor({ state: 'detached' });
+    }
+    await page.locator('header').getByRole('button', { name: 'Filtros' }).tap();
+    await nothingIn('the filters');
+    await page.goto(`${url}/transactions?category_id=${own.id}`);
+    await page.getByText(/^Viaje ••••/).first().waitFor();
+    await nothingIn('a filter that is on');
+  } else {
+    // Only one is open at a time. The fifth is the one with a suggestion.
+    for (const index of [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 4]) {
+      await page.locator('tbody tr.cursor-pointer').nth(index).getByRole('button', { name: 'Ver detalles' }).click();
+      await nothingIn(`the details of ${index}`);
+    }
+    await page.getByRole('button', { name: 'Elegir categoría' }).click();
+    await dialog.getByText('Transporte').click();
+    await dialog.getByRole('button', { name: 'Guardar' }).click();
+    await dialog.getByText(NEUTRAL).waitFor();
+    await nothingIn('choosing a category, and its error');
+  }
+  await page.context().close();
+}
+
+/** The budgets and the reports, which draw the categories of the user. */
+async function categoriesAreCovered(browser, url, isPhone) {
+  const name = 'Viaje 54321 €';
+  const closed = await newPage(browser, url, isPhone ? PHONE : COMPUTER);
+  const { page } = closed;
+  page.setDefaultTimeout(15_000);
+  const month = new Date();
+  const totals = { currency: 'EUR', unconverted_currencies: [] };
+  closed.answer = (path, request) => {
+    if (path === '/budgets/' && request.method() === 'GET') {
+      return { json: {
+        ...totals, month: month.getMonth() + 1, year: month.getFullYear(), total_limit: '100.00', total_spent: '40.00', percentage: 40,
+        total_available: '60.00', status: 'DENTRO DEL LÍMITE', comparison_message: 'Llevas １２３,４５ €', pending_count: 0,
+        budgets: [{
+          id: 'b', category_id: 'c', category_name: name, category_icon: 'car', category_color: '#3B82F6', amount_limit: '100.00',
+          amount_spent: '40.00', percentage: 40, month: month.getMonth() + 1, year: month.getFullYear(),
+        }],
+      } };
+    }
+    if (path.startsWith('/budgets/') && request.method() !== 'GET') return { status: 400, json: { detail: 'Ejemplo 79,00 €' } };
+    if (path === '/reports/overview') {
+      const categories = [{ category_id: 'c', name, display_name: name, amount: '40.00', percentage: 100, color: '#3B82F6' }];
+      return { json: {
+        spending: { total_spending: '40.00', unassigned_refunds: '0', categories }, income: { period: 'month', total_income: '40.00', categories },
+        income_vs_expenses: { data_points: [] }, transfers: { count: 0, amount: '0' }, unconverted_currencies: [], pending_count: 0,
+        balance: { period: 'month', data_points: [], start_balance: '0', end_balance: '0', total_change: '0', total_change_percent: 0 },
+      } };
+    }
+    if (path === '/reports/cashflow') {
+      return { json: {
+        income: [{ label: 'Nómina １２３,４５ €', amount: '40.00' }], expenses: [{ label: name, amount: '40.00', category_id: 'c', color: '#3B82F6' }],
+      } };
+    }
+    return null;
+  };
+  await page.addInitScript(() => localStorage.setItem('wallo:hide_amounts', '1'));
+  await page.goto(`${url}/budgets`);
+  await page.getByText('Viaje •••• €').first().waitFor();
+  await nothingIsRead(page, 'the budgets');
+  await page.getByRole('button', { name: 'Editar Presupuestos' }).click();
+  const dialog = page.locator('dialog[open]');
+  await dialog.locator('input').first().fill('7');
+  await dialog.getByRole('button', { name: 'Guardar Cambios' }).click();
+  await dialog.getByText(NEUTRAL).waitFor();
+  await nothingIsRead(page, 'editing the budgets, and its error');
+  await page.goto(`${url}/reports`);
+  await page.getByText('Viaje •••• €').first().waitFor();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.locator('[data-chart] text').first().waitFor();
+  await nothingIsRead(page, 'the reports');
+  await page.context().close();
 }
 
 async function namesAreCovered(browser, url, where, options, first) {
   const closed = await newPage(browser, url, options);
   const { page } = closed;
+  page.setDefaultTimeout(15_000);
   closed.answer = answer(first);
   await page.addInitScript(() => localStorage.setItem('wallo:hide_amounts', '1'));
   const isPhone = where === 'phone';
-  const nothingIn = async (what) => {
-    const text = await readable(page);
-    const leaks = text.split('\n').filter((line) => SECRET.test(line));
-    assert.deepEqual(leaks, [], `${what}, ${where}, ${PRIVATE[first]}`);
-  };
+  const nothingIn = (what) => nothingIsRead(page, `${what}, ${where}, ${PRIVATE[first]}`);
   const dialog = page.locator('dialog[open]');
 
   await page.goto(`${url}/dashboard`);
@@ -150,6 +293,10 @@ try {
   const results = await Promise.allSettled(engines.map(async (name) => {
     const browser = await playwright[name].launch();
     try {
+      await Promise.all([true, false].flatMap((isPhone) => [
+        movementsAreCovered(browser, app.url, isPhone),
+        categoriesAreCovered(browser, app.url, isPhone),
+      ]));
       await Promise.all(PRIVATE.flatMap((_, first) => [
         namesAreCovered(browser, app.url, 'phone', PHONE, first),
         ...(first < 2 ? [namesAreCovered(browser, app.url, 'computer', COMPUTER, first)] : []),

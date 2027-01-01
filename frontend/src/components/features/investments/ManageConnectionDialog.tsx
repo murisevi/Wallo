@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { AlertCircle, Trash2, X } from 'lucide-react';
 import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { useHasChanged } from '@/hooks/useHasChanged';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useDisconnectBroker, useUpdateConnection } from '@/hooks/useInvestments';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import type { InvestmentConnectionResponse } from '@/types/investments';
@@ -19,6 +20,7 @@ export function ManageConnectionDialog({
   connection,
   onClose,
 }: ManageConnectionDialogProps) {
+  const { problem } = useAmountText();
   const { dialogRef, titleId, close } = useModalDialog();
   const [token, setToken] = useState('');
   const [queryId, setQueryId] = useState(connection.query_id);
@@ -134,7 +136,7 @@ export function ManageConnectionDialog({
             className="mt-4 flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-700"
           >
             <AlertCircle size={15} className="mt-0.5 shrink-0" />
-            <span>{errorMessage}</span>
+            <span>{problem(errorMessage)}</span>
           </div>
         )}
 

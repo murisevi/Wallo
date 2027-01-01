@@ -1,4 +1,5 @@
 import { Ban, Undo2 } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { activeRefund, refundLabel } from '@/lib/refunds';
 import type { Transaction } from '@/types';
 
@@ -14,6 +15,7 @@ const PLAIN = 'bg-[#f3f4f3] text-[#5d605f]';
 
 /** Takes the place of the category if the movement does not count as it seems. */
 export function MovementMark({ transaction, onEdit }: MovementMarkProps) {
+  const { sentence } = useAmountText();
   if (transaction.is_cancelled) {
     return (
       <span title="El banco no lo completó: no cuenta" className={`${PILL} ${PLAIN}`}>
@@ -25,7 +27,7 @@ export function MovementMark({ transaction, onEdit }: MovementMarkProps) {
 
   const refund = activeRefund(transaction);
   if (!refund) return null;
-  const label = refundLabel(refund);
+  const label = sentence(refundLabel(refund));
   const color = refund.category?.color;
   const isButton = onEdit && refund.kind === 'refund';
   const Tag = isButton ? 'button' : 'span';
