@@ -311,7 +311,7 @@ def _shops(recovery: Recovery) -> str:
     return _section(
         f"Comercios que se consultarían a Claude: {len(recovery.shops)}",
         "Solo se envía este nombre, y si se paga con tarjeta o por recibo. No se "
-        "pregunta nada hasta aplicar.",
+        "pregunta nada hasta aplicar. Están también los que esperan otro intento.",
         _table(("Nombre",), ([name] for name in recovery.shops))
         + _table(("No se consultan", "Cuántos"), others),
     )

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
@@ -133,10 +134,43 @@ def question_about(
     return Question(name=name, payment_type=shop.type) if can_ask else None
 
 
+async def find_questions(
+    db: AsyncSession, user_id: uuid.UUID
+) -> dict[uuid.UUID, tuple[str, Question | None]]:
+    """Every movement of the user that can be asked about, now or in another try.
+
+    With the key of its shop, and None if its name cannot leave. ``find_shops`` looks at
+    the last movement of each shop and at those that are due, but both things change on
+    their own: these are all the names that they can give.
+    """
+    rows = (
+        await db.execute(
+            select(Transaction, User.name, BankAccount.name)
+            .join(User, User.id == Transaction.user_id)
+            .join(BankAccount, BankAccount.id == Transaction.account_id)
+            .outerjoin(Merchant, _ITS_PROFILE)
+            .where(
+                Transaction.user_id == user_id,
+                needs_a_profile(),
+                or_(Merchant.key.is_(None), Merchant.status == "pending"),
+            )
+            .order_by(Transaction.id)
+        )
+    ).all()
+    parties = await read_merchants([transaction for transaction, _, _ in rows])
+    return {
+        transaction.id: (
+            transaction.merchant_key or "",
+            question_about(transaction, party, holder),
+        )
+        for (transaction, *holder), party in zip(rows, parties, strict=True)
+    }
+
+
 async def find_shops(
     db: AsyncSession, limit: int | None = ROUND_SIZE
 ) -> dict[str, Question]:
-    """Eligible shops by key. Use limit=None to preview all of them."""
+    """Shops that can be asked about now, by key. Use limit=None for all of them."""
     latest = (
         select(
             Transaction.id,

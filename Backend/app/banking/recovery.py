@@ -66,8 +66,8 @@ from app.banking.statement import (
 )
 from app.categories.merchant_model import Question
 from app.categories.merchant_name import fold
-from app.categories.merchant_profiles import find_shops, needs_a_profile, was_undone
-from app.categories.models import Category, CategoryCorrection, Merchant
+from app.categories.merchant_profiles import find_questions, was_undone
+from app.categories.models import Category, CategoryCorrection
 from app.categories.service import categorize_batch, lock_corrections, read_merchants
 from app.config import settings
 from app.core.cache import commit_and_invalidate_dashboard
@@ -569,28 +569,25 @@ def _own_transfers(
     return found
 
 
-async def _ask_about(
-    db: AsyncSession, before: Mapping[str, Question], rows: Iterable[Transaction]
-) -> tuple[list[str], int]:
-    """The shops that Claude would be asked about, as they would be sent.
+Questions = Mapping[uuid.UUID, tuple[str, Question | None]]
 
-    Also how many cannot be sent. Of other users there is only what they would share
-    with these movements, so nothing of theirs can be in the list.
+
+def _ask_about(
+    before: Questions, after: Questions, ids: Collection[uuid.UUID]
+) -> tuple[list[str], int]:
+    """The names that Claude can receive because of this, as they would be sent.
+
+    Those of the movements of the statement, and those of others that start to need it,
+    like one that stops being a transfer. Also how many shops of the statement cannot be
+    asked about.
     """
-    after = await find_shops(db, limit=None)
-    keys = {row.merchant_key for row in rows if row.merchant_key}
-    names = [after[k].name for k in keys & after.keys() if after[k] != before.get(k)]
-    unknown = await db.scalars(
-        select(Transaction.merchant_key)
-        .outerjoin(Merchant, Merchant.key == Transaction.merchant_key)
-        .where(
-            Transaction.id.in_([row.id for row in rows]),
-            needs_a_profile(),
-            Merchant.key.is_(None),
-        )
-        .distinct()
-    )
-    return sorted(names), len(set(unknown) - after.keys())
+    found = {
+        (question.name, key)
+        for id_, (key, question) in after.items()
+        if question and (id_ in ids or before.get(id_) != (key, question))
+    }
+    keys = {key for id_, (key, _) in after.items() if id_ in ids}
+    return [name for name, _ in sorted(found)], len(keys - {key for _, key in found})
 
 
 def _seal(m: Measurement, recovery: Recovery, body: str, after: _Snapshot) -> str:
@@ -651,7 +648,7 @@ async def _recover(
 
     before = await _snapshot(db, m.user_id)
     figures = await _figures(db, scope.user)
-    shops = await find_shops(db, limit=None)
+    questions = await find_questions(db, m.user_id)
     ids = await _bring(db, scope, m, recovery)
     await _categorise(db, m, ids)
     await match_transfers(db, m.user_id)
@@ -704,7 +701,9 @@ async def _recover(
     recovery.refunds_removed = before.refunds - after.refunds
     recovery.in_transfer = in_transfer
     recovery.own = _own_transfers(scope, m, rows, in_transfer)
-    recovery.shops, recovery.unsendable = await _ask_about(db, shops, rows)
+    recovery.shops, recovery.unsendable = _ask_about(
+        questions, await find_questions(db, m.user_id), ids
+    )
     recovery.gaps = len(gaps)
     recovery.gaps_without_shop = Counter(
         party.type

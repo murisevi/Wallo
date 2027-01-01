@@ -22,6 +22,7 @@ from app.banking import recovery
 from app.banking.models import BankAccount, BankConnection
 from app.banking.recovery import Measurement
 from app.banking.statement import StatementError
+from app.categories import merchant_profiles
 from app.categories.merchant_profiles import find_shops, run_round
 from app.categories.models import (
     CategoryCorrection,
@@ -29,7 +30,7 @@ from app.categories.models import (
     CategoryRunChange,
     Merchant,
 )
-from app.categories.service import correct_category
+from app.categories.service import correct_category, read_merchants
 from app.categories.unconfirmed import list_unconfirmed
 from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
 from app.refunds.models import Refund
@@ -664,6 +665,108 @@ async def test_the_announced_shops_are_the_ones_that_are_asked(
     )
     assert "REVOLUT" not in asked  # Its name cannot leave.
     assert "privacidad</td><td>1</td>" in shown
+
+
+def listed(html: str) -> list[str]:
+    shown = section(html, "Comercios que se consultarían").split("</table>")[0]
+    return re.findall("<td>([^<]*)</td></tr>", shown)
+
+
+async def ask_until_the_end(
+    world: World, model: FakeModel, monkeypatch: pytest.MonkeyPatch
+) -> set[str]:
+    """Every retry, as time goes by. Returns all the names that have left."""
+    now = datetime.now(timezone.utc)
+    for hours in range(0, 48, 4):
+        later = now + timedelta(hours=hours)
+        monkeypatch.setattr(merchant_profiles, "_now", lambda later=later: later)
+        while await run_round(world.sessions, model):
+            pass
+    monkeypatch.undo()
+    return {name for batch in model.asked for name in batch}
+
+
+async def key_of(row: Transaction) -> str:
+    [party] = await read_merchants([row])
+    return party.key
+
+
+async def test_a_shop_that_waits_for_another_try_is_announced(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    whole = await world.run("preview")
+    soon = datetime.now(timezone.utc) + timedelta(minutes=10)
+    key = await key_of(stored(40, ACTIVE, PAYMENTS[0]))
+    await world.add(
+        Merchant(key=key, name="x", payment_type="card", attempts=1, next_try_at=soon)
+    )
+    preview = await world.run("preview")
+    assert listed(preview.html) == listed(whole.html)
+    assert len(listed(whole.html)) == preview.counts["shops"] == 4
+    # Time alone never makes the approval expire.
+    monkeypatch.setattr(merchant_profiles, "_now", lambda: soon + timedelta(hours=1))
+    assert (await world.run("preview")).code == preview.code
+    monkeypatch.undo()
+
+    await world.run("apply", code=preview.code)
+    names = await ask_until_the_end(world, FakeModel(), monkeypatch)
+    assert sorted(names) == listed(preview.html)
+
+
+async def test_the_second_list_has_what_the_first_one_left_waiting(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await world.apply()
+    await run_round(world.sessions, FakeModel(None))
+    await world.run("undo")
+    preview = await world.run("preview")
+    assert preview.counts["shops"] == 4
+    await world.run("apply", code=preview.code)
+    model = FakeModel(None)
+    names = await ask_until_the_end(world, model, monkeypatch)
+    assert sorted(names) == listed(preview.html)
+    # After the last try nobody asks again.
+    await world.run("undo")
+    assert (await world.run("preview")).counts["shops"] == 0
+
+
+async def test_any_movement_of_a_shop_can_be_the_one_that_is_asked(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the last one is looked at, until the user decides it."""
+    last = stored(
+        40, REVOLUT, ("2026-12-30", KIOSK, "-1.00"), creditor_name="ES9121000418450"
+    )
+    last.merchant_key = await key_of(stored(41, ACTIVE, PAYMENTS[0]))
+    await world.add(last)
+    async with world.sessions() as db:
+        assert await find_shops(db, None) == {}  # That name cannot leave.
+    preview = await world.run("preview")
+    await world.run("apply", code=preview.code)
+    async with world.sessions() as db:
+        assert last.merchant_key not in await find_shops(db, None)
+    await world.change(Transaction, last.id, is_manually_corrected=True)
+    names = await ask_until_the_end(world, FakeModel(), monkeypatch)
+    assert sorted(names) == listed(preview.html)
+    assert "KIOSK INVENTADO" in {name.upper() for name in names}
+
+
+async def test_a_visible_shop_that_is_no_longer_a_transfer_is_announced(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spent = stored(40, REVOLUT, ("2026-10-08", shop("Jardin Claro"), "-70.00"))
+    spent.merchant_key = await key_of(spent)
+    other = stored(41, ACTIVE, ("2026-10-08", "Otra cosa", "70.00"))
+    other.account_id = REVOLUT
+    await world.add(spent, other)
+    await world.add(
+        Transfer(user_id=USER, outflow_id=spent.id, inflow_id=other.id, reason="own")
+    )
+    preview = await world.run("preview")
+    assert "JARDIN CLARO" in [name.upper() for name in listed(preview.html)]
+    await world.run("apply", code=preview.code)
+    names = await ask_until_the_end(world, FakeModel(), monkeypatch)
+    assert sorted(names) == listed(preview.html)
 
 
 async def test_shops_to_confirm_with_more_than_one_hundred(
