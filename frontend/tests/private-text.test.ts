@@ -1,9 +1,22 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { HIDDEN_PROBLEM, maskName, maskProblem, maskText } from '@/lib/private-text';
+import { HIDDEN_PROBLEM, IBAN_FORMATS, maskName, maskProblem, maskText } from '@/lib/private-text';
 
 function check(cases: Array<[string, string]>) {
   for (const [input, expected] of cases) assert.equal(maskText(input), expected);
+}
+
+/** Of nobody, with any letters that its country admits and with good check digits. */
+function invent(country: string, format: string, seed: number): string {
+  const admitted: Record<string, string> = { n: '0123456789', a: 'TESPRUBA', c: 'TEST1ABCDEFGH2' };
+  let account = '';
+  for (const [, size, kind] of format.matchAll(/(\d+)([nac])/g)) {
+    for (let index = 0; index < Number(size); index += 1) {
+      account += admitted[kind][(index * (seed + 1) + seed) % admitted[kind].length];
+    }
+  }
+  const digits = Array.from(`${account}${country}00`, (char) => parseInt(char, 36)).join('');
+  return `${country}${String(BigInt(98) - (BigInt(digits) % BigInt(97))).padStart(2, '0')}${account}`;
 }
 
 describe('maskText', () => {
@@ -115,17 +128,81 @@ describe('maskText', () => {
     check(cases);
   });
 
+  it('hides an amount with any spaces before, after and inside', () => {
+    const numbers = [['125'], ['1', '234', ',', '56'], ['1', '.', '234', ',', '56'], ['12', '345', '678'], ['1', '25']];
+    const spaces = [' ', '    ', '\t', '\n', ' \r\n ', '\u00a0\u2009\u202f', '\u3000', '\u2800', '\u0085', ' \u200b '];
+    for (const number of numbers) {
+      for (const inside of spaces) {
+        for (const beside of ['', ...spaces]) {
+          for (const currency of ['€', 'EUR', 'dkk', 'kr', 'US$']) {
+            const amount = number.join(inside);
+            assert.equal(maskText(`Pago ${amount}${beside}${currency} Ana`), `Pago ••••${beside}${currency} Ana`);
+            assert.equal(maskText(`Pago ${currency}${beside}${amount} Ana`), `Pago ${currency}${beside}•••• Ana`);
+          }
+        }
+      }
+    }
+    check([
+      ['Pago 125    EUR', 'Pago ••••    EUR'],
+      ['Ingreso DKK     450', 'Ingreso DKK     ••••'],
+      ['EUR  ( -  125 )', 'EUR  ( -  •••• )'],
+      ['125  ,-  kr', '••••  ,-  kr'],
+      ['2   mill.   €', '••••   mill.   €'],
+      ['125 US $', '•••• US $'],
+      ['Kiosk 49 , 90', 'Kiosk ••••'],
+      ['50 do\u0301lares', '•••• do\u0301lares'],
+      ['12€50 30 EUR', '••••€•••• EUR'],
+      // What is next to it is still read.
+      ['18:30  50 EUR', '18:30  •••• EUR'],
+      ['31/12  50 EUR', '31/12  •••• EUR'],
+      ['12/01/2027, 50 EUR', '12/01/2027, •••• EUR'],
+      ['Navidad 2026  50 EUR', 'Navidad 2026  •••• EUR'],
+      ['€49,90  24 horas', '€••••  24 horas'],
+    ]);
+  });
+
+  it('leaves at most the end of an IBAN of any country', () => {
+    for (const [country, format] of Object.entries(IBAN_FORMATS)) {
+      for (let seed = 0; seed < 6; seed += 1) {
+        const iban = invent(country, format, seed);
+        const groups = iban.match(/.{1,4}/g)!;
+        const covered = `**** ${iban.slice(-4)}`;
+        const written: Array<[string, string]> = [
+          [iban, covered],
+          [`Ref ${iban} ANA`, `Ref ${covered} ANA`],
+          [`Ref${iban}ANA`, `Ref${covered}ANA`],
+          [`12${iban}34`, `12${covered}34`],
+          [`IBAN: ${groups.join(' ')} 125 EUR`, `IBAN: ${covered} •••• EUR`],
+          [`IBAN${groups.join(' \t\n ')}`, `IBAN${covered}`],
+          [groups.join(' - '), covered],
+          [`A ${Array.from(iban).join(' ')}`, `A ${covered}`],
+        ];
+        for (const [text, expected] of written) {
+          assert.equal(maskText(text), expected);
+          assert.equal(maskText(text.toLowerCase()), expected.toLowerCase());
+        }
+      }
+    }
+    // Invented or mistyped: its check digits are not good.
+    check([['Ref MT00TEST12345ABCDEFGHIJKLMNOPQ1', 'Ref **** OPQ1']]);
+  });
+
   it('leaves a number that is not an amount', () => {
     const texts = [
       '7-Eleven', 'Circle K 4021', 'Navidad 2026', 'XK 0092 PAGO', '31.12.2026 TIENDA', '2026-12-31 18:30',
       'Bizum de +34 612 345 678', 'Un 12,50 % de tu cartera', 'hace 3 días', 'Día', 'CaixaBank',
+      'Tienda 24 31.12.2026', 'Día 12/01/2027', 'Tienda  24   Madrid', 'Mesas 24, 25 y 26', 'Tienda 24, - centro',
+      'Compra de 24 botellas de agua',
     ];
     check(texts.map((text) => [text, text]));
   });
 
   it('is quick with a long text', () => {
+    const pieces = [
+      '1', '1 ', '12.', 'ES00 ', 'a1', '12,50 EUR ', '1-', 'cuenta 1 ', '123 ', '1 234,', '1 , ', ' ', '€ ', 'EUR-', '12/1 ',
+    ];
     const started = performance.now();
-    for (const piece of ['1', '1 ', '12.', 'ES00 ', 'a1', '12,50 EUR ', '1-', 'cuenta 1 ']) maskText(piece.repeat(600));
+    for (const piece of pieces) maskText(`€${piece.repeat(600)}x`);
     assert.ok(performance.now() - started < 2000);
   });
 });

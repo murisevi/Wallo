@@ -10,8 +10,9 @@ export const HIDDEN_PROBLEM = 'No se pudo completar la operación. Inténtalo de
 // ─── Reading ─────────────────────────────────────────────────────────────────
 
 /**
- * The text as it is searched: any digit as 0-9, any currency sign as €, one kind of space and
- * of dash, and without invisible characters. `from` and `to` say where each one was.
+ * The text as it is searched: any digit as 0-9, any currency sign as €, one kind of dash, one
+ * space for any run of them, and without accents apart or invisible characters. `from` and
+ * `to` say where each one was.
  */
 interface Reading {
   text: string;
@@ -33,8 +34,8 @@ function plain(char: string): string {
   if (/\p{Sc}/u.test(char)) return '€';
   if (char >= ' ' && char <= '~') return char;
   if (/\p{Nd}/u.test(char)) return digitValue(char);
-  if (/\p{Cf}/u.test(char)) return '';
-  if (/\s/.test(char)) return ' ';
+  if (/[\s\p{Cc}\u115f\u1160\u2800\u3164\uffa0]/u.test(char)) return ' '; // All of them look empty
+  if (/[\p{Cf}\p{M}]/u.test(char)) return '';
   if (/[\p{Pd}\u2212]/u.test(char)) return '-';
   if (char === '\u066b' || char === '\u066c') return ','; // Of Arabic numbers
   if (/['\u2018\u2019\u00b4]/.test(char)) return "'";
@@ -48,6 +49,10 @@ function read(original: string): Reading {
   for (const char of original) {
     const end = index + char.length;
     for (const unit of plain(char).split('')) {
+      if (unit === ' ' && reading.text.endsWith(' ')) {
+        reading.to[reading.to.length - 1] = end;
+        continue;
+      }
       reading.text += unit;
       reading.from.push(index);
       reading.to.push(end);
@@ -70,49 +75,85 @@ const CODES =
   'AED|AFN|ALL|AMD|ANG|AOA|ARS|AUD|AWG|AZN|BAM|BBD|BDT|BGN|BHD|BIF|BMD|BND|BOB|BRL|BSD|BTN|BWP|BYN|BZD|CAD|CDF|CHF|CLF|CLP|CNH|CNY|COP|CRC|CUP|CVE|CZK|DJF|DKK|DOP|DZD|EGP|ERN|ETB|EUR|FJD|FKP|GBP|GEL|GHS|GIP|GMD|GNF|GTQ|GYD|HKD|HNL|HRK|HTG|HUF|IDR|ILS|INR|IQD|IRR|ISK|JMD|JOD|JPY|KES|KGS|KHR|KMF|KPW|KRW|KWD|KYD|KZT|LAK|LBP|LKR|LRD|LSL|LYD|MAD|MDL|MGA|MKD|MMK|MNT|MOP|MRU|MUR|MVR|MWK|MXN|MYR|MZN|NAD|NGN|NIO|NOK|NPR|NZD|OMR|PAB|PEN|PGK|PHP|PKR|PLN|PYG|QAR|RON|RSD|RUB|RWF|SAR|SBD|SCR|SDG|SEK|SGD|SHP|SLE|SOS|SRD|SSP|STN|SYP|SZL|THB|TJS|TMT|TND|TOP|TRY|TTD|TWD|TZS|UAH|UGX|USD|UYU|UZS|VES|VND|VUV|WST|XAF|XCD|XOF|XPF|YER|ZAR|ZMW|ZWG';
 const WORDS =
   'euros?|kr|dkr|kron(?:er?|or)|coronas?|d[oó]lar(?:es)?|dollars?|libras?|pounds?|francos?|pesos?|yen(?:es)?|c[eé]ntimos?|cents?|cts?|øre|zł|zl|kč|ft|lei|ptas?|pesetas?';
-const CURRENCY = `(?:[A-Z]{0,3}€|(?:${CODES}|${WORDS})(?!\\p{L}))`;
-const CURRENCY_BEFORE = `(?:€|(?<!\\p{L})(?:${CODES}|${WORDS})[.:]{0,2})`;
+const CURRENCY = `(?:(?:[A-Z]{0,3}|US )€|(?:${CODES}|${WORDS})(?!\\p{L}))`;
+const CURRENCY_BEFORE = `(?:€|(?<!\\p{L})(?:${CODES}|${WORDS}))[ .:(+-]*`;
 const SCALE = '(?: ?(?:k|m|mm|mil|mill|mio|mrd|mill[oó]n|millones)\\.?)?';
 /** Not in the middle of another number. */
 const START = "(?<!\\d)(?<!\\d[.,'])";
-const NUMBER = `${START}(?:\\d{1,3}(?:[ .,']\\d{3})+(?!\\d)(?:[.,]\\d+)?|\\d+(?:[.,']\\d+)*)`;
-const TWO_DECIMALS = `${START}(?:\\d{1,3}(?:[ .,']\\d{3})+|\\d+)[.,]\\d{2}(?!\\d)`;
-const ENDING = "(?:[.,]-{1,2})?";
+/** Without a currency, "24, 25" are two numbers, but nobody writes "24 , 25" for them. */
+const SEPARATOR = "(?:[.,']| [.,'] ?)";
+const DECIMAL = '(?:[.,]| [.,] ?)';
+const TWO_DECIMALS = `${START}(?:\\d{1,3}(?:(?: |${SEPARATOR})\\d{3})+|\\d+)${DECIMAL}\\d{2}(?!\\d)`;
+
+/**
+ * Next to a currency, a number may be broken anywhere: "1 25 , 50 €". A space does not join
+ * what is before it when that has its decimals, or is as long as a year or the number of a
+ * shop, or ends a date or a time, unless thousands follow. There must be only one way to read
+ * each space: with two, the time doubles with every group.
+ */
+const GAP = '(?<!\\d{4}|[.,]\\d{2}) (?!(?<=\\d[/:-]\\d{1,3} )(?!\\d{3}(?!\\d)))';
+const JOINT = `(?: ?[.,'] ?|${GAP})`;
+/** Only from its beginning, so that a long row of numbers is read once. */
+const BROKEN = `(?<!\\d)(?<!\\d${JOINT})\\d+(?:${JOINT}\\d+)*`;
+const ENDING = '(?: ?[.,] ?-+)?';
 
 const DATES = new RegExp(
-  `(?<![\\d.,-])(?:\\d{4}([-/.])(?:0?[1-9]|1[0-2])\\1(?:[12]\\d|3[01]|0?[1-9])|(?:[12]\\d|3[01]|0?[1-9])([-/.])(?:0?[1-9]|1[0-2])\\2(?:19|20)?\\d{2})(?![\\d]|[.,-]\\d| {0,3}${CURRENCY})`,
+  `(?<![\\d.,-])(?:\\d{4}([-/.])(?:0?[1-9]|1[0-2])\\1(?:[12]\\d|3[01]|0?[1-9])|(?:[12]\\d|3[01]|0?[1-9])([-/.])(?:0?[1-9]|1[0-2])\\2(?:19|20)?\\d{2})(?![\\d]|[.,-]\\d| ?${CURRENCY})`,
   'giu',
 );
 const PHONES = /(?<![\d+])\+\d{1,3}[ -]?\d(?:[ -]?\d){6,10}(?![ -]?\d)/g;
 
 /** With two decimals the currency that follows is its own, and not of the next number. */
 const WHOLE_AMOUNTS = new RegExp(
-  `(?<!${CURRENCY_BEFORE} {0,3}[-+(]?)${TWO_DECIMALS} {0,3}${CURRENCY}`,
+  `(?<!${CURRENCY_BEFORE})${BROKEN}(?<=\\d ?[.,] ?\\d{2}) ?${CURRENCY}`,
   'giu',
 );
 const AMOUNTS = [
   // "125 DKK", "1.234 €", "125,- kr", "2k €", "12€50"
-  new RegExp(`${NUMBER}${ENDING}${SCALE} {0,3}${CURRENCY}(?:\\d{2}(?!\\d))?`, 'giu'),
+  new RegExp(`${BROKEN}${ENDING}${SCALE} ?${CURRENCY}(?:\\d{2}(?!\\d| ?[.,']? ?\\d))?`, 'giu'),
   // "€49,90", "EUR: 125", "kr. -100"
-  new RegExp(`${CURRENCY_BEFORE} {0,3}[-+(]? ?${NUMBER}`, 'giu'),
+  new RegExp(`${CURRENCY_BEFORE}${BROKEN}`, 'giu'),
   // "49,90", "1.234.567", "125,-": nobody writes the number of a shop like this.
   new RegExp(`${TWO_DECIMALS}(?![.,]\\d)(?! ?%)`, 'gu'),
-  new RegExp(`${START}\\d{1,3}(?:[.,']\\d{3})+(?:[.,]\\d{1,2})?(?!\\d|[.,]\\d)(?! ?%)`, 'gu'),
-  new RegExp(`${START}\\d+(?:[.,]\\d+)*[.,]-{1,2}(?![\\d-])`, 'gu'),
+  new RegExp(`${START}\\d{1,3}(?:${SEPARATOR}\\d{3})+(?:${DECIMAL}\\d{1,2})?(?!\\d|[.,]\\d)(?! ?%)`, 'gu'),
+  new RegExp(`${START}\\d+(?:[.,]\\d+)* ?[.,]-+(?![\\d-])`, 'gu'),
 ];
 
-const IBAN_LENGTHS: Record<string, number> = {
-  AD: 24, AE: 23, AL: 28, AT: 20, AZ: 28, BA: 20, BE: 16, BG: 22, BH: 22, BR: 29, BY: 28, CH: 21, CR: 22,
-  CY: 28, CZ: 24, DE: 22, DK: 18, DO: 28, EE: 20, EG: 29, ES: 24, FI: 18, FO: 18, FR: 27, GB: 22, GE: 22,
-  GI: 23, GL: 18, GR: 27, GT: 28, HR: 21, HU: 28, IE: 22, IL: 23, IQ: 23, IS: 26, IT: 27, JO: 30, KW: 30,
-  KZ: 20, LB: 28, LC: 32, LI: 21, LT: 20, LU: 20, LV: 21, LY: 25, MC: 27, MD: 24, ME: 22, MK: 19, MR: 27,
-  MT: 31, MU: 30, NL: 18, NO: 15, PK: 24, PL: 28, PS: 29, PT: 25, QA: 29, RO: 24, RS: 22, SA: 24, SC: 31,
-  SE: 24, SI: 19, SK: 24, SM: 27, ST: 25, SV: 28, TL: 23, TN: 24, TR: 26, UA: 29, VA: 22, VG: 24, XK: 20,
+/** What follows the country and the two check digits: n is a digit, a is a letter, c is both. */
+export const IBAN_FORMATS: Record<string, string> = {
+  AD: '8n12c', AE: '19n', AL: '8n16c', AT: '16n', AZ: '4a20c', BA: '16n', BE: '12n', BG: '4a6n8c',
+  BH: '4a14c', BI: '23n', BR: '23n1a1c', BY: '4c4n16c', CH: '5n12c', CR: '18n', CY: '8n16c', CZ: '20n',
+  DE: '18n', DJ: '23n', DK: '14n', DO: '4c20n', EE: '16n', EG: '25n', ES: '20n', FI: '14n',
+  FK: '2a12n', FO: '14n', FR: '10n11c2n', GB: '4a14n', GE: '2a16n', GI: '4a15c', GL: '14n',
+  GR: '7n16c', GT: '24c', HN: '4a20n', HR: '17n', HU: '24n', IE: '4a14n', IL: '19n', IQ: '4a15n',
+  IS: '22n', IT: '1a10n12c', JO: '4a4n18c', KW: '4a22c', KZ: '3n13c', LB: '4n20c', LC: '4a24c',
+  LI: '5n12c', LT: '16n', LU: '3n13c', LV: '4a13c', LY: '21n', MC: '10n11c2n', MD: '20c', ME: '18n',
+  MK: '3n10c2n', MN: '16n', MR: '23n', MT: '4a5n18c', MU: '4a19n3a', NI: '4a20n', NL: '4a10n',
+  NO: '11n', OM: '3n16c', PK: '4a16c', PL: '24n', PS: '4a21c', PT: '21n', QA: '4a21c', RO: '4a16c',
+  RS: '18n', RU: '14n15c', SA: '2n18c', SC: '4a20n3a', SD: '14n', SE: '20n', SI: '15n', SK: '20n',
+  SM: '1a10n12c', SO: '19n', ST: '21n', SV: '4a20n', TL: '19n', TN: '20n', TR: '6n16c', UA: '6n19c',
+  VA: '18n', VG: '4a16n', XK: '16n', YE: '4a4n18c',
 };
+const KINDS: Record<string, string> = { n: '\\d', a: '[A-Z]', c: '[A-Z0-9]' };
+
+/** Of a country: its whole length, how it is written, and how many digits it always has. */
+function readFormat(format: string) {
+  const parts = Array.from(format.matchAll(/(\d+)([nac])/g), ([, size, kind]) => ({ size: Number(size), kind }));
+  const sizeOf = (some: typeof parts) => some.reduce((total, { size }) => total + size, 0);
+  return {
+    length: 4 + sizeOf(parts),
+    shape: new RegExp(`^.{4}${parts.map(({ size, kind }) => `${KINDS[kind]}{${size}}`).join('')}$`, 'i'),
+    digits: sizeOf(parts.filter(({ kind }) => kind === 'n')),
+  };
+}
+
+const COUNTRIES = new Map(
+  Object.entries(IBAN_FORMATS).map(([country, format]) => [country, readFormat(format)]),
+);
 /** An IBAN cut short or of an unknown country: what remains of it is still of an account. */
 const LOOSE_IBANS = [
   /(?<![A-Z0-9])[A-Z]{2}\d{2}[A-Z0-9]{11,30}(?![A-Z0-9])/gi,
-  /(?<![A-Z0-9])[A-Z]{2}\d{2}(?:[ .-]\d{4}){2,7}(?:[ .-]\d{1,3}(?![\d.,]))?/gi,
+  /(?<![A-Z0-9])[A-Z]{2}\d{2}(?:[ .-]+\d{4}){2,7}(?:[ .-]+\d{1,3}(?![\d.,]))?/gi,
 ];
 /** Without letters: of Spain, of Denmark, a card... An invoice or a phone are shorter. */
 const ACCOUNTS = [
@@ -139,17 +180,51 @@ function digitsOf(match: RegExpMatchArray): Span {
 const withoutSpan = (text: string, { start, end }: Span) =>
   text.slice(0, start) + '\0'.repeat(end - start) + text.slice(end);
 
-/** Written together or in any groups, with the length that its country gives it. */
-function findIbans(text: string): Span[] {
+/** The check digits of an IBAN: its letters are numbers from 10, and the remainder is 1. */
+function isChecked(iban: string): boolean {
+  let rest = 0;
+  for (const char of iban.slice(4) + iban.slice(0, 4)) {
+    const value = parseInt(char, 36);
+    rest = (rest * (value > 9 ? 100 : 10) + value) % 97;
+  }
+  return rest === 1;
+}
+
+/** The valid ones, with any letters, and with any spaces and signs between their characters. */
+function findValidIbans(text: string): Span[] {
+  const spans: Span[] = [];
+  const places: number[] = [];
+  let joined = '';
+  for (let index = 0; index < text.length; index += 1) {
+    const isPart = /[A-Z0-9]/i.test(text[index]);
+    if (!isPart && !/\p{L}/u.test(text[index])) continue;
+    joined += isPart ? text[index] : '\0';
+    places.push(index);
+  }
+  let after = 0;
+  for (const { index, 0: head } of joined.matchAll(/[A-Z]{2}\d{2}/gi)) {
+    const country = COUNTRIES.get(head.slice(0, 2).toUpperCase());
+    if (!country || index < after) continue;
+    const iban = joined.slice(index, index + country.length);
+    if (!country.shape.test(iban) || !isChecked(iban)) continue;
+    after = index + country.length;
+    spans.push({ start: places[index], end: places[after - 1] + 1, tail: iban.slice(-4) });
+  }
+  return spans;
+}
+
+/** The ones that only look like it: mistyped, or invented. */
+function findLikelyIbans(text: string): Span[] {
   const spans: Span[] = [];
   for (const { index, 0: head } of text.matchAll(/[A-Z]{2}\d{2}/gi)) {
-    const length = IBAN_LENGTHS[head.slice(0, 2).toUpperCase()];
-    if (!length || (spans.at(-1)?.end ?? 0) > index) continue;
-    const [found] = new RegExp(`^(?:[A-Z0-9][ .-]{0,2}){${length - 1}}[A-Z0-9](?!\\d)`, 'i').exec(
+    const country = COUNTRIES.get(head.slice(0, 2).toUpperCase());
+    if (!country || (spans.at(-1)?.end ?? 0) > index) continue;
+    const [found] = new RegExp(`^(?:[A-Z0-9][ .-]*){${country.length - 1}}[A-Z0-9](?!\\d)`, 'i').exec(
       text.slice(index),
     ) ?? [''];
+    const hasShape = country.digits >= 4 && country.shape.test(found.replace(/[ .-]/g, ''));
     // "ES24 SOLE CAFE BARS" is a shop.
-    if (countOf(found, /\d/g) >= length / 2) {
+    if (hasShape || countOf(found, /\d/g) >= country.length / 2) {
       spans.push({ start: index, end: index + found.length, tail: lastFour(found) });
     }
   }
@@ -160,9 +235,12 @@ const lastFour = (account: string) => account.replace(/[^A-Z0-9]/gi, '').slice(-
 
 function findPrivate(reading: string): Span[] {
   let text = reading;
-  const ibans = findIbans(text);
-  const spans = [...ibans];
-  for (const span of ibans) text = withoutSpan(text, span);
+  const spans: Span[] = [];
+  for (const find of [findValidIbans, findLikelyIbans]) {
+    const ibans = find(text);
+    spans.push(...ibans);
+    for (const span of ibans) text = withoutSpan(text, span);
+  }
   for (const match of text.matchAll(DATES)) {
     text = withoutSpan(text, { start: match.index, end: match.index + match[0].length });
   }

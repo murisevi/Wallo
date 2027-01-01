@@ -12,7 +12,13 @@ const engines = process.argv.length > 2 ? process.argv.slice(2) : ['webkit', 'ch
 const IBAN = 'DK0000000000000000';
 /** All of them invented. The third and the fourth, as the server leaves them after cleaning a name. */
 const PRIVATE = ['49,90 €', IBAN, '123.45 Dkk', 'Dk0000000000000000', '１２３,４５ €', '€54321'];
-const SECRET = /49,90|79,90|79,00|123[.,]45|54321|0{6}/i;
+/** With almost only letters, and the check digits that it needs. */
+const LETTERS = (() => {
+  const account = 'TEST12345ABCDEFGHIJKLMNOPQ1';
+  const digits = Array.from(`${account}MT00`, (char) => parseInt(char, 36)).join('');
+  return `MT${String(98n - (BigInt(digits) % 97n)).padStart(2, '0')}${account}`;
+})();
+const SECRET = /49,90|79,90|79,00|123[.,]45|54321|0{6}|TEST ?1234/i;
 const NEUTRAL = 'No se pudo completar la operación. Inténtalo de nuevo.';
 const PHONE = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' };
 const COMPUTER = { viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' };
@@ -94,14 +100,15 @@ async function nothingIsRead(page, what) {
 async function movementsAreCovered(browser, url, isPhone) {
   const bank = createBank(20);
   const own = { ...CATEGORIES[3], name: 'Viaje 54321 €', display_name: 'Viaje 54321 €', is_custom: true };
-  const says = ['Cobro 54321 DKK', '€49,90', 'Comercio dk0000000000000000', 'Tienda 1365 １２３,４５ €'];
+  const says = ['Cobro 54321 DKK', '€49,90', 'Comercio dk0000000000000000', 'Tienda 1365 １２３,４５ €',
+    'Pago 54321    EUR', 'Ingreso DKK     54321', `IBAN: ${LETTERS.match(/.{1,4}/g).join(' ')}`, `Ref ${LETTERS}`];
   bank.movements = bank.movements.map((one, index) => ({
     ...one,
     description: says[index % says.length],
-    creditor_name: PRIVATE[index % PRIVATE.length],
+    creditor_name: [...PRIVATE, ...says.slice(4)][index % (PRIVATE.length + 4)],
     debtor_name: 'Ana ٥٤٣٢١ €'.replace('٥٤٣٢١', index % 2 ? '٥٤٣٢١' : '５４３２１'),
-    entry_reference: 'Ref ES0000000000000000004567',
-    bank_transaction_code: 'PAGO 54321 kr',
+    entry_reference: index % 2 ? 'Ref ES0000000000000000004567' : says[6],
+    bank_transaction_code: index % 2 ? 'PAGO kr     54321' : 'PAGO 54321 \n\t  kr',
     recurring_display_name: one.recurring_display_name && 'Gimnasio 54321',
     ...(one.category?.id === own.id && { category: own, category_display_name: own.display_name }),
     ...(one.suggested_category && { suggested_category: own, suggested_category_display_name: own.display_name }),
@@ -123,6 +130,10 @@ async function movementsAreCovered(browser, url, isPhone) {
   await page.goto(`${url}/transactions`);
   await page.getByText('Cobro •••• DKK').first().waitFor();
   assert.ok((await readable(page)).includes('Tienda 1365 •••• €'), 'the number of a shop is still read');
+  const rowsRead = await readable(page);
+  for (const covered of ['Pago •••• EUR', 'Ingreso DKK ••••', 'IBAN: **** OPQ1', 'Ref **** OPQ1']) {
+    assert.ok(rowsRead.includes(covered), `${covered} is in the list`);
+  }
   await nothingIn('the movements');
 
   if (isPhone) {
