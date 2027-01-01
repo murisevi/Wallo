@@ -584,9 +584,14 @@ async def _lock_connections(
     """Lock the user's connections until the transaction ends, and read them again.
 
     Whatever connects, renews, disconnects or stores a download takes this lock first,
-    so each of them sees what the previous one left. It is always all of them and in
-    the same order: taking only some could end in a deadlock.
+    so each of them sees what the previous one left. It is always all of them: taking
+    only some could end in a deadlock. Each one first waits for its turn, because a
+    query does not see the connections that are added while it waits for the others.
+    Nobody has it while a bank answers.
     """
+    if db.get_bind().dialect.name == "postgresql":
+        turn = func.hashtextextended(f"banks {user_id}", 0)
+        await db.execute(select(func.pg_advisory_xact_lock(turn)))
     rows = await db.scalars(
         select(BankConnection)
         .where(BankConnection.user_id == user_id)

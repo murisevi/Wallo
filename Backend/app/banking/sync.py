@@ -31,6 +31,7 @@ from app.banking.service import (
     LIMIT_WINDOW,
     AccountToAsk,
     BankingService,
+    _lock_connections,
     accounts_to_ask,
     as_aware,
     cleanup_abandoned_authorizations,
@@ -150,14 +151,12 @@ async def _claim(
     """
     now = _now()
     # Locked, so that two servers cannot both take the last attempt of the day.
-    connections = await db.scalars(
-        select(BankConnection)
-        .where(BankConnection.user_id == user_id, BankConnection.status == "active")
-        .order_by(BankConnection.id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    usable = [conn.id for conn in connections if not has_expired(conn, now)]
+    connections = await _lock_connections(db, user_id)
+    usable = [
+        conn.id
+        for conn in connections.values()
+        if conn.status == "active" and not has_expired(conn, now)
+    ]
     attempts: dict[uuid.UUID, list[BankSyncAttempt]] = {id_: [] for id_ in usable}
     for attempt in await db.scalars(
         select(BankSyncAttempt)

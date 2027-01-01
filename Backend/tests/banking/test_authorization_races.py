@@ -29,7 +29,11 @@ from app.banking.models import (
     BankSyncAttempt,
 )
 from app.banking.schemas import BankConnectionResponse
-from app.banking.service import BankingService, cleanup_abandoned_authorizations
+from app.banking.service import (
+    BankingService,
+    _lock_connections,
+    cleanup_abandoned_authorizations,
+)
 from app.banking.sync import Trigger, sync_user
 from app.transactions.models import Transaction
 from tests.banking.support import (
@@ -431,6 +435,33 @@ async def test_a_bank_disconnected_while_the_provider_answers_is_not_renewed(
     assert rejected.value.status_code == 409
     assert await _count(committed, BankOAuthState) == 0
     assert await _statuses(committed) == {connection_id: "disconnected"}
+
+
+async def test_whoever_waits_for_the_connections_sees_the_new_ones(
+    postgres: Sessions,
+) -> None:
+    """A renewal that did not see one could wait for a sync that waited for it."""
+    async with postgres() as db:
+        user_id = await add_user(db)
+        old_id = await add_connection(db, user_id, "old")
+
+    async def lock() -> set[uuid.UUID]:
+        async with postgres() as db:
+            return set(await _lock_connections(db, user_id))
+
+    async with postgres() as db, asyncio.timeout(10):
+        await _lock_connections(db, user_id)
+        waiting = asyncio.create_task(lock())
+        is_waited_for = text(
+            "SELECT count(*) FROM pg_locks "
+            "WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+        )
+        while True:
+            if await db.scalar(is_waited_for):
+                break
+            await asyncio.sleep(0.01)
+        new_id = await add_connection(db, user_id, "new")  # Commits
+        assert await waiting == {old_id, new_id}
 
 
 # ── Downloads that arrive late ───────────────────────────────────────────────
