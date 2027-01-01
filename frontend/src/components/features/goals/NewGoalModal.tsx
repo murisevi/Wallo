@@ -9,7 +9,7 @@ import {
 } from 'lucide-react';
 import { useHasChanged } from '@/hooks/useHasChanged';
 import { useModalDialog } from '@/hooks/useModalDialog';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import type { GoalCreate } from '@/types/goals';
 
@@ -164,104 +164,106 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalMo
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="sheet-body max-h-[70vh] overflow-y-auto p-5 space-y-4">
-            <div>
-              <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-                Nombre del objetivo *
-              </label>
-              <input
-                ref={nameInputRef}
-                id={`${fieldId}-name`}
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={100}
-                required
-                placeholder="Ej: Vacaciones en Japón"
-                className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
-              />
-            </div>
-            <div>
-              <label htmlFor={`${fieldId}-target`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-                Importe objetivo (€) *
-              </label>
-              <AmountInput
-                id={`${fieldId}-target`}
-                type="number"
-                wrapperClassName="w-full text-sm"
-                value={targetAmount}
-                onChange={(e) => setTargetAmount(e.target.value)}
-                min="0.01"
-                step="0.01"
-                required
-                placeholder="Ej: 2000"
-                className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
-              />
-            </div>
-            <div>
-              <label htmlFor={`${fieldId}-monthly`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-                Aportación mensual (€) — opcional
-              </label>
-              <AmountInput
-                id={`${fieldId}-monthly`}
-                type="number"
-                wrapperClassName="w-full text-sm"
-                value={monthlyContribution}
-                onChange={(e) => setMonthlyContribution(e.target.value)}
-                min="0.01"
-                step="0.01"
-                placeholder="Ej: 100 €/mes"
-                className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
-              />
-            </div>
-            <div>
-              <label htmlFor={`${fieldId}-deadline`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-                Fecha límite — opcional
-              </label>
-              <input
-                id={`${fieldId}-deadline`}
-                type="date"
-                value={deadline}
-                onChange={(e) => setDeadline(e.target.value)}
-                className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
-              />
-            </div>
-            <fieldset>
-              <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</legend>
-              <div className="grid grid-cols-6 gap-1 sm:grid-cols-10">
-                {ICONS.map(({ name: n, label, Icon }) => (
-                  <button
-                    key={n}
-                    type="button"
-                    aria-label={`Icono ${label}`}
-                    aria-pressed={icon === n}
-                    onClick={() => setIcon(n)}
-                    className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
-                      icon === n ? 'bg-[#e8f0f8]' : 'hover:bg-[#f3f4f3]'
-                    }`}
-                  >
-                    <Icon size={18} aria-hidden="true" style={{ color: icon === n ? color : '#5d605f' }} />
-                  </button>
-                ))}
+            <DialogFields className="space-y-4">
+              <div>
+                <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                  Nombre del objetivo *
+                </label>
+                <input
+                  ref={nameInputRef}
+                  id={`${fieldId}-name`}
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={100}
+                  required
+                  placeholder="Ej: Vacaciones en Japón"
+                  className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+                />
               </div>
-            </fieldset>
-            <fieldset>
-              <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Color</legend>
-              <div className="flex flex-wrap gap-2">
-                {COLORS.map(({ value: c, label }) => (
-                  <button
-                    key={c}
-                    type="button"
-                    aria-label={`Color ${label}`}
-                    aria-pressed={color === c}
-                    onClick={() => setColor(c)}
-                    className={`h-7 w-7 rounded-full transition-transform ${
-                      color === c ? 'scale-125 ring-2 ring-offset-1 ring-[#303333]' : ''
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
-                ))}
+              <div>
+                <label htmlFor={`${fieldId}-target`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                  Importe objetivo (€) *
+                </label>
+                <AmountInput
+                  id={`${fieldId}-target`}
+                  type="number"
+                  wrapperClassName="w-full text-sm"
+                  value={targetAmount}
+                  onChange={(e) => setTargetAmount(e.target.value)}
+                  min="0.01"
+                  step="0.01"
+                  required
+                  placeholder="Ej: 2000"
+                  className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+                />
               </div>
-            </fieldset>
+              <div>
+                <label htmlFor={`${fieldId}-monthly`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                  Aportación mensual (€) — opcional
+                </label>
+                <AmountInput
+                  id={`${fieldId}-monthly`}
+                  type="number"
+                  wrapperClassName="w-full text-sm"
+                  value={monthlyContribution}
+                  onChange={(e) => setMonthlyContribution(e.target.value)}
+                  min="0.01"
+                  step="0.01"
+                  placeholder="Ej: 100 €/mes"
+                  className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+                />
+              </div>
+              <div>
+                <label htmlFor={`${fieldId}-deadline`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                  Fecha límite — opcional
+                </label>
+                <input
+                  id={`${fieldId}-deadline`}
+                  type="date"
+                  value={deadline}
+                  onChange={(e) => setDeadline(e.target.value)}
+                  className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+                />
+              </div>
+              <fieldset>
+                <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</legend>
+                <div className="grid grid-cols-6 gap-1 sm:grid-cols-10">
+                  {ICONS.map(({ name: n, label, Icon }) => (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-label={`Icono ${label}`}
+                      aria-pressed={icon === n}
+                      onClick={() => setIcon(n)}
+                      className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                        icon === n ? 'bg-[#e8f0f8]' : 'hover:bg-[#f3f4f3]'
+                      }`}
+                    >
+                      <Icon size={18} aria-hidden="true" style={{ color: icon === n ? color : '#5d605f' }} />
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Color</legend>
+                <div className="flex flex-wrap gap-2">
+                  {COLORS.map(({ value: c, label }) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-label={`Color ${label}`}
+                      aria-pressed={color === c}
+                      onClick={() => setColor(c)}
+                      className={`h-7 w-7 rounded-full transition-transform ${
+                        color === c ? 'scale-125 ring-2 ring-offset-1 ring-[#303333]' : ''
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+            </DialogFields>
             {error && (
               <p role="alert" className="text-xs font-medium text-red-600">
                 {error}
@@ -274,6 +276,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalMo
                   hasChangedStep.current = true;
                   setStep('preset');
                 }}
+                disabled={isLoading}
                 className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
               >
                 Atrás

@@ -9,7 +9,7 @@ import {
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useHasChanged } from '@/hooks/useHasChanged';
 import { useModalDialog } from '@/hooks/useModalDialog';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import type { GoalUpdate, SavingsGoal } from '@/types/goals';
 
@@ -135,147 +135,149 @@ export function EditGoalModal({
         </div>
 
         <form onSubmit={handleSubmit} className="sheet-body max-h-[70vh] overflow-y-auto p-5 space-y-4">
-          <div>
-            <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-              Nombre *
-            </label>
-            <input
-              id={`${fieldId}-name`}
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              maxLength={100}
-              required
-              className={`w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20 ${coverField(name)}`}
-            />
-          </div>
-          <div>
-            <label htmlFor={`${fieldId}-target`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-              Importe objetivo (€) *
-            </label>
-            <AmountInput
-              id={`${fieldId}-target`}
-              type="number"
-              wrapperClassName="w-full text-sm"
-              value={targetAmount}
-              onChange={(e) => setTargetAmount(e.target.value)}
-              min="0.01"
-              step="0.01"
-              required
-              className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
-            />
-          </div>
-          <div>
-            <label htmlFor={`${fieldId}-monthly`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-              Aportación mensual (€) — opcional
-            </label>
-            <AmountInput
-              id={`${fieldId}-monthly`}
-              type="number"
-              wrapperClassName="w-full text-sm"
-              value={monthlyContribution}
-              onChange={(e) => setMonthlyContribution(e.target.value)}
-              min="0.01"
-              step="0.01"
-              className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
-            />
-          </div>
-          <div>
-            <label htmlFor={`${fieldId}-deadline`} className="mb-1 block text-xs font-medium text-[#5d605f]">
-              Fecha límite — opcional
-            </label>
-            <input
-              id={`${fieldId}-deadline`}
-              type="date"
-              value={deadline}
-              onChange={(e) => setDeadline(e.target.value)}
-              className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
-            />
-          </div>
-          <fieldset>
-            <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</legend>
-            <div className="grid grid-cols-6 gap-1 sm:grid-cols-10">
-              {ICONS.map(({ name: n, label, Icon }) => (
-                <button
-                  key={n}
-                  type="button"
-                  aria-label={`Icono ${label}`}
-                  aria-pressed={icon === n}
-                  onClick={() => setIcon(n)}
-                  className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
-                    icon === n ? 'bg-[#e8f0f8]' : 'hover:bg-[#f3f4f3]'
-                  }`}
-                >
-                  <Icon size={18} aria-hidden="true" style={{ color: icon === n ? color : '#5d605f' }} />
-                </button>
-              ))}
+          <DialogFields className="space-y-4">
+            <div>
+              <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                Nombre *
+              </label>
+              <input
+                id={`${fieldId}-name`}
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={100}
+                required
+                className={`w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20 ${coverField(name)}`}
+              />
             </div>
-          </fieldset>
-          <fieldset>
-            <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Color</legend>
-            <div className="flex flex-wrap gap-2">
-              {COLORS.map(({ value: c, label }) => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-label={`Color ${label}`}
-                  aria-pressed={color === c}
-                  onClick={() => setColor(c)}
-                  className={`h-7 w-7 rounded-full transition-transform ${
-                    color === c ? 'scale-125 ring-2 ring-offset-1 ring-[#303333]' : ''
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+            <div>
+              <label htmlFor={`${fieldId}-target`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                Importe objetivo (€) *
+              </label>
+              <AmountInput
+                id={`${fieldId}-target`}
+                type="number"
+                wrapperClassName="w-full text-sm"
+                value={targetAmount}
+                onChange={(e) => setTargetAmount(e.target.value)}
+                min="0.01"
+                step="0.01"
+                required
+                className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+              />
             </div>
-          </fieldset>
+            <div>
+              <label htmlFor={`${fieldId}-monthly`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                Aportación mensual (€) — opcional
+              </label>
+              <AmountInput
+                id={`${fieldId}-monthly`}
+                type="number"
+                wrapperClassName="w-full text-sm"
+                value={monthlyContribution}
+                onChange={(e) => setMonthlyContribution(e.target.value)}
+                min="0.01"
+                step="0.01"
+                className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+              />
+            </div>
+            <div>
+              <label htmlFor={`${fieldId}-deadline`} className="mb-1 block text-xs font-medium text-[#5d605f]">
+                Fecha límite — opcional
+              </label>
+              <input
+                id={`${fieldId}-deadline`}
+                type="date"
+                value={deadline}
+                onChange={(e) => setDeadline(e.target.value)}
+                className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+              />
+            </div>
+            <fieldset>
+              <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Icono</legend>
+              <div className="grid grid-cols-6 gap-1 sm:grid-cols-10">
+                {ICONS.map(({ name: n, label, Icon }) => (
+                  <button
+                    key={n}
+                    type="button"
+                    aria-label={`Icono ${label}`}
+                    aria-pressed={icon === n}
+                    onClick={() => setIcon(n)}
+                    className={`flex h-9 w-9 items-center justify-center rounded-lg transition-colors ${
+                      icon === n ? 'bg-[#e8f0f8]' : 'hover:bg-[#f3f4f3]'
+                    }`}
+                  >
+                    <Icon size={18} aria-hidden="true" style={{ color: icon === n ? color : '#5d605f' }} />
+                  </button>
+                ))}
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend className="mb-2 block text-xs font-medium text-[#5d605f]">Color</legend>
+              <div className="flex flex-wrap gap-2">
+                {COLORS.map(({ value: c, label }) => (
+                  <button
+                    key={c}
+                    type="button"
+                    aria-label={`Color ${label}`}
+                    aria-pressed={color === c}
+                    onClick={() => setColor(c)}
+                    className={`h-7 w-7 rounded-full transition-transform ${
+                      color === c ? 'scale-125 ring-2 ring-offset-1 ring-[#303333]' : ''
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </fieldset>
 
-          {goal.status === 'active' && (
-            <div className="rounded-xl border border-green-200 bg-green-50 p-3">
-              {confirmComplete ? (
-                <div>
-                  <p className="text-sm text-green-800">
-                    ¿Marcar &quot;{shownName(goal.name)}&quot; como completado? El objetivo quedará registrado
-                    en tu historial.
-                  </p>
-                  <div className="mt-2 flex gap-2">
-                    <button
-                      ref={confirmCancelRef}
-                      type="button"
-                      onClick={() => {
-                        hasToggledConfirm.current = true;
-                        setConfirmComplete(false);
-                      }}
-                      className="flex-1 rounded-lg border border-green-300 py-1.5 text-xs font-medium text-green-700"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onMarkCompleted(goal.id)}
-                      disabled={isLoading}
-                      className="flex-1 rounded-lg bg-green-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
-                    >
-                      Confirmar
-                    </button>
+            {goal.status === 'active' && (
+              <div className="rounded-xl border border-green-200 bg-green-50 p-3">
+                {confirmComplete ? (
+                  <div>
+                    <p className="text-sm text-green-800">
+                      ¿Marcar &quot;{shownName(goal.name)}&quot; como completado? El objetivo quedará registrado
+                      en tu historial.
+                    </p>
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        ref={confirmCancelRef}
+                        type="button"
+                        onClick={() => {
+                          hasToggledConfirm.current = true;
+                          setConfirmComplete(false);
+                        }}
+                        className="flex-1 rounded-lg border border-green-300 py-1.5 text-xs font-medium text-green-700"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onMarkCompleted(goal.id)}
+                        disabled={isLoading}
+                        className="flex-1 rounded-lg bg-green-600 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                      >
+                        Confirmar
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ) : (
-                <button
-                  ref={completeTriggerRef}
-                  type="button"
-                  onClick={() => {
-                    hasToggledConfirm.current = true;
-                    setConfirmComplete(true);
-                  }}
-                  className="w-full text-sm font-medium text-green-700 hover:underline"
-                >
-                  Marcar como completado ✓
-                </button>
-              )}
-            </div>
-          )}
+                ) : (
+                  <button
+                    ref={completeTriggerRef}
+                    type="button"
+                    onClick={() => {
+                      hasToggledConfirm.current = true;
+                      setConfirmComplete(true);
+                    }}
+                    className="w-full text-sm font-medium text-green-700 hover:underline"
+                  >
+                    Marcar como completado ✓
+                  </button>
+                )}
+              </div>
+            )}
 
+          </DialogFields>
           {error && (
             <p role="alert" className="text-xs font-medium text-red-600">
               {error}

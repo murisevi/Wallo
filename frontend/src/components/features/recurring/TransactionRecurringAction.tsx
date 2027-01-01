@@ -7,7 +7,7 @@ import {
   useRecurringChargeActions,
   useRecurringList,
 } from '@/hooks/useRecurringCharges';
-import { useDialogOperation } from '@/components/features/ModalDialog';
+import { useDialogDraft, useDialogOperation } from '@/components/features/ModalDialog';
 import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
 import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
@@ -42,6 +42,8 @@ export function TransactionRecurringAction({
     (actions.linkOccurrence.isPending && 'Vinculando el movimiento…') ||
       (actions.unlinkOccurrence.isPending && 'Desvinculando el movimiento…'),
   );
+
+  useDialogDraft(linking && selectedChargeId !== '');
 
   // Only fetch series list when the user opens the "Link to existing" picker
   const { data: recurringData, isLoading: loadingSeries } = useRecurringList(
@@ -147,6 +149,7 @@ export function TransactionRecurringAction({
               <select
                 value={selectedChargeId}
                 onChange={(e) => setSelectedChargeId(e.target.value)}
+                disabled={isChanging}
                 className="min-w-[200px] flex-1 rounded-lg border border-[#d0d1d0] bg-[#faf9f8] px-2.5 py-1.5 text-xs text-[#303333] movil:min-h-11 movil:w-full movil:flex-none"
               >
                 <option value="">Elige una serie…</option>

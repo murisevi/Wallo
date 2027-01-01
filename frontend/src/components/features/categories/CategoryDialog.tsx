@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { X } from 'lucide-react';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useHasChanged } from '@/hooks/useHasChanged';
@@ -144,40 +144,42 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
           </CloseButton>
         </div>
 
-        <CategoryPicker
-          key={String(showsOther)}
-          categories={listed}
-          value={selected}
-          onChange={setSelected}
-          suggestedId={suggestedId}
-          allowNone={!isShop}
-        />
-        {!isShop && (
-          <button
-            type="button"
-            onClick={handleOther}
-            className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline"
-          >
-            {isIncome
-              ? showsOther
-                ? 'No es una devolución'
-                : 'Me devuelven un gasto'
-              : showsOther
-                ? 'Ver las categorías de gastos'
-                : 'Ver las categorías de ingresos'}
-          </button>
-        )}
+        <DialogFields>
+          <CategoryPicker
+            key={String(showsOther)}
+            categories={listed}
+            value={selected}
+            onChange={setSelected}
+            suggestedId={suggestedId}
+            allowNone={!isShop}
+          />
+          {!isShop && (
+            <button
+              type="button"
+              onClick={handleOther}
+              className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline"
+            >
+              {isIncome
+                ? showsOther
+                  ? 'No es una devolución'
+                  : 'Me devuelven un gasto'
+                : showsOther
+                  ? 'Ver las categorías de gastos'
+                  : 'Ver las categorías de ingresos'}
+            </button>
+          )}
 
-        {selected === undefined ? null : onlyThisBecause ? (
-          <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
-        ) : (
-          <fieldset className="mt-3 space-y-0.5">
-            <legend className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-              Aplicar a
-            </legend>
-            {target.scope === 'merchant_default' ? [forAll, forThis] : [forThis, forAll]}
-          </fieldset>
-        )}
+          {selected === undefined ? null : onlyThisBecause ? (
+            <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
+          ) : (
+            <fieldset className="mt-3 space-y-0.5">
+              <legend className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                Aplicar a
+              </legend>
+              {target.scope === 'merchant_default' ? [forAll, forThis] : [forThis, forAll]}
+            </fieldset>
+          )}
+        </DialogFields>
 
         <div className="sheet-actions mt-4">
           <div className="flex gap-2">

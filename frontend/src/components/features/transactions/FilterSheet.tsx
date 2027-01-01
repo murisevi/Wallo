@@ -4,6 +4,7 @@ import { useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { PhoneSheet } from '@/components/features/mobile/PhoneSheet';
+import { useHasChanged } from '@/hooks/useHasChanged';
 import { NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
 import { quickRanges } from '@/lib/transaction-filters';
 import type { FilterDraft } from '@/lib/transactions-view';
@@ -30,9 +31,12 @@ export function FilterSheet({ applied, categories, onApply, onClear, onClose }: 
   const [draft, setDraft] = useState(applied);
   const set = (changes: Partial<SheetDraft>) => setDraft({ ...draft, ...changes });
 
+  const hasChanges = useHasChanged(draft.categoryId, draft.dateFrom, draft.dateTo);
+
   return (
     <PhoneSheet
       title="Filtros"
+      hasChanges={hasChanges}
       onClose={onClose}
       actions={
         <div className="flex gap-2.5">

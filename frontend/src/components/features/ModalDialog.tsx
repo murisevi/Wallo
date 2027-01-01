@@ -3,7 +3,7 @@
 import {
   createContext,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -26,8 +26,10 @@ interface Question {
 }
 
 interface DialogContextValue {
-  askToLeave: (leave?: () => void) => void;
+  askToLeave: (leave?: () => void, loses?: boolean) => void;
+  isBusy: boolean;
   setOperations: Dispatch<SetStateAction<Operation[]>>;
+  setDrafts: Dispatch<SetStateAction<number>>;
 }
 
 const DialogContext = createContext<DialogContextValue | null>(null);
@@ -65,17 +67,24 @@ export function ModalDialog({
   ...rest
 }: ModalDialogProps) {
   const [operations, setOperations] = useState<Operation[]>([]);
+  const [drafts, setDrafts] = useState(0);
   const [question, setQuestion] = useState<Question | null>(null);
   const startedOutside = useRef(false);
   const doing = busy || operations.at(-1)?.message;
+  const isBusy = Boolean(doing);
+  const hasDraft = hasChanges || drafts > 0;
+  useFocusWhile(isBusy, dialogRef);
   // It ended, well or not, while the user was reading that it was not over.
   if (question && !question.leave && !doing) setQuestion(null);
   // It began just after asking, e.g. Escape in the same instant as the save button.
   if (question?.leave && doing) setQuestion({ leave: null });
 
-  function askToLeave(leave: () => void = () => closeDialog(dialogRef.current)) {
+  function askToLeave(
+    leave: () => void = () => closeDialog(dialogRef.current),
+    loses: boolean = hasDraft,
+  ) {
     if (doing) setQuestion({ leave: null });
-    else if (hasChanges) setQuestion({ leave });
+    else if (loses) setQuestion({ leave });
     else leave();
   }
 
@@ -85,12 +94,12 @@ export function ModalDialog({
   }
 
   return (
-    <DialogContext value={{ askToLeave, setOperations }}>
+    <DialogContext value={{ askToLeave, isBusy, setOperations, setDrafts }}>
       <dialog
         {...rest}
         ref={dialogRef}
         aria-labelledby={titleId}
-        className={className}
+        className={`${className} outline-none`}
         onKeyDown={(event) => {
           // Before the browser does: Chrome asks only once (onCancel), and then closes it.
           const isHere = (event.target as Element).closest('dialog') === dialogRef.current;
@@ -107,7 +116,7 @@ export function ModalDialog({
           // In React it also comes from a dialog opened inside, such as a new recurring charge.
           const dialog = dialogRef.current;
           if (!dialog || event.target !== dialog) return;
-          if (dialog.returnValue !== CLOSED_BY_WALLO && (doing || hasChanges)) {
+          if (dialog.returnValue !== CLOSED_BY_WALLO && (doing || hasDraft)) {
             dialog.showModal();
             askToLeave();
             return;
@@ -139,24 +148,81 @@ export function ModalDialog({
   );
 }
 
-/** The cross or "Cancelar" of a ModalDialog. With `onLeave`, it leaves only a part of it. */
-export function CloseButton({
-  onLeave,
-  ...props
-}: Omit<ComponentProps<'button'>, 'type' | 'onClick'> & { onLeave?: () => void }) {
+/**
+ * While it works its fields cannot be used, and what had the focus loses it: without any, a
+ * browser may not even hear Escape. The window has it meanwhile, and then gives it back.
+ */
+function useFocusWhile(isBusy: boolean, dialogRef: RefObject<HTMLDialogElement | null>): void {
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const before = document.activeElement;
+    if (!isBusy || !dialog || !(before instanceof HTMLElement)) return;
+    if (!dialog.contains(before) || !before.matches(':disabled')) return;
+    dialog.tabIndex = -1;
+    dialog.focus({ preventScroll: true });
+    return () => {
+      // Once its fields can be used again, and nothing is asked over it.
+      queueMicrotask(() => {
+        const active = document.activeElement;
+        if (!dialog.open || (active && active !== document.body && active !== dialog)) return;
+        before.focus({ preventScroll: true });
+        if (document.activeElement !== before) dialog.focus({ preventScroll: true });
+      });
+    };
+  }, [isBusy, dialogRef]);
+}
+
+interface CloseButtonProps extends Omit<ComponentProps<'button'>, 'type' | 'onClick'> {
+  /** It leaves only a part of the window, for example a form. */
+  onLeave?: () => void;
+  /** Whether there is something not saved in that part. */
+  hasChanges?: boolean;
+}
+
+/**
+ * The cross or "Cancelar" of a ModalDialog, and what shows and hides a form in it. Out of
+ * <DialogFields>, to say why it has to wait.
+ */
+export function CloseButton({ onLeave, hasChanges, ...props }: CloseButtonProps) {
   const dialog = useContext(DialogContext);
-  return <button {...props} type="button" onClick={() => dialog?.askToLeave(onLeave)} />;
+  return (
+    <button {...props} type="button" onClick={() => dialog?.askToLeave(onLeave, hasChanges)} />
+  );
+}
+
+/**
+ * What can be written or pressed in a ModalDialog. While it does something, nothing of it can:
+ * what is written then would be lost when it ends and the window closes.
+ */
+export function DialogFields({ className = 'contents', children }: { className?: string; children: ReactNode }) {
+  const isBusy = useContext(DialogContext)?.isBusy;
+  return (
+    <fieldset disabled={isBusy} className={`min-w-0 ${className}`}>
+      {children}
+    </fieldset>
+  );
 }
 
 /** For what is inside a ModalDialog and does something: what it is, or nothing. */
 export function useDialogOperation(message: string | false | null): void {
   const setOperations = useContext(DialogContext)?.setOperations;
-  useEffect(() => {
+  // At once: the next thing may be Escape.
+  useLayoutEffect(() => {
     if (!setOperations || !message) return;
     const operation = { message };
     setOperations((all) => [...all, operation]);
     return () => setOperations((all) => all.filter((one) => one !== operation));
   }, [setOperations, message]);
+}
+
+/** For what is inside a ModalDialog and has something written: leaving it asks first. */
+export function useDialogDraft(hasDraft: boolean): void {
+  const setDrafts = useContext(DialogContext)?.setDrafts;
+  useLayoutEffect(() => {
+    if (!setDrafts || !hasDraft) return;
+    setDrafts((count) => count + 1);
+    return () => setDrafts((count) => count - 1);
+  }, [setDrafts, hasDraft]);
 }
 
 interface LeaveQuestionProps {

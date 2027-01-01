@@ -15,7 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Amount, AmountInput, ConvertedAmount } from '@/components/features/amounts';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
@@ -126,6 +126,24 @@ export function RecurringDetailDrawer({
     (installmentTotal !== installment.total || installmentStart !== installment.start);
   const hasMerge = showMerge && mergeTargetId !== '';
 
+  function openInstallment() {
+    if (!installment) return;
+    setInstallmentTotal(installment.total);
+    setInstallmentStart(installment.start);
+    setShowInstallment(true);
+  }
+
+  function leaveInstallment() {
+    setShowInstallment(false);
+    setInstallmentTotal('');
+    setInstallmentStart('');
+  }
+
+  function leaveMerge() {
+    setShowMerge(false);
+    setMergeTargetId('');
+  }
+
   /** Callbacks of an action: say that it is done, or why it could not be. */
   function outcome<T>(failure: string, onSuccess: (result: T) => void) {
     setErrorMsg(null);
@@ -233,6 +251,7 @@ export function RecurringDetailDrawer({
             <button
               type="button"
               onClick={startEditing}
+              disabled={isBusy}
               className="inline-flex items-center gap-1 rounded-xl bg-[#f3f4f3] px-3 py-1.5 text-xs font-semibold text-[#303333] hover:bg-[#edeeed]"
             >
               <Pencil size={12} />
@@ -378,174 +397,178 @@ export function RecurringDetailDrawer({
                 <p className="text-xs font-bold uppercase tracking-wider text-[#5d605f]">
                   Editar serie
                 </p>
-                <div>
-                  <label
-                    htmlFor={`${fieldId}-name`}
-                    className="mb-1 block text-xs font-semibold text-[#5d605f]"
-                  >
-                    Nombre
-                  </label>
-                  <input
-                    id={`${fieldId}-name`}
-                    type="text"
-                    required
-                    value={form.display_name}
-                    onChange={(e) => setForm({ ...form, display_name: e.target.value })}
-                    className={`w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 ${coverField(form.display_name)}`}
-                  />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
+                <DialogFields className="space-y-3">
                   <div>
                     <label
-                      htmlFor={`${fieldId}-amount`}
+                      htmlFor={`${fieldId}-name`}
                       className="mb-1 block text-xs font-semibold text-[#5d605f]"
                     >
-                      Importe ({detail.currency})
-                    </label>
-                    <AmountInput
-                      id={`${fieldId}-amount`}
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      required
-                      wrapperClassName="w-full text-sm"
-                      value={form.amount}
-                      onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                      className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
-                    />
-                  </div>
-                  <div>
-                    <label
-                      htmlFor={`${fieldId}-periodicity`}
-                      className="mb-1 block text-xs font-semibold text-[#5d605f]"
-                    >
-                      Periodicidad
-                    </label>
-                    <select
-                      id={`${fieldId}-periodicity`}
-                      value={form.periodicity}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          periodicity: e.target.value as RecurringPeriodicity,
-                        })
-                      }
-                      className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
-                    >
-                      {PERIODICITIES.map((p) => (
-                        <option key={p} value={p}>
-                          {periodicityLabel(p)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor={`${fieldId}-next-date`}
-                      className="mb-1 block text-xs font-semibold text-[#5d605f]"
-                    >
-                      Próxima fecha
+                      Nombre
                     </label>
                     <input
-                      id={`${fieldId}-next-date`}
-                      type="date"
+                      id={`${fieldId}-name`}
+                      type="text"
                       required
-                      value={form.next_predicted_date}
-                      onChange={(e) =>
-                        setForm({ ...form, next_predicted_date: e.target.value })
-                      }
-                      className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                      value={form.display_name}
+                      onChange={(e) => setForm({ ...form, display_name: e.target.value })}
+                      className={`w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 ${coverField(form.display_name)}`}
                     />
                   </div>
-                  <div>
-                    <label
-                      htmlFor={`${fieldId}-anchor`}
-                      className="mb-1 block text-xs font-semibold text-[#5d605f]"
-                    >
-                      Ancla calendario
-                    </label>
-                    <select
-                      id={`${fieldId}-anchor`}
-                      value={form.anchor_type}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          anchor_type: e.target.value as RecurringAnchorType,
-                        })
-                      }
-                      className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
-                    >
-                      {(Object.keys(ANCHOR_LABELS) as RecurringAnchorType[]).map((at) => (
-                        <option key={at} value={at}>
-                          {ANCHOR_LABELS[at]}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label
-                      htmlFor={`${fieldId}-category`}
-                      className="mb-1 block text-xs font-semibold text-[#5d605f]"
-                    >
-                      Categoría
-                    </label>
-                    <select
-                      id={`${fieldId}-category`}
-                      value={form.category_id}
-                      onChange={(e) => setForm({ ...form, category_id: e.target.value })}
-                      className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
-                    >
-                      <option value="">Sin categoría</option>
-                      <CategoryOptions
-                        categories={selectableCategories(categories ?? [], detail.category_id)}
-                        first={detail.direction === 'CRDT' ? 'income' : 'expense'}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor={`${fieldId}-amount`}
+                        className="mb-1 block text-xs font-semibold text-[#5d605f]"
+                      >
+                        Importe ({detail.currency})
+                      </label>
+                      <AmountInput
+                        id={`${fieldId}-amount`}
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        wrapperClassName="w-full text-sm"
+                        value={form.amount}
+                        onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                        className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
                       />
-                    </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={`${fieldId}-periodicity`}
+                        className="mb-1 block text-xs font-semibold text-[#5d605f]"
+                      >
+                        Periodicidad
+                      </label>
+                      <select
+                        id={`${fieldId}-periodicity`}
+                        value={form.periodicity}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            periodicity: e.target.value as RecurringPeriodicity,
+                          })
+                        }
+                        className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                      >
+                        {PERIODICITIES.map((p) => (
+                          <option key={p} value={p}>
+                            {periodicityLabel(p)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor={`${fieldId}-next-date`}
+                        className="mb-1 block text-xs font-semibold text-[#5d605f]"
+                      >
+                        Próxima fecha
+                      </label>
+                      <input
+                        id={`${fieldId}-next-date`}
+                        type="date"
+                        required
+                        value={form.next_predicted_date}
+                        onChange={(e) =>
+                          setForm({ ...form, next_predicted_date: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={`${fieldId}-anchor`}
+                        className="mb-1 block text-xs font-semibold text-[#5d605f]"
+                      >
+                        Ancla calendario
+                      </label>
+                      <select
+                        id={`${fieldId}-anchor`}
+                        value={form.anchor_type}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            anchor_type: e.target.value as RecurringAnchorType,
+                          })
+                        }
+                        className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                      >
+                        {(Object.keys(ANCHOR_LABELS) as RecurringAnchorType[]).map((at) => (
+                          <option key={at} value={at}>
+                            {ANCHOR_LABELS[at]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label
+                        htmlFor={`${fieldId}-category`}
+                        className="mb-1 block text-xs font-semibold text-[#5d605f]"
+                      >
+                        Categoría
+                      </label>
+                      <select
+                        id={`${fieldId}-category`}
+                        value={form.category_id}
+                        onChange={(e) => setForm({ ...form, category_id: e.target.value })}
+                        className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                      >
+                        <option value="">Sin categoría</option>
+                        <CategoryOptions
+                          categories={selectableCategories(categories ?? [], detail.category_id)}
+                          first={detail.direction === 'CRDT' ? 'income' : 'expense'}
+                        />
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={`${fieldId}-end-date`}
+                        className="mb-1 block text-xs font-semibold text-[#5d605f]"
+                      >
+                        Renovación / fin
+                      </label>
+                      <input
+                        id={`${fieldId}-end-date`}
+                        type="date"
+                        value={form.contract_end_date}
+                        onChange={(e) =>
+                          setForm({ ...form, contract_end_date: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                      />
+                    </div>
+                  </div>
+
                   <div>
                     <label
-                      htmlFor={`${fieldId}-end-date`}
+                      htmlFor={`${fieldId}-notes`}
                       className="mb-1 block text-xs font-semibold text-[#5d605f]"
                     >
-                      Renovación / fin
+                      Notas
                     </label>
-                    <input
-                      id={`${fieldId}-end-date`}
-                      type="date"
-                      value={form.contract_end_date}
-                      onChange={(e) =>
-                        setForm({ ...form, contract_end_date: e.target.value })
-                      }
-                      className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                    <textarea
+                      id={`${fieldId}-notes`}
+                      rows={2}
+                      value={form.notes}
+                      onChange={(e) => setForm({ ...form, notes: e.target.value })}
+                      className={`w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none ${coverField(form.notes)}`}
                     />
                   </div>
-                </div>
 
-                <div>
-                  <label
-                    htmlFor={`${fieldId}-notes`}
-                    className="mb-1 block text-xs font-semibold text-[#5d605f]"
-                  >
-                    Notas
-                  </label>
-                  <textarea
-                    id={`${fieldId}-notes`}
-                    rows={2}
-                    value={form.notes}
-                    onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                    className={`w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none ${coverField(form.notes)}`}
-                  />
-                </div>
+                </DialogFields>
 
                 <div className="flex justify-end gap-2 pt-1">
                   <CloseButton
                     onLeave={() => setEditing(false)}
+                    hasChanges={hasEdits}
                     className="rounded-xl bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333]"
                   >
                     Cancelar
@@ -650,29 +673,24 @@ export function RecurringDetailDrawer({
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    const { total, start } = installmentValues(detail);
-                    setInstallmentTotal(total);
-                    setInstallmentStart(start);
-                    setShowInstallment((v) => !v);
-                  }}
+                <CloseButton
+                  onLeave={showInstallment ? leaveInstallment : openInstallment}
+                  hasChanges={hasInstallment}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#e8f0f8] px-3.5 py-2 text-xs font-semibold text-[#0060ad] hover:bg-[#d9e6f3]"
                 >
                   <CreditCard size={13} />
                   Es un plazo
-                </button>
+                </CloseButton>
 
                 {candidates.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowMerge((v) => !v)}
+                  <CloseButton
+                    onLeave={showMerge ? leaveMerge : () => setShowMerge(true)}
+                    hasChanges={hasMerge}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333] hover:bg-[#edeeed]"
                   >
                     <GitMerge size={13} />
                     Fusionar
-                  </button>
+                  </CloseButton>
                 )}
 
                 {detail.status !== 'rejected' && (
@@ -720,6 +738,7 @@ export function RecurringDetailDrawer({
                     <button
                       type="button"
                       onClick={() => setConfirmingRemoval(false)}
+                      disabled={isBusy}
                       className="rounded-lg px-3 py-1.5 text-xs text-[#5d605f]"
                     >
                       Cancelar
@@ -745,7 +764,7 @@ export function RecurringDetailDrawer({
                   <p className="text-xs font-bold text-[#0060ad]">
                     Configurar plan a plazos
                   </p>
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <DialogFields className="grid grid-cols-2 gap-2.5">
                     <div>
                       <label
                         htmlFor={`${fieldId}-total`}
@@ -799,15 +818,15 @@ export function RecurringDetailDrawer({
                         />
                       )}
                     </div>
-                  </div>
+                  </DialogFields>
                   <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowInstallment(false)}
+                    <CloseButton
+                      onLeave={leaveInstallment}
+                      hasChanges={hasInstallment}
                       className="text-xs text-[#5d605f]"
                     >
                       Cancelar
-                    </button>
+                    </CloseButton>
                     <button
                       type="submit"
                       disabled={isBusy}
@@ -832,6 +851,7 @@ export function RecurringDetailDrawer({
                     aria-label="Serie destino"
                     value={mergeTargetId}
                     onChange={(e) => setMergeTargetId(e.target.value)}
+                    disabled={isBusy}
                     className="w-full rounded-lg border border-[#d0d1d0] bg-white px-2.5 py-2 text-xs"
                   >
                     <option value="">Selecciona la serie destino…</option>
@@ -843,13 +863,13 @@ export function RecurringDetailDrawer({
                     ))}
                   </select>
                   <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowMerge(false)}
+                    <CloseButton
+                      onLeave={leaveMerge}
+                      hasChanges={hasMerge}
                       className="text-xs text-[#5d605f]"
                     >
                       Cancelar
-                    </button>
+                    </CloseButton>
                     <button
                       type="button"
                       disabled={!mergeTargetId || isBusy}

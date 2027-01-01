@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { SavingsSummary } from '@/types';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { useHiddenAmounts } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
@@ -63,23 +63,25 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
         >
           {SAVINGS_NAMES[savings.product]} ({savings.currency})
         </label>
-        <AmountInput
-          ref={inputRef}
-          id="savings-balance"
-          inputMode="decimal"
-          autoComplete="off"
-          autoFocus={!hidden}
-          wrapperClassName="mt-1.5 w-full text-lg"
-          value={typed}
-          onChange={(event) => {
-            if (correct.isError) correct.reset();
-            setTyped(event.target.value);
-          }}
-          onFocus={(event) => event.target.select()}
-          aria-invalid={balance === null}
-          aria-describedby="savings-balance-error"
-          className="w-full rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-lg font-bold tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/40"
-        />
+        <DialogFields>
+          <AmountInput
+            ref={inputRef}
+            id="savings-balance"
+            inputMode="decimal"
+            autoComplete="off"
+            autoFocus={!hidden}
+            wrapperClassName="mt-1.5 w-full text-lg"
+            value={typed}
+            onChange={(event) => {
+              if (correct.isError) correct.reset();
+              setTyped(event.target.value);
+            }}
+            onFocus={(event) => event.target.select()}
+            aria-invalid={balance === null}
+            aria-describedby="savings-balance-error"
+            className="w-full rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-lg font-bold tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/40"
+          />
+        </DialogFields>
         <p id="savings-balance-error" role="alert" className="mt-1.5 text-xs text-red-600">
           {correct.isError
             ? correct.error.message

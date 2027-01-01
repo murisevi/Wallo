@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, Trash2, X } from 'lucide-react';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { useHasChanged } from '@/hooks/useHasChanged';
 import { useDisconnectBroker, useUpdateConnection } from '@/hooks/useInvestments';
 import { useModalDialog } from '@/hooks/useModalDialog';
@@ -139,65 +139,68 @@ export function ManageConnectionDialog({
         )}
 
         <form onSubmit={handleSave} className="mt-5 space-y-4" autoComplete="off">
-          <div>
-            <label
-              htmlFor="manage-token"
-              className="block text-xs font-semibold uppercase tracking-wider text-[#5d605f]"
-            >
-              Nuevo token Flex
-            </label>
-            <input
-              id="manage-token"
-              name="manage-ibkr-token"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              inputMode="numeric"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="Déjalo vacío para mantener el actual"
-              className="mt-1.5 w-full rounded-2xl bg-[#faf9f8] px-4 py-2.5 text-sm text-[#303333] ring-1 ring-[#b0b2b1]/20 focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0060ad]/20"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <DialogFields className="space-y-4">
             <div>
               <label
-                htmlFor="manage-query-id"
+                htmlFor="manage-token"
                 className="block text-xs font-semibold uppercase tracking-wider text-[#5d605f]"
               >
-                ID de consulta
+                Nuevo token Flex
               </label>
               <input
-                id="manage-query-id"
-                name="manage-query-id"
-                type="text"
+                id="manage-token"
+                name="manage-ibkr-token"
+                type="password"
                 autoComplete="off"
+                spellCheck={false}
                 inputMode="numeric"
-                required
-                value={queryId}
-                onChange={(e) => setQueryId(e.target.value)}
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="Déjalo vacío para mantener el actual"
                 className="mt-1.5 w-full rounded-2xl bg-[#faf9f8] px-4 py-2.5 text-sm text-[#303333] ring-1 ring-[#b0b2b1]/20 focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0060ad]/20"
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="manage-expires-at"
-                className="block text-xs font-semibold uppercase tracking-wider text-[#5d605f]"
-              >
-                Caducidad del token
-              </label>
-              <input
-                id="manage-expires-at"
-                name="manage-expires-at"
-                type="date"
-                value={expiresAt}
-                onChange={(e) => setExpiresAt(e.target.value)}
-                className="mt-1.5 w-full rounded-2xl bg-[#faf9f8] px-4 py-2.5 text-sm text-[#303333] ring-1 ring-[#b0b2b1]/20 focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0060ad]/20"
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="manage-query-id"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#5d605f]"
+                >
+                  ID de consulta
+                </label>
+                <input
+                  id="manage-query-id"
+                  name="manage-query-id"
+                  type="text"
+                  autoComplete="off"
+                  inputMode="numeric"
+                  required
+                  value={queryId}
+                  onChange={(e) => setQueryId(e.target.value)}
+                  className="mt-1.5 w-full rounded-2xl bg-[#faf9f8] px-4 py-2.5 text-sm text-[#303333] ring-1 ring-[#b0b2b1]/20 focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0060ad]/20"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="manage-expires-at"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#5d605f]"
+                >
+                  Caducidad del token
+                </label>
+                <input
+                  id="manage-expires-at"
+                  name="manage-expires-at"
+                  type="date"
+                  value={expiresAt}
+                  onChange={(e) => setExpiresAt(e.target.value)}
+                  className="mt-1.5 w-full rounded-2xl bg-[#faf9f8] px-4 py-2.5 text-sm text-[#303333] ring-1 ring-[#b0b2b1]/20 focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0060ad]/20"
+                />
+              </div>
             </div>
-          </div>
+
+          </DialogFields>
 
           <div className="flex justify-end gap-2 pt-1">
             <CloseButton className="rounded-full bg-[#f3f4f3] px-5 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors">
@@ -205,7 +208,7 @@ export function ManageConnectionDialog({
             </CloseButton>
             <button
               type="submit"
-              disabled={updateConnection.isPending}
+              disabled={updateConnection.isPending || disconnectBroker.isPending}
               className="rounded-full bg-gradient-to-br from-[#0060ad] to-[#68abff] px-6 py-2 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60 transition-opacity"
             >
               {updateConnection.isPending ? 'Guardando…' : 'Guardar cambios'}
@@ -214,7 +217,7 @@ export function ManageConnectionDialog({
         </form>
 
         {/* Disconnect section */}
-        <div className="mt-6 rounded-2xl bg-[#faf9f8] p-4">
+        <DialogFields className="mt-6 rounded-2xl bg-[#faf9f8] p-4">
           {!confirmDisconnect ? (
             <button
               type="button"
@@ -246,7 +249,7 @@ export function ManageConnectionDialog({
               </div>
             </div>
           )}
-        </div>
+        </DialogFields>
       </div>
     </ModalDialog>
   );

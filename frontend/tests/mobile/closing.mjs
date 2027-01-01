@@ -17,14 +17,19 @@ const FAILS = { status: 400, json: { detail: 'No ha ido bien' } };
 /** So long after a touch, a window that closes has closed. */
 const A_MOMENT = 250;
 
-async function open(browser, url, size) {
+/** `change` can give another answer to what is read: it gets the usual one. */
+async function open(browser, url, size, change = (_path, usual) => usual) {
   const app = await newPage(browser, url, SIZES[size]);
   app.page.setDefaultTimeout(8000);
   const server = slowServer();
-  app.answer = server.answer;
+  app.answer = async (path, request) => change(path, await server.answer(path, request));
   const question = app.page.getByRole('alertdialog');
   return { ...app, server, question, close: () => app.page.context().close() };
 }
+
+/** What can be written or chosen in a window, and is not blocked. */
+const unlocked = (sheet) => sheet.locator('input, select, textarea').evaluateAll((all) =>
+  all.filter((one) => !one.matches(':disabled')).map((one) => one.id || one.getAttribute('aria-label') || one.name || one.type));
 
 /** What the user can do to leave a window. */
 function waysOut(page, sheet) {
@@ -99,6 +104,8 @@ async function oneWindow(browser, url, size, one) {
   // While it saves it stays, and says why. If it fails, it can be left.
   await one.before?.(sheet);
   await sheet.getByRole('button', { name: one.save, exact: true }).click();
+  await page.waitForTimeout(A_MOMENT);
+  assert.deepEqual(await unlocked(sheet), [], `nothing else can be written in it: ${one.name}`);
   for (const [way, leave] of Object.entries(ways)) {
     await leave();
     await question.getByText(one.says).waitFor().catch(() => assert.fail(`it does not say it: ${one.name}, with ${way}`));
@@ -112,6 +119,14 @@ async function oneWindow(browser, url, size, one) {
   await question.waitFor({ state: 'detached' });
   assert.ok(await sheet.isVisible(), `it is still there after failing: ${one.name}`);
   assert.equal(server.held.length, 0, `sent only once: ${one.name}`);
+  assert.ok((await unlocked(sheet)).length > 0, `it can be corrected: ${one.name}`);
+  assert.equal(await field.inputValue(), one.value, `what was written is still there: ${one.name}`);
+  // Who has only saved goes on where they were.
+  await field.focus();
+  await sheet.getByRole('button', { name: one.save, exact: true }).evaluate((button) => button.click());
+  await server.end(FAILS);
+  await page.waitForFunction((value) => document.activeElement?.value === value, one.value)
+    .catch(() => assert.fail(`and the focus: ${one.name}`));
   await ways['a touch outside']();
   await question.getByRole('button', { name: 'Salir sin guardar' }).click();
   await sheet.waitFor({ state: 'detached' });
@@ -275,6 +290,11 @@ async function movement(browser, url) {
   await sheet.getByRole('button', { name: 'Cambiar categoría' }).click();
   const picker = page.getByRole('dialog', { name: 'Editar categoría' });
   await picker.getByText('Transporte').click();
+  await picker.getByRole('button', { name: 'Guardar' }).click();
+  await page.waitForTimeout(A_MOMENT);
+  assert.deepEqual(await unlocked(picker), [], 'the category');
+  await server.end(FAILS);
+  await picker.getByRole('alert').waitFor();
   await page.keyboard.press('Escape');
   await question.getByRole('button', { name: 'Salir sin guardar' }).click();
   await picker.waitFor({ state: 'detached' });
@@ -282,6 +302,11 @@ async function movement(browser, url) {
   await sheet.getByRole('button', { name: 'Es un traspaso' }).click();
   const link = page.getByRole('dialog', { name: /Adónde fueron/ });
   await link.getByText('La otra cuenta no está en Wallo').click();
+  await link.getByRole('button', { name: 'Es un traspaso' }).click();
+  await page.waitForTimeout(A_MOMENT);
+  assert.deepEqual(await unlocked(link), [], 'the transfer');
+  await server.end(FAILS);
+  await link.getByRole('alert').waitFor();
   await link.getByRole('button', { name: 'Cancelar' }).click();
   await question.getByRole('button', { name: 'Salir sin guardar' }).click();
   await link.waitFor({ state: 'detached' });
@@ -294,8 +319,21 @@ async function movement(browser, url) {
   await question.getByRole('button', { name: 'Salir sin guardar' }).click();
   await recurring.waitFor({ state: 'detached' });
   assert.ok(await sheet.isVisible());
+
+  // A series chosen and not linked yet is also something to lose.
+  await sheet.getByRole('button', { name: 'Vincular a serie existente' }).click();
+  await sheet.getByRole('combobox').selectOption('gym');
   await page.keyboard.press('Escape');
+  await question.getByRole('button', { name: 'Salir sin guardar' }).click();
   await sheet.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: /^Filtros/ }).click();
+  const filters = page.getByRole('dialog', { name: 'Filtros' });
+  await filters.getByLabel('Categoría').selectOption('bars');
+  await page.keyboard.press('Escape');
+  await question.getByRole('button', { name: 'Seguir editando' }).click();
+  await filters.getByRole('button', { name: 'Ver movimientos' }).click();
+  await filters.waitFor({ state: 'detached' });
+  await page.goBack();
 
   // What its contents do also keeps the sheet.
   await page.locator('[data-movement="lumen"]').click();
@@ -384,7 +422,6 @@ async function offline(browser, url, size) {
   const pressed = await Promise.allSettled(buttons.map(async ([path, prepare]) => {
     const { page, server, close } = await open(browser, url, size);
     await page.goto(`${url}/${path}`);
-    await page.waitForLoadState('networkidle');
     const press = await prepare(page);
     const { length } = server.held;
     await page.context().setOffline(true);
@@ -401,6 +438,59 @@ async function offline(browser, url, size) {
   const names = [...WINDOWS.map(({ name }) => name), ...buttons.map(([path], index) => `${path} ${index}`)];
   const failed = [...results, ...pressed].flatMap(({ reason }, index) => (reason ? `${names[index]}: ${reason.message}` : []));
   assert.equal(failed.length, 0, failed.join('\n'));
+}
+
+/** The forms that the panel of a recurring charge shows and hides, and lose what they had. */
+async function forms(browser, url, size) {
+  const { page, server, question, close } = await open(browser, url, size, (path, usual) =>
+    path === '/recurring-charges/' && usual
+      ? { json: { ...usual.json, items: [...usual.json.items, { ...usual.json.items[0], id: 'pool', display_name: 'Piscina' }] } }
+      : usual);
+  await page.goto(`${url}/recurring`);
+  await page.getByRole('button', { name: 'Ver detalles de Gimnasio' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Gimnasio' });
+  for (const { opener, field, write, value } of [
+    { opener: 'Es un plazo', field: sheet.getByLabel('Total de cuotas'), write: (it) => it.fill('13'), value: '13' },
+    { opener: 'Fusionar', field: sheet.getByLabel('Serie destino'), write: (it) => it.selectOption('pool'), value: 'pool' },
+  ]) {
+    const toggle = sheet.getByRole('button', { name: opener, exact: true });
+    const ways = { Cancelar: sheet.getByRole('button', { name: 'Cancelar', exact: true }), 'its own button': toggle };
+    for (const [way, button] of Object.entries(ways)) {
+      const what = `${opener}, with ${way}`;
+      await toggle.click();
+      const before = await field.inputValue();
+      await button.click();
+      await field.waitFor({ state: 'detached' });
+      await toggle.click();
+      await write(field);
+      await button.click();
+      await question.waitFor().catch(() => assert.fail(`it does not ask: ${what}`));
+      await question.getByRole('button', { name: 'Seguir editando' }).click();
+      assert.equal(await field.inputValue(), value, what);
+      await button.click();
+      await question.getByRole('button', { name: 'Salir sin guardar' }).click();
+      await field.waitFor({ state: 'detached' });
+      assert.ok(await sheet.isVisible(), what);
+      await toggle.click();
+      assert.equal(await field.inputValue(), before, `it is not kept after leaving: ${what}`);
+      await toggle.click();
+      await field.waitFor({ state: 'detached' });
+    }
+  }
+  // Each one asks for itself: what is written in another does not matter.
+  await sheet.getByRole('button', { name: 'Es un plazo' }).click();
+  await sheet.getByLabel('Total de cuotas').fill('13');
+  await sheet.getByRole('button', { name: 'Editar' }).click();
+  await sheet.getByRole('button', { name: 'Cancelar', exact: true }).first().click();
+  await sheet.getByLabel('Nombre').waitFor({ state: 'detached' });
+  assert.equal(await question.count(), 0);
+  await sheet.getByRole('button', { name: 'Guardar plazo' }).click();
+  await page.waitForTimeout(A_MOMENT);
+  assert.deepEqual(await unlocked(sheet), []);
+  await server.end(FAILS);
+  await sheet.getByRole('alert').waitFor();
+  assert.equal(await sheet.getByLabel('Total de cuotas').inputValue(), '13');
+  await close();
 }
 
 /** Two corrections at once may arrive in any order, and the last one is what is learned. */
@@ -469,7 +559,7 @@ async function oneAtATime(browser, url, size) {
   await close();
 }
 
-const TESTS = { eachWindow, connection, addBank, leaveBeforeBank, disconnectBank, movement, oneAtATime, offline };
+const TESTS = { eachWindow, connection, addBank, leaveBeforeBank, disconnectBank, movement, forms, oneAtATime, offline };
 const only = process.env.ONLY?.split(',');
 const app = await startApp();
 try {

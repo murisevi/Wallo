@@ -165,7 +165,10 @@ function ErrorWithoutDataView({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <fieldset
+          disabled={updateConnection.isPending}
+          className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+        >
           <div className="sm:col-span-2">
             <label
               htmlFor="recover-token"
@@ -223,7 +226,7 @@ function ErrorWithoutDataView({
               className="mt-1.5 w-full rounded-2xl bg-[#faf9f8] px-4 py-3 text-sm text-[#303333] ring-1 ring-[#b0b2b1]/20 focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0060ad]/20"
             />
           </div>
-        </div>
+        </fieldset>
 
         <div className="flex items-center gap-2 text-xs text-[#5d605f]">
           <Lock size={14} className="shrink-0 text-[#0060ad]" />

@@ -347,7 +347,10 @@ export function ConnectWizard() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <fieldset
+              disabled={connect.isPending}
+              className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+            >
               <div className="sm:col-span-2">
                 <label
                   htmlFor="ibkr-token"
@@ -410,7 +413,7 @@ export function ConnectWizard() {
                   Si la indicas, Wallo te avisará 30 días antes de que caduque.
                 </p>
               </div>
-            </div>
+            </fieldset>
 
             <div className="flex items-center gap-2.5 rounded-2xl bg-[#f3f4f3] px-4 py-3 text-xs text-[#5d605f]">
               <Lock size={15} className="shrink-0 text-[#0060ad]" />

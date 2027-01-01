@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
 import { useModalDialog } from '@/hooks/useModalDialog';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import type { Budget } from '@/types/budget';
@@ -87,48 +87,50 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
           </CloseButton>
         </div>
 
-        <div className="sheet-body max-h-[60vh] space-y-3 overflow-y-auto pr-1">
-          {budgets.length === 0 && (
-            <p className="py-4 text-center text-sm text-[#5d605f]">
-              No hay presupuestos para editar.
-            </p>
-          )}
-          {budgets.map((b) => {
-            const categoryName = b.category_display_name ?? b.category_name;
-            return (
-              <div
-                key={b.id}
-                className="flex items-center gap-3 rounded-xl border border-[#f3f4f3] p-3"
-              >
-                <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333]">
-                  {categoryName}
-                </span>
-                <AmountInput
-                  aria-label={`Límite de ${categoryName}`}
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  align="right"
-                  wrapperClassName="w-24 text-sm"
-                  value={limits[b.id] ?? ''}
-                  onChange={(e) => setLimits((prev) => ({ ...prev, [b.id]: e.target.value }))}
-                  className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
-                />
-                <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(b.id)}
-                  disabled={isPending}
-                  aria-label={`Eliminar presupuesto de ${categoryName}`}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition-colors"
-                  title="Eliminar presupuesto"
+        <div className="sheet-body max-h-[60vh] overflow-y-auto pr-1">
+          <DialogFields className="space-y-3">
+            {budgets.length === 0 && (
+              <p className="py-4 text-center text-sm text-[#5d605f]">
+                No hay presupuestos para editar.
+              </p>
+            )}
+            {budgets.map((b) => {
+              const categoryName = b.category_display_name ?? b.category_name;
+              return (
+                <div
+                  key={b.id}
+                  className="flex items-center gap-3 rounded-xl border border-[#f3f4f3] p-3"
                 >
-                  <Trash2 size={14} aria-hidden="true" />
-                </button>
-              </div>
-            );
-          })}
+                  <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333]">
+                    {categoryName}
+                  </span>
+                  <AmountInput
+                    aria-label={`Límite de ${categoryName}`}
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    align="right"
+                    wrapperClassName="w-24 text-sm"
+                    value={limits[b.id] ?? ''}
+                    onChange={(e) => setLimits((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                    className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
+                  />
+                  <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(b.id)}
+                    disabled={isPending}
+                    aria-label={`Eliminar presupuesto de ${categoryName}`}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition-colors"
+                    title="Eliminar presupuesto"
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </DialogFields>
         </div>
 
         {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{error}</p>}

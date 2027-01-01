@@ -22,7 +22,7 @@ import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankClosures } from '@/components/features/banking/BankClosures';
 import { BankPicker } from '@/components/features/banking/BankPicker';
 import { DisconnectedBanks } from '@/components/features/banking/DisconnectedBanks';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { Toast } from '@/components/features/Toast';
 import { authApi, bankingApi } from '@/lib/api';
 import { normalizeBankSearch } from '@/lib/countries';
@@ -77,7 +77,9 @@ function AddBankModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="sheet-body px-6 py-4">
-          <BankPicker variant="list" returnTo="/settings" />
+          <DialogFields>
+            <BankPicker variant="list" returnTo="/settings" />
+          </DialogFields>
         </div>
       </div>
     </ModalDialog>
@@ -147,7 +149,7 @@ function DisconnectModal({
         <button
           type="button"
           onClick={onDownloadCsv}
-          disabled={isExporting}
+          disabled={isExporting || isPending}
           className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 py-2 text-xs font-semibold text-[#0060ad] hover:bg-gray-50 disabled:opacity-60 transition-colors"
         >
           {isExporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
@@ -167,7 +169,7 @@ function DisconnectModal({
           <button
             type="button"
             onClick={onConfirm}
-            disabled={isPending}
+            disabled={isPending || isExporting}
             className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60 transition-colors"
           >
             {isPending ? 'Desvinculando…' : 'Desvincular'}
@@ -607,7 +609,7 @@ export default function SettingsPage() {
               <ShieldCheck size={14} className="text-[#0060ad]" />
               <span>Cambiar contraseña</span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <fieldset disabled={changingPassword} className="grid min-w-0 gap-3 sm:grid-cols-2">
               <input
                 type="password"
                 autoComplete="current-password"
@@ -624,7 +626,7 @@ export default function SettingsPage() {
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
               />
-            </div>
+            </fieldset>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
               <span>
                 {newPwSize.chars}/{MIN_PASSWORD_CHARS} caracteres · {newPwSize.bytes}/

@@ -6,7 +6,7 @@ import type { Transaction, TransferHalf } from '@/types';
 import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useLinkTransfer, useTransferCandidates } from '@/hooks/useTransfers';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
 import { SAVINGS_NAMES } from '@/lib/savings';
 import { hasSameAmount } from '@/lib/transfers';
@@ -88,46 +88,48 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
           </CloseButton>
         </div>
 
-        <div className="sheet-body max-h-[50vh] space-y-4 overflow-y-auto p-0.5">
-          {candidates.isPending && (
-            <div className="h-24 animate-pulse rounded-xl bg-[#f3f4f3]" />
-          )}
-          {candidates.isError && (
-            <p className="text-xs text-red-600">
-              No se pudieron cargar los movimientos.{' '}
-              <button
-                type="button"
-                onClick={() => candidates.refetch()}
-                className="font-semibold text-[#0060ad] hover:underline"
-              >
-                Reintentar
-              </button>
-            </p>
-          )}
-          {candidates.isSuccess && groups.length === 0 && (
-            <p className="text-sm text-[#5d605f]">
-              No hay movimientos en tus otras cuentas alrededor de esa fecha.
-            </p>
-          )}
-          {groups.map((group) => (
-            <fieldset key={group.title} className="min-w-0">
-              <legend className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-                {group.title}
-              </legend>
-              <div className="space-y-1.5">
-                {group.halves.map((half: TransferHalf) =>
-                  option(half.transaction_id, <TransferHalfSummary half={half} />),
-                )}
-              </div>
-            </fieldset>
-          ))}
-          {!candidates.isPending &&
-            option(
-              NOT_IN_WALLO,
-              <span className="block py-1.5 text-sm font-semibold text-[#303333]">
-                {product ? `Es mi ahorro: ${SAVINGS_NAMES[product]}` : 'La otra cuenta no está en Wallo'}
-              </span>,
+        <div className="sheet-body max-h-[50vh] overflow-y-auto p-0.5">
+          <DialogFields className="space-y-4">
+            {candidates.isPending && (
+              <div className="h-24 animate-pulse rounded-xl bg-[#f3f4f3]" />
             )}
+            {candidates.isError && (
+              <p className="text-xs text-red-600">
+                No se pudieron cargar los movimientos.{' '}
+                <button
+                  type="button"
+                  onClick={() => candidates.refetch()}
+                  className="font-semibold text-[#0060ad] hover:underline"
+                >
+                  Reintentar
+                </button>
+              </p>
+            )}
+            {candidates.isSuccess && groups.length === 0 && (
+              <p className="text-sm text-[#5d605f]">
+                No hay movimientos en tus otras cuentas alrededor de esa fecha.
+              </p>
+            )}
+            {groups.map((group) => (
+              <fieldset key={group.title} className="min-w-0">
+                <legend className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                  {group.title}
+                </legend>
+                <div className="space-y-1.5">
+                  {group.halves.map((half: TransferHalf) =>
+                    option(half.transaction_id, <TransferHalfSummary half={half} />),
+                  )}
+                </div>
+              </fieldset>
+            ))}
+            {!candidates.isPending &&
+              option(
+                NOT_IN_WALLO,
+                <span className="block py-1.5 text-sm font-semibold text-[#303333]">
+                  {product ? `Es mi ahorro: ${SAVINGS_NAMES[product]}` : 'La otra cuenta no está en Wallo'}
+                </span>,
+              )}
+          </DialogFields>
         </div>
 
         <div className="sheet-actions mt-5">

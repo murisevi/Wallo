@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
-import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { useModalDialog } from '@/hooks/useModalDialog';
 
 interface PhoneSheetProps {
@@ -13,6 +13,8 @@ interface PhoneSheetProps {
   children: ReactNode;
   /** Its buttons, always in sight at the bottom. */
   actions?: ReactNode;
+  /** See ModalDialog. */
+  hasChanges?: boolean;
   /** What its contents are doing: see ModalDialog. */
   busy?: string | false;
   /** A <Toast isInSheet>: the page cannot show it, because the sheet covers it. */
@@ -20,7 +22,16 @@ interface PhoneSheetProps {
 }
 
 /** What comes up from the bottom of a phone, for what a computer shows in the page. */
-export function PhoneSheet({ title, titleId, onClose, children, actions, busy, notice }: PhoneSheetProps) {
+export function PhoneSheet({
+  title,
+  titleId,
+  onClose,
+  children,
+  actions,
+  hasChanges,
+  busy,
+  notice,
+}: PhoneSheetProps) {
   const { dialogRef, titleId: ownId } = useModalDialog();
   const headingId = titleId ?? ownId;
   return (
@@ -28,6 +39,7 @@ export function PhoneSheet({ title, titleId, onClose, children, actions, busy, n
       dialogRef={dialogRef}
       titleId={headingId}
       onClose={onClose}
+      hasChanges={hasChanges}
       busy={busy}
       className="sheet m-auto w-full max-w-md rounded-2xl bg-[#faf9f8] p-0 text-left shadow-xl [--sheet-color:#faf9f8] backdrop:bg-black/40"
     >
@@ -46,7 +58,7 @@ export function PhoneSheet({ title, titleId, onClose, children, actions, busy, n
       <div
         className={`px-(--sheet-x) ${actions ? '' : 'pb-[calc(1.25rem+var(--sheet-bottom))]'}`}
       >
-        {children}
+        <DialogFields>{children}</DialogFields>
         {actions && <div className="sheet-actions">{actions}</div>}
         {notice && (
           <div className="sticky bottom-[calc(var(--sheet-bottom)+0.75rem)] z-20 h-0">
