@@ -9,6 +9,7 @@ import {
 } from '@/hooks/useRecurringCharges';
 import { useDialogOperation } from '@/components/features/ModalDialog';
 import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { buildSeedCreateValues, periodicityLabel, recurringLinkLabel } from '@/lib/recurring';
 import { activeTransfer } from '@/lib/transfers';
@@ -34,6 +35,7 @@ export function TransactionRecurringAction({
   const { amount: formatAmountText, name } = useAmountText();
 
   const isTransfer = Boolean(activeTransfer(transaction));
+  const isChanging = useIsChangingMovement();
   const isZero = Number(transaction.amount) === 0;
   const actions = useRecurringChargeActions();
   useDialogOperation(
@@ -69,7 +71,7 @@ export function TransactionRecurringAction({
         </Link>
         <button
           type="button"
-          disabled={actions.unlinkOccurrence.isPending}
+          disabled={isChanging}
           onClick={() => {
             setErrorMsg(null);
             actions.unlinkOccurrence.mutate(
@@ -109,7 +111,8 @@ export function TransactionRecurringAction({
         <button
           type="button"
           onClick={() => setCreating(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#e8f5ee] px-3.5 py-2 text-xs font-bold text-[#1a6b3c] transition-colors hover:bg-[#d8efe2] movil:flex movil:min-h-12 movil:w-full movil:items-center movil:gap-3 movil:rounded-none movil:bg-transparent movil:px-0 movil:text-left movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f]"
+          disabled={isChanging}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#e8f5ee] px-3.5 py-2 text-xs font-bold text-[#1a6b3c] transition-colors hover:bg-[#d8efe2] disabled:opacity-60 movil:flex movil:min-h-12 movil:w-full movil:items-center movil:gap-3 movil:rounded-none movil:bg-transparent movil:px-0 movil:text-left movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f]"
         >
           <PlusCircle size={13} />
           Marcar como recurrente
@@ -156,7 +159,7 @@ export function TransactionRecurringAction({
               </select>
               <button
                 type="button"
-                disabled={!selectedChargeId || actions.linkOccurrence.isPending}
+                disabled={!selectedChargeId || isChanging}
                 onClick={() => {
                   setErrorMsg(null);
                   actions.linkOccurrence.mutate(

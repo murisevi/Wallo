@@ -8,6 +8,7 @@ import { CategoryOptions } from '@/components/features/categories/CategoryOption
 import { useCategories } from '@/hooks/useCategories';
 import { useHasChanged } from '@/hooks/useHasChanged';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
 import { selectableCategories } from '@/lib/categories';
@@ -60,6 +61,7 @@ export function RecurringCreateModal({
 
   const { data: categories } = useCategories();
   const { create } = useRecurringChargeActions();
+  const isChanging = useIsChangingMovement();
   const { coverField } = useAmountText();
 
   const [displayName, setDisplayName] = useState(initialValues?.display_name ?? '');
@@ -386,7 +388,7 @@ export function RecurringCreateModal({
             </CloseButton>
             <button
               type="submit"
-              disabled={create.isPending}
+              disabled={isChanging}
               className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white hover:opacity-90 disabled:opacity-60"
             >
               {create.isPending ? 'Guardando…' : 'Guardar'}

@@ -403,7 +403,73 @@ async function offline(browser, url, size) {
   assert.equal(failed.length, 0, failed.join('\n'));
 }
 
-const TESTS = { eachWindow, connection, addBank, leaveBeforeBank, disconnectBank, movement, offline };
+/** Two corrections at once may arrive in any order, and the last one is what is learned. */
+async function oneAtATime(browser, url, size) {
+  const { page, server, close } = await open(browser, url, size);
+  const saved = { json: { id: 'lumen', transaction_id: 'lumen', also_updated: 0 } };
+  const confirm = page.getByRole('button', { name: /^Confirmar Ocio y deporte/ });
+  const dialog = page.getByRole('dialog', { name: 'Editar categoría' });
+  const save = dialog.getByRole('button', { name: /^Guard/ });
+  await page.goto(`${url}/transactions`);
+
+  if (size === 'computer') {
+    // From the list of shops and from the table.
+    const choose = page.getByRole('row', { name: /Tienda Lumen/ }).getByRole('button', { name: /Sugerida/ });
+    for (const answer of [FAILS, saved]) {
+      await confirm.click();
+      await choose.click();
+      await dialog.getByText('Transporte', { exact: true }).click();
+      assert.ok(await save.isDisabled(), 'it waits for the other one');
+      await server.end(answer);
+      await page.waitForFunction(() => !document.querySelector('dialog[open] .sheet-actions button:disabled'));
+      await save.click();
+      await server.end(FAILS);
+      await dialog.getByRole('alert').waitFor();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Salir sin guardar' }).click();
+      await dialog.waitFor({ state: 'detached' });
+    }
+    await close();
+    return;
+  }
+
+  const row = page.locator('[data-movement="lumen"]');
+  const sheet = page.getByRole('dialog', { name: 'Movimiento', exact: true });
+  const choose = sheet.getByRole('button', { name: 'Elegir categoría' });
+  const others = ['Marcar como recurrente', 'Es un traspaso'].map((name) => sheet.getByRole('button', { name }));
+  /** Also after closing it and opening it again. */
+  const isBlocked = async (what) => {
+    for (const again of [false, true]) {
+      if (again) {
+        await page.goBack();
+        await sheet.waitFor({ state: 'detached' });
+        await row.click();
+      }
+      await sheet.waitFor();
+      await page.waitForTimeout(A_MOMENT);
+      for (const button of [sheet.getByRole('button', { name: /^(Confirmar|Guardando)/ }), choose, ...others]) {
+        assert.ok(await button.isDisabled(), `${what}${again ? ', opened again' : ''}: ${await button.innerText()}`);
+      }
+      assert.equal(server.held.length, 1, what);
+    }
+  };
+  await row.click();
+  for (const answer of [FAILS, saved]) {
+    await confirm.click();
+    await isBlocked('confirming');
+    await server.end(answer);
+    await choose.click({ timeout: 3000 });
+    await dialog.getByText('Transporte', { exact: true }).click();
+    await save.click();
+    await page.waitForTimeout(A_MOMENT);
+    await isBlocked('choosing');
+    await server.end(answer);
+    await confirm.click({ trial: true, timeout: 3000 });
+  }
+  await close();
+}
+
+const TESTS = { eachWindow, connection, addBank, leaveBeforeBank, disconnectBank, movement, oneAtATime, offline };
 const only = process.env.ONLY?.split(',');
 const app = await startApp();
 try {

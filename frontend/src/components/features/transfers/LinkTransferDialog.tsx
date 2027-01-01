@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import type { Transaction, TransferHalf } from '@/types';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useLinkTransfer, useTransferCandidates } from '@/hooks/useTransfers';
 import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
@@ -25,6 +26,7 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
   const [selected, setSelected] = useState<string | null>(null);
   const candidates = useTransferCandidates(transaction.id);
   const link = useLinkTransfer();
+  const isChanging = useIsChangingMovement();
   const { dialogRef, titleId } = useModalDialog();
 
   const halves = candidates.data ?? [];
@@ -144,7 +146,7 @@ export function LinkTransferDialog({ transaction, onClose, onLinked }: LinkTrans
                   { onSuccess: onLinked },
                 )
               }
-              disabled={selected === null || link.isPending}
+              disabled={selected === null || isChanging}
               className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
             >
               {link.isPending ? 'Guardando…' : 'Es un traspaso'}

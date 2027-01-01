@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { ChevronRight, Store } from 'lucide-react';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useAcceptSuggestions, useUnconfirmedMerchants } from '@/hooks/useTransactions';
 import { CategoryBadge } from '@/components/features/CategoryBadge';
 import { PhoneSheet } from '@/components/features/mobile/PhoneSheet';
@@ -61,6 +62,7 @@ export function UnconfirmedMerchants({
   const { name } = useAmountText();
   const { data: merchants, isFetching } = useUnconfirmedMerchants(visible);
   const confirm = useAcceptSuggestions();
+  const isChanging = useIsChangingMovement();
 
   useEffect(() => {
     if (visible && !isFetching && merchants !== undefined) onListReady?.();
@@ -69,7 +71,7 @@ export function UnconfirmedMerchants({
   if (!visible || !merchants || (merchants.length === 0 && !sheet?.isOpen)) return null;
 
   // Until the new list arrives, the shops just confirmed are still in this one.
-  const busy = confirm.isPending || isFetching;
+  const busy = isChanging || isFetching;
   const shown = showAll ? merchants : merchants.slice(0, FIRST_ONES);
   // Those that sell a bit of everything are never confirmed all at once.
   const suggested = shown.filter(

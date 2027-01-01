@@ -6,6 +6,7 @@ import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useHasChanged } from '@/hooks/useHasChanged';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useSetTransactionCategory } from '@/hooks/useTransactions';
 import { selectableCategories } from '@/lib/categories';
@@ -47,6 +48,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
   // What the user says of the others. Until then, it depends on the category.
   const [saidFollow, setSaidFollow] = useState<boolean | null>(null);
   const mutation = useSetTransactionCategory();
+  const isChanging = useIsChangingMovement();
 
   const hasChanges = useHasChanged(selected, saidFollow);
 
@@ -185,10 +187,10 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
             <button
               type="button"
               onClick={handleSave}
-              disabled={mutation.isPending || selected === undefined}
+              disabled={isChanging || selected === undefined}
               className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
             >
-              {mutation.isPending ? 'Guardando…' : 'Guardar'}
+              {isChanging ? 'Guardando…' : 'Guardar'}
             </button>
           </div>
           {mutation.isError && (

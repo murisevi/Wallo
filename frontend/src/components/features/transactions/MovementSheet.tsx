@@ -10,6 +10,7 @@ import { TransactionRecurringAction } from '@/components/features/recurring/Tran
 import { RefundDetails } from '@/components/features/refunds/RefundDetails';
 import { TransferDetails } from '@/components/features/transfers/TransferDetails';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useSetTransactionCategory } from '@/hooks/useTransactions';
 import { categoryLabel, NO_CATEGORY_LABEL } from '@/lib/categories';
 import { followsByDefault, onlyThisReason } from '@/lib/category-scope';
@@ -48,6 +49,7 @@ export function MovementSheet({
   notice,
 }: MovementSheetProps) {
   const { sentence } = useAmountText();
+  const isChanging = useIsChangingMovement();
   const transfer = activeTransfer(txn);
   const refund = activeRefund(txn);
   const canEdit = !transfer && usesCategory(txn);
@@ -84,8 +86,9 @@ export function MovementSheet({
             <button
               type="button"
               onClick={onEdit}
+              disabled={isChanging}
               aria-label={category ? 'Cambiar categoría' : 'Elegir categoría'}
-              className="flex min-h-[3.875rem] w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-left active:bg-[#f3f4f3]"
+              className="flex min-h-[3.875rem] w-full items-center gap-3 rounded-2xl px-3.5 py-2 text-left active:bg-[#f3f4f3] disabled:opacity-60"
             >
               <CategoryIcon category={category} className="h-10 w-10" size={18} />
               <span className="min-w-0 flex-1">
@@ -137,6 +140,7 @@ interface ConfirmSuggestionProps {
 /** The same as opening the categories and saving what is already chosen there. */
 function ConfirmSuggestion({ transaction, category, onSaved }: ConfirmSuggestionProps) {
   const mutation = useSetTransactionCategory();
+  const isChanging = useIsChangingMovement();
   useDialogOperation(mutation.isPending && 'Guardando la categoría…');
   const target = targetOf(transaction);
   const follows = !onlyThisReason(target, category) && followsByDefault(target, category);
@@ -150,10 +154,10 @@ function ConfirmSuggestion({ transaction, category, onSaved }: ConfirmSuggestion
             { onSuccess: onSaved },
           )
         }
-        disabled={mutation.isPending}
+        disabled={isChanging}
         className="min-h-12 w-full rounded-xl bg-gradient-to-r from-[#0060ad] to-[#1f7bd1] px-4 text-[15px] font-bold text-white active:opacity-90 disabled:opacity-60"
       >
-        {mutation.isPending ? 'Guardando…' : `Confirmar ${categoryLabel(category)}`}
+        {isChanging ? 'Guardando…' : `Confirmar ${categoryLabel(category)}`}
       </button>
       <p className="mt-1.5 text-center text-xs text-[#5d605f]">
         {follows ? 'Vale para todos los de este comercio.' : 'Solo para este movimiento.'}

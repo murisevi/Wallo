@@ -19,6 +19,7 @@ import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import {
   useRecurringChargeActions,
@@ -95,6 +96,7 @@ export function RecurringDetailDrawer({
   const { data: detail, isLoading, isError } = useRecurringDetail(chargeId);
   const { data: categories } = useCategories();
   const actions = useRecurringChargeActions();
+  const isChangingMovement = useIsChangingMovement();
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<RecurringEditForm | null>(null);
@@ -917,7 +919,7 @@ export function RecurringDetailDrawer({
                           type="button"
                           title="Desvincular movimiento"
                           aria-label={`Desvincular el movimiento del ${formatDate(parseLocalDate(occ.date), { day: 'numeric', month: 'long' })}`}
-                          disabled={isBusy}
+                          disabled={isBusy || isChangingMovement}
                           onClick={() =>
                             actions.unlinkOccurrence.mutate(
                               {

@@ -3,6 +3,7 @@
 import type { Transaction } from '@/types';
 import { useDialogOperation } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useSetRefundRejected } from '@/hooks/useRefunds';
 import { formatDate, parseLocalDate } from '@/lib/format';
 import { activeRefund, refundLabel, refundReason } from '@/lib/refunds';
@@ -16,6 +17,7 @@ interface RefundDetailsProps {
 /** Whether a movement is a refund, of what, and the way to change it. */
 export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
   const setRejected = useSetRefundRejected();
+  const isChanging = useIsChangingMovement();
   useDialogOperation(setRejected.isPending && 'Guardando el cambio…');
   const isIncome = Number(transaction.amount) > 0;
 
@@ -48,7 +50,7 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
                 { onSuccess: () => onDone('Hecho: Wallo vuelve a buscar su cobro') },
               )
             }
-            disabled={setRejected.isPending}
+            disabled={isChanging}
             className="rounded-lg bg-[#e8f0f8] px-4 py-2 movil:min-h-11 movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
           >
             {setRejected.isPending ? 'Guardando…' : 'Deshacer'}
@@ -115,7 +117,7 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
               },
             )
           }
-          disabled={setRejected.isPending}
+          disabled={isChanging}
           className="mt-3 rounded-lg bg-white px-4 py-2 movil:min-h-11 movil:w-full movil:rounded-xl movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
         >
           {setRejected.isPending

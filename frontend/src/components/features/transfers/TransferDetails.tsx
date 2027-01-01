@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import type { Transaction } from '@/types';
 import { useDialogOperation } from '@/components/features/ModalDialog';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useRejectTransfer } from '@/hooks/useTransfers';
 import { activeRefund } from '@/lib/refunds';
 import { SAVINGS_NAMES } from '@/lib/savings';
@@ -21,6 +22,7 @@ interface TransferDetailsProps {
 export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
   const [linking, setLinking] = useState(false);
   const reject = useRejectTransfer();
+  const isChanging = useIsChangingMovement();
   useDialogOperation(reject.isPending && 'Guardando el cambio…');
   const transfer = activeTransfer(transaction);
   const kind = Number(transaction.amount) < 0 ? 'gasto' : 'ingreso';
@@ -55,7 +57,7 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
               onSuccess: () => onDone('Hecho: vuelve a contar en tus gastos e ingresos'),
             })
           }
-          disabled={reject.isPending}
+          disabled={isChanging}
           className="mt-3 rounded-lg bg-white px-4 py-2 movil:min-h-11 movil:w-full movil:rounded-xl movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
         >
           {reject.isPending ? 'Guardando…' : 'No es un traspaso'}
@@ -80,7 +82,8 @@ export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
       <button
         type="button"
         onClick={() => setLinking(true)}
-        className="rounded-lg bg-[#e8f0f8] px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 movil:flex movil:min-h-12 movil:w-full movil:items-center movil:gap-3 movil:rounded-none movil:bg-transparent movil:px-0 movil:text-left movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f]"
+        disabled={isChanging}
+        className="rounded-lg bg-[#e8f0f8] px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60 movil:flex movil:min-h-12 movil:w-full movil:items-center movil:gap-3 movil:rounded-none movil:bg-transparent movil:px-0 movil:text-left movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f]"
       >
         <ArrowLeftRight aria-hidden="true" className="hidden movil:block" />
         Es un traspaso
