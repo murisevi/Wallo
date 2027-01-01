@@ -100,6 +100,8 @@ services:
     restart: unless-stopped
     environment:
       WALLO_DISABLE_DOTENV: "1"
+      # The day changes when it does for the user, and not one or two hours later.
+      TZ: Europe/Madrid
       WALLO_ISOLATED_DEMO: "true"
       DATABASE_URL: postgresql+asyncpg://wallo_demo:${DEMO_DB_PASSWORD:-wallo-demo-local-only}@db:5432/wallo_demo
       REDIS_URL: redis://redis:6379/0
