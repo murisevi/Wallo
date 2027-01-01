@@ -229,3 +229,25 @@ async def test_a_visit_only_asks_for_the_accounts_that_it_claimed(
 
     assert wallo.asked_as_automatic() == ["two"]
     assert not await wallo.ask(Trigger.VISIT, 3)
+
+
+@pytest.mark.parametrize("trigger", [Trigger.RELOAD, Trigger.VISIT, Trigger.DAILY])
+async def test_what_a_renewal_is_downloading_is_not_asked_for_again(
+    wallo: Wallo, trigger: Trigger
+) -> None:
+    async with wallo.sessions() as db:
+        await add_connection(db, wallo.user_id, "old", session_id="old")
+    answer = wallo.bank.get_account_balances.return_value
+    asked = []
+
+    async def slow(*_: Any, **__: Any) -> Any:
+        if not asked:
+            asked.append(False)  # Only the first time: the other one would wait too
+            asked[0] = await wallo.ask(trigger, 0.01)
+        return answer
+
+    wallo.bank.get_account_balances.side_effect = slow
+    await wallo.renew("new")
+
+    assert asked == [False]
+    assert wallo.bank.get_account_balances.await_count == 1

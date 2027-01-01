@@ -596,6 +596,62 @@ def _answer(amount: str) -> list[dict[str, Any]]:
     return [{"balance_type": "ITAV", "amount": Decimal(amount), "currency": "EUR"}]
 
 
+@pytest.mark.parametrize("asked_first", ["reload", "renewal"])
+async def test_the_balance_that_was_asked_for_last_stays(
+    committed: Sessions, asked_first: str
+) -> None:
+    """The bank gives the same session and uid, so nothing else tells them apart."""
+    async with committed() as db:
+        user_id = await add_user(db)
+        await add_connection(db, user_id, "same", session_id="known")
+    bank = make_bank()
+    bank.create_session.return_value = bank_session(
+        "known", "same", same_accounts_as="BBVA"
+    )
+    state = await _start(committed, bank, user_id)
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def balances(*_: Any, **__: Any) -> list[dict[str, Any]]:
+        if asked.is_set():
+            return _answer("200.00")
+        asked.set()
+        await answer.wait()
+        return _answer("1.00")
+
+    bank.get_account_balances.side_effect = balances
+
+    async def press_the_button() -> None:
+        async with committed() as db:
+            assert await sync_user(db, bank, user_id, Trigger.USER)
+
+    async def renew() -> None:
+        await _come_back(committed, bank, user_id, state)
+
+    first, second = press_the_button, renew
+    if asked_first == "renewal":
+        first, second = second, first
+    async with asyncio.timeout(10):
+        late = asyncio.create_task(first())
+        await asked.wait()
+        await second()
+        answer.set()
+        await late
+
+    async with committed() as db:
+        account = (await db.scalars(select(BankAccount))).one()
+        attempts = (
+            await db.scalars(
+                select(BankSyncAttempt).order_by(BankSyncAttempt.started_at)
+            )
+        ).all()
+    assert account.balance_amount == Decimal("200.00")
+    # What was asked for with the previous consent says nothing about this one.
+    assert [attempt.finished_at is not None for attempt in attempts] == [
+        asked_first == "renewal",
+        True,
+    ]
+
+
 async def test_the_second_of_two_renewals_stays(committed: Sessions) -> None:
     """The first one is still downloading, with the same session and uid."""
     async with committed() as db:

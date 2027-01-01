@@ -1229,6 +1229,15 @@ class BankingService:
             active_id, accounts, closures = await self._activate(
                 user_id, state_id, connection_id, session
             )
+            # Noted before asking, as in sync.py: whoever opens or reloads the app
+            # meanwhile sees that the bank is already being asked.
+            attempt = BankSyncAttempt(
+                connection_id=active_id,
+                is_attended=True,
+                started_at=datetime.now(timezone.utc),
+            )
+            if accounts:
+                self._db.add(attempt)
             # The code works only once: keep the activated session and adopted accounts
             # even if the initial balance/transaction sync fails afterwards.
             await self._db.commit()
@@ -1237,7 +1246,6 @@ class BankingService:
             raise
 
         if accounts:
-            started_at = datetime.now(timezone.utc)
             errors = await self._refresh_accounts(
                 user_id,
                 accounts,
@@ -1245,16 +1253,9 @@ class BankingService:
                 psu_ip=psu_ip,
                 psu_user_agent=psu_user_agent,
             )
-            has_result = active_id in errors  # Not if it changed again meanwhile
-            self._db.add(
-                BankSyncAttempt(
-                    connection_id=active_id,
-                    is_attended=True,
-                    started_at=started_at,
-                    finished_at=datetime.now(timezone.utc) if has_result else None,
-                    error=errors.get(active_id),
-                )
-            )
+            if active_id in errors:  # Not if it changed again meanwhile
+                attempt.finished_at = datetime.now(timezone.utc)
+                attempt.error = errors[active_id]
             await self._db.commit()
             merchant_profiles.wake()
         response = [BankAccountResponse.model_validate(a.account) for a in accounts]
@@ -1578,8 +1579,9 @@ class BankingService:
         asked_for = {each.account.id: each.consent for each in to_ask}
         await self._db.commit()
 
-        downloaded: list[tuple[BankAccount, list[dict[str, Any]]]] = []
+        downloaded: list[tuple[BankAccount, list[dict[str, Any]], datetime]] = []
         for account in accounts:
+            asked_at = datetime.now(timezone.utc)
             try:
                 balances = await self._provider.get_account_balances(
                     account.external_uid
@@ -1591,12 +1593,12 @@ class BankingService:
                     type(exc).__name__,
                 )
             else:
-                downloaded.append((account, balances))
+                downloaded.append((account, balances, asked_at))
 
         unchanged = await self._lock_unchanged(user_id, asked_for)
-        for account, balances in downloaded:
+        for account, balances, asked_at in downloaded:
             if account.id in unchanged:
-                self._store_balance(account, balances)
+                self._store_balance(account, balances, asked_at)
         await self._db.flush()
         logger.info(
             "banking_balances_synced user=%s accounts=%d",
@@ -1677,7 +1679,10 @@ class BankingService:
             changed_at = as_aware(account.updated_at)  # Before writing anything
             if data.balances is not None:
                 had_balance = account.balance_amount is not None
-                if not self._store_balance(account, data.balances) and had_balance:
+                if (
+                    not self._store_balance(account, data.balances, data.started_at)
+                    and had_balance
+                ):
                     # The old one stays on screen, so the sync is not a success. Some
                     # banks never give one: those would have a warning for ever.
                     data.errors.append(ValueError("Unusable balance"))
@@ -1864,14 +1869,22 @@ class BankingService:
         return data
 
     @staticmethod
-    def _store_balance(account: BankAccount, balances: list[dict[str, Any]]) -> bool:
-        """Return whether the bank gave a balance that can be stored."""
+    def _store_balance(
+        account: BankAccount, balances: list[dict[str, Any]], asked_at: datetime
+    ) -> bool:
+        """Return whether the bank gave a balance that can be stored.
+
+        The button does not wait for a renewal that is still downloading, so the answer
+        to what was asked first can arrive last. The one on screen is then more recent.
+        """
         amount, bal_type = _pick_balance(balances)
         if amount is None:
             return False  # Better the last one known, with its date, than none
+        if account.last_synced_at and as_aware(account.last_synced_at) > asked_at:
+            return True
         account.balance_amount = amount
         account.balance_type = bal_type
-        account.last_synced_at = datetime.now(timezone.utc)
+        account.last_synced_at = asked_at
         return True
 
     # ── Account queries ───────────────────────────────────────────────────────
