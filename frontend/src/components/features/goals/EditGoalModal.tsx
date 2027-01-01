@@ -57,6 +57,8 @@ interface EditGoalModalProps {
   onMarkCompleted: (id: string) => void;
   onCancel: () => void;
   isLoading?: boolean;
+  /** Why it could not be saved. */
+  error?: string;
 }
 
 export function EditGoalModal({
@@ -65,6 +67,7 @@ export function EditGoalModal({
   onMarkCompleted,
   onCancel,
   isLoading,
+  error,
 }: EditGoalModalProps) {
   const { dialogRef, titleId } = useModalDialog();
   const { name: shownName, coverField } = useAmountText();
@@ -273,6 +276,11 @@ export function EditGoalModal({
             </div>
           )}
 
+          {error && (
+            <p role="alert" className="text-xs font-medium text-red-600">
+              {error}
+            </p>
+          )}
           <div className="sheet-actions flex gap-3 pt-2">
             <CloseButton className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors">
               Cancelar

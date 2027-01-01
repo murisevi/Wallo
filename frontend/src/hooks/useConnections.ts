@@ -81,6 +81,8 @@ export function useAutomaticBankSync(): () => boolean {
   const { mutate } = useMutation({
     mutationKey: BANK_SYNC,
     mutationFn: (visit: BankVisit) => syncBanksOnVisit(queryClient, visit),
+    // Nobody is waiting for it, and it changes nothing of the user: it can leave later.
+    networkMode: 'online',
     onSuccess: (result) => {
       if (result === 'updated') finishBankSync(queryClient);
     },

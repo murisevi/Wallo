@@ -18,6 +18,9 @@ export function createQueryClient(): QueryClient {
         retry: shouldRetry,
         refetchOnWindowFocus: false,
       },
+      // By default a change without connection waits for it, and leaves when the user may
+      // have discarded it already. Here it fails at once, and who asked for it says so.
+      mutations: { networkMode: 'always' },
     },
   });
   watchInvestmentConnection(client);

@@ -52,6 +52,22 @@ export default function GoalsPage() {
   const completedGoals = summary?.goals.filter((g) => g.status === 'completed') ?? [];
   const hasGoals = (summary?.goals.length ?? 0) > 0;
 
+  // Each window starts without what failed in the one before.
+  function openNew() {
+    createGoal.reset();
+    setShowNewModal(true);
+  }
+
+  function openEdit(goal: SavingsGoal) {
+    updateGoal.reset();
+    setEditingGoal(goal);
+  }
+
+  function openDelete(goal: SavingsGoal) {
+    deleteGoal.reset();
+    setDeletingGoal(goal);
+  }
+
   function handleCreate(data: GoalCreate) {
     createGoal.mutate(data, { onSuccess: () => setShowNewModal(false) });
   }
@@ -72,11 +88,17 @@ export default function GoalsPage() {
     deleteGoal.mutate(deletingGoal.id, { onSuccess: () => setDeletingGoal(null) });
   }
 
-  function handleContribute(id: string, amount: number, note: string | null) {
+  function handleContribute(
+    id: string,
+    amount: number,
+    note: string | null,
+    onSaved: () => void,
+  ) {
     setContributionError(null);
     addContribution.mutate(
       { id, data: { amount, note } },
       {
+        onSuccess: onSaved,
         onError: (error) => {
           setContributionError(
             error instanceof Error ? error.message : 'No se pudo reservar el dinero.',
@@ -88,11 +110,11 @@ export default function GoalsPage() {
 
   return (
     <div className="space-y-6 pb-32 movil:pb-0">
-      <HeaderAction label="Nuevo objetivo" icon={Plus} onClick={() => setShowNewModal(true)} />
+      <HeaderAction label="Nuevo objetivo" icon={Plus} onClick={openNew} />
       <div className="flex items-center justify-between movil:contents">
         <h1 className="text-2xl font-bold text-[#303333] movil:sr-only">Objetivos de ahorro</h1>
         <button
-          onClick={() => setShowNewModal(true)}
+          onClick={openNew}
           className="flex items-center gap-2 rounded-full bg-[#0060ad] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] transition-colors movil:hidden"
         >
           <Plus size={16} />
@@ -101,7 +123,7 @@ export default function GoalsPage() {
       </div>
 
       {!hasGoals ? (
-        <GoalEmptyState onCreateClick={() => setShowNewModal(true)} />
+        <GoalEmptyState onCreateClick={openNew} />
       ) : (
         <>
           {contributionError && (
@@ -129,8 +151,8 @@ export default function GoalsPage() {
                     key={goal.id}
                     goal={goal}
                     onContribute={handleContribute}
-                    onEdit={setEditingGoal}
-                    onDelete={setDeletingGoal}
+                    onEdit={openEdit}
+                    onDelete={openDelete}
                     isContributing={addContribution.isPending}
                   />
                 ))}
@@ -154,8 +176,8 @@ export default function GoalsPage() {
                       key={goal.id}
                       goal={goal}
                       onContribute={handleContribute}
-                      onEdit={setEditingGoal}
-                      onDelete={setDeletingGoal}
+                      onEdit={openEdit}
+                      onDelete={openDelete}
                     />
                   ))}
                 </div>
@@ -170,6 +192,7 @@ export default function GoalsPage() {
           onSubmit={handleCreate}
           onCancel={() => setShowNewModal(false)}
           isLoading={createGoal.isPending}
+          error={createGoal.error?.message}
         />
       )}
       {editingGoal && (
@@ -179,6 +202,7 @@ export default function GoalsPage() {
           onMarkCompleted={handleMarkCompleted}
           onCancel={() => setEditingGoal(null)}
           isLoading={updateGoal.isPending}
+          error={updateGoal.error?.message}
         />
       )}
       {deletingGoal && (
@@ -187,6 +211,7 @@ export default function GoalsPage() {
           onConfirm={handleDelete}
           onCancel={() => setDeletingGoal(null)}
           isLoading={deleteGoal.isPending}
+          error={deleteGoal.error?.message}
         />
       )}
     </div>

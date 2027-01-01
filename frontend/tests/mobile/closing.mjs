@@ -268,7 +268,101 @@ async function movement(browser, url) {
   await close();
 }
 
-const TESTS = { eachWindow, connection, addBank, disconnectBank, movement };
+/** Without connection a change fails and says it: nothing waits to be sent when it is back. */
+const OFFLINE = /No hay conexión, así que no se ha enviado nada/;
+
+async function offline(browser, url, size) {
+  const results = await Promise.allSettled(WINDOWS.map(async (one) => {
+    const { page, server, question, close } = await open(browser, url, size);
+    const sheet = page.getByRole('dialog', { name: one.name, exact: true });
+    const field = one.field(sheet);
+    await page.goto(`${url}/${one.path}`);
+    await one.open(page);
+    await one.before?.(sheet);
+    await field.fill(one.value);
+    await page.context().setOffline(true);
+    await sheet.getByRole('button', { name: one.save, exact: true }).click();
+    await sheet.getByRole('alert').getByText(OFFLINE).waitFor();
+    assert.equal(await field.inputValue(), one.value, 'what was written is still there');
+    await page.keyboard.press('Escape');
+    await question.getByRole('button', { name: 'Salir sin guardar' }).click();
+    await sheet.waitFor({ state: 'detached' });
+    await page.context().setOffline(false);
+    await page.waitForTimeout(A_MOMENT);
+    assert.equal(server.held.length, 0, 'what was discarded is sent');
+    // It is not remembered either in the next one.
+    await one.open(page);
+    assert.equal(await sheet.getByText(OFFLINE).count(), 0);
+    await close();
+  }));
+  // What has nothing written: a button, and where it says it.
+  const buttons = [
+    ['budgets', async (page) => {
+      await WINDOWS[0].open(page);
+      return () => page.getByRole('button', { name: /^Eliminar presupuesto/ }).first().click();
+    }],
+    ['goals', async (page) => {
+      await page.getByRole('button', { name: 'Eliminar objetivo Viaje' }).click();
+      return () => page.getByRole('dialog').getByRole('button', { name: 'Eliminar', exact: true }).click();
+    }],
+    ['goals', async (page) => {
+      await page.getByRole('button', { name: /^Reservar/ }).first().click();
+      const amount = page.getByPlaceholder('Cantidad personalizada');
+      await amount.fill('35');
+      return async () => {
+        await page.getByRole('button', { name: 'Reservar', exact: true }).click();
+        await page.getByText(OFFLINE).waitFor();
+        assert.equal(await amount.inputValue(), '35');
+      };
+    }],
+    ['recurring', async (page) => {
+      await page.getByRole('button', { name: 'Ver detalles de Gimnasio' }).click();
+      return () => page.getByRole('button', { name: 'Pausar' }).click();
+    }],
+    ['investments', async (page) => {
+      await WINDOWS.find(({ path }) => path === 'investments').open(page);
+      await page.getByRole('button', { name: 'Desconectar Interactive Brokers' }).click();
+      return () => page.getByRole('button', { name: 'Desconectar', exact: true }).click();
+    }],
+    ['settings', async (page) => {
+      await page.getByRole('button', { name: 'Desvincular', exact: true }).click();
+      const sheet = page.getByRole('dialog');
+      return () => sheet.getByRole('button', { name: 'Desvincular', exact: true }).click();
+    }],
+    ['settings', async (page) => {
+      await page.getByRole('button', { name: 'Añadir banco' }).click();
+      return () => page.getByRole('button', { name: /Banco Norte/ }).click();
+    }],
+    ['settings', async (page) => () => page.getByRole('button', { name: 'Renovar', exact: true }).click()],
+    ['settings', async (page) => () => page.getByRole('button', { name: 'Guardar cambios' }).click()],
+  ];
+  if (size === 'phone') buttons.push(['transactions', async (page) => {
+    await page.locator('[data-movement="lumen"]').click();
+    return () => page.getByRole('button', { name: 'Confirmar Ocio y deporte' }).click();
+  }]);
+  const pressed = await Promise.allSettled(buttons.map(async ([path, prepare]) => {
+    const { page, server, close } = await open(browser, url, size);
+    await page.goto(`${url}/${path}`);
+    await page.waitForLoadState('networkidle');
+    const press = await prepare(page);
+    const { length } = server.held;
+    await page.context().setOffline(true);
+    await press();
+    await page.getByText(OFFLINE).first().waitFor();
+    for (let times = 0; times < 2; times += 1) await page.keyboard.press('Escape');
+    await page.context().setOffline(false);
+    await page.waitForTimeout(A_MOMENT);
+    assert.equal(server.held.length, length, 'it is sent later');
+    // A disconnection that never left has not deleted anything from the screen.
+    if (path === 'settings') await page.getByRole('button', { name: 'Desvincular', exact: true }).waitFor();
+    await close();
+  }));
+  const names = [...WINDOWS.map(({ name }) => name), ...buttons.map(([path], index) => `${path} ${index}`)];
+  const failed = [...results, ...pressed].flatMap(({ reason }, index) => (reason ? `${names[index]}: ${reason.message}` : []));
+  assert.equal(failed.length, 0, failed.join('\n'));
+}
+
+const TESTS = { eachWindow, connection, addBank, disconnectBank, movement, offline };
 const only = process.env.ONLY?.split(',');
 const app = await startApp();
 try {

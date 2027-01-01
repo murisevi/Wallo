@@ -59,6 +59,8 @@ export function useSyncInvestmentsWhenDue() {
     mutationKey: AUTOMATIC_SYNC,
     mutationFn: ({ mark }: { mark: string | null; visit: Visit }) =>
       syncInvestmentsWhenDue(queryClient, mark),
+    // Like the one of the banks, it can wait for the connection.
+    networkMode: 'online',
     onError: (error, { mark, visit }) => {
       if (visit !== 'return' && mark === getSessionMark() && error instanceof NetworkError) {
         retryInitialSync('investments');

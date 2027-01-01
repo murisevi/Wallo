@@ -114,14 +114,15 @@ export function ConnectWizard() {
       return;
     }
 
-    // Clear the secret from component state immediately on submit.
-    setToken('');
-
-    connect.mutate({
-      token: trimmedToken,
-      query_id: trimmedQueryId,
-      token_expires_at: expiresAt || null,
-    });
+    connect.mutate(
+      {
+        token: trimmedToken,
+        query_id: trimmedQueryId,
+        token_expires_at: expiresAt || null,
+      },
+      // Once saved it is not kept here. Until then, the user may have to send it again.
+      { onSuccess: () => setToken('') },
+    );
   }
 
   const errorMessage =

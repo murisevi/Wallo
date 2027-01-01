@@ -31,7 +31,8 @@ const PACE_LABELS: Record<string, { label: string; cls: string }> = {
 
 interface GoalCardProps {
   goal: SavingsGoal;
-  onContribute: (id: string, amount: number, note: string | null) => void;
+  /** `onSaved` only if it is: until then, what was written stays. */
+  onContribute: (id: string, amount: number, note: string | null, onSaved: () => void) => void;
   onEdit: (goal: SavingsGoal) => void;
   onDelete: (goal: SavingsGoal) => void;
   isContributing?: boolean;
@@ -124,10 +125,9 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
           <>
             {showPanel ? (
               <ContributionPanel
-                onSubmit={(amount, note) => {
-                  onContribute(goal.id, amount, note);
-                  setShowPanel(false);
-                }}
+                onSubmit={(amount, note) =>
+                  onContribute(goal.id, amount, note, () => setShowPanel(false))
+                }
                 onCancel={() => setShowPanel(false)}
                 isLoading={isContributing}
               />

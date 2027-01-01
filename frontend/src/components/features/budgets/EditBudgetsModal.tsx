@@ -45,10 +45,11 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   }
 
   async function handleDelete(id: string) {
+    setError('');
     try {
       await deleteMutation.mutateAsync(id);
-    } catch {
-      // ignore individual delete errors silently
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'No se pudo eliminar el presupuesto.');
     }
   }
 

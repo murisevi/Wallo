@@ -59,9 +59,6 @@ export function ManageConnectionDialog({
       return;
     }
 
-    // Clear token from state immediately on submit.
-    setToken('');
-
     const payload: {
       token?: string;
       query_id?: string;

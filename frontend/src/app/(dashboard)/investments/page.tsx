@@ -96,8 +96,6 @@ function ErrorWithoutDataView({
       return;
     }
 
-    setToken('');
-
     const payload: {
       token?: string;
       query_id?: string;
@@ -108,7 +106,11 @@ function ErrorWithoutDataView({
     };
     if (trimmedToken) payload.token = trimmedToken;
 
-    updateConnection.mutate({ data: payload, resync: true });
+    updateConnection.mutate(
+      { data: payload, resync: true },
+      // Once saved it is not kept here. Until then, the user may have to send it again.
+      { onSuccess: () => setToken('') },
+    );
   }
 
   const formError =
@@ -383,6 +385,12 @@ export default function InvestmentsPage() {
           {connection.last_error_message && (
             <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-xs text-amber-800">
               {connection.last_error_message}
+            </p>
+          )}
+
+          {syncError && (
+            <p role="alert" className="mt-4 text-xs font-medium text-red-600">
+              {syncError}
             </p>
           )}
 

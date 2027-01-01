@@ -13,7 +13,6 @@ import {
   type SetStateAction,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { onlineManager } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { CLOSED_BY_WALLO, closeDialog, useModalDialog } from '@/hooks/useModalDialog';
 
@@ -72,15 +71,10 @@ export function ModalDialog({
   // It ended, well or not, while the user was reading that it was not over.
   if (question && !question.leave && !doing) setQuestion(null);
   // It began just after asking, e.g. Escape in the same instant as the save button.
-  if (question?.leave && mustWait()) setQuestion({ leave: null });
-
-  function mustWait() {
-    // Without a connection nothing has been sent, and it may take long to come back.
-    return Boolean(doing) && onlineManager.isOnline();
-  }
+  if (question?.leave && doing) setQuestion({ leave: null });
 
   function askToLeave(leave: () => void = () => closeDialog(dialogRef.current)) {
-    if (mustWait()) setQuestion({ leave: null });
+    if (doing) setQuestion({ leave: null });
     else if (hasChanges) setQuestion({ leave });
     else leave();
   }

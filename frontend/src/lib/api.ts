@@ -72,9 +72,19 @@ class ApiError extends Error {
 
 /** The server did not answer: it says nothing about the session. */
 class NetworkError extends Error {
-  constructor() {
-    super('No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.');
+  constructor(
+    message = 'No se pudo conectar con el servidor. Comprueba tu conexión e inténtalo de nuevo.',
+  ) {
+    super(message);
     this.name = 'NetworkError';
+  }
+}
+
+/** A change that was never sent, because there was no connection. */
+class OfflineError extends NetworkError {
+  constructor() {
+    super('No hay conexión, así que no se ha enviado nada. Inténtalo de nuevo cuando vuelva.');
+    this.name = 'OfflineError';
   }
 }
 
@@ -88,6 +98,7 @@ class SessionChangedError extends Error {
 
 /** The change may have been made although the browser has not been told so. */
 export function mayHaveHappened(error: unknown): boolean {
+  if (error instanceof OfflineError) return false;
   return error instanceof NetworkError || (error instanceof ApiError && error.status >= 500);
 }
 
@@ -123,6 +134,9 @@ async function request<T>(
   const assertSameSession = () => {
     if (getToken() !== token) throw new SessionChangedError();
   };
+
+  // Known beforehand: it is not the same as a request that left and got no answer.
+  if (method !== 'GET' && navigator.onLine === false) throw new OfflineError();
 
   let res: Response;
   try {
@@ -622,4 +636,4 @@ export const investmentsApi = {
   },
 };
 
-export { ApiError, NetworkError, SessionChangedError };
+export { ApiError, NetworkError, OfflineError, SessionChangedError };
