@@ -465,14 +465,33 @@ def _visible(rows: list[Row], active: list[Movement], baseline: Baseline) -> lis
 
 
 def _review(
-    later: tuple[Movement, ...], active: list[Movement], old: list[Row]
+    later: tuple[Movement, ...],
+    active: list[Movement],
+    old: list[Row],
+    recover: list[Pair],
 ) -> tuple[Review, ...]:
     # Every old row ends up as exactly one visible payment, so compare them too.
     payments: list[Movement | Row] = [*active, *old]
+    recovered = {pair.row.number: pair.movement for pair in recover}
+
+    def has_reference_of(a: Movement, b: Movement | Row) -> bool:
+        """The bank can send a payment again on any other day."""
+        other = recovered.get(b.number) if isinstance(b, Row) else b
+        reference = (a.entry_reference or "").strip()
+        return other is not None and (
+            bool(reference) and reference == (other.entry_reference or "").strip()
+        )
+
     return tuple(
         Review(m, others)
         for m in later
-        if (others := tuple(n for n in payments if n != m and _possible_copy(m, n)))
+        if (
+            others := tuple(
+                n
+                for n in payments
+                if n != m and (_possible_copy(m, n) or has_reference_of(m, n))
+            )
+        )
     )
 
 
@@ -580,7 +599,7 @@ def match_statement(
             *(Doubt(movements=(m,)) for m in other_text),
         )
     later = tuple(m for m in active if m.created_at > baseline.measured_at)
-    review = _review(later, active, old)
+    review = _review(later, active, old, recover)
     # Last, so that nobody reviews payments when something else stops anyway.
     if reviewed != len(review):
         raise ReviewRequired(review)

@@ -310,6 +310,24 @@ async def test_replacing_an_original_is_noticed(world: World) -> None:
     assert (await world.run("preview")).stopped == "baseline"
 
 
+@pytest.mark.parametrize(
+    ("reference", "expected"), [("ref-5", "review"), ("ref-11", "review"), ("x", None)]
+)
+async def test_a_later_one_with_a_known_reference_has_to_be_looked_at(
+    world: World, reference: str, expected: str | None
+) -> None:
+    """The bank can have sent it again, far from its day and with another price."""
+    later = stored(50, ACTIVE, ("2026-11-20", "Algo distinto", "-5.50"))
+    later.entry_reference, later.created_at = reference, MEASURED + timedelta(days=1)
+    await world.add(later)
+    answer = await world.run("preview")
+    assert answer.stopped == expected
+    shown = section(answer.html, "Guardados después de medir")
+    assert ("Farmacia Sol" in shown) == (reference == "ref-5")
+    assert ("Bar Luna" in shown) == (reference == "ref-11")
+    assert (await world.run("preview", reviewed=int(bool(expected)))).code
+
+
 async def test_later_movements_have_to_be_looked_at(world: World) -> None:
     after = MEASURED + timedelta(hours=1)
     await world.add(
