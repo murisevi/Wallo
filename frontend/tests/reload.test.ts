@@ -179,7 +179,7 @@ describe('the first sync after reloading', () => {
   it('is a login if the session had ended', () => {
     load();
     startSession(client, 'token-ana-2');
-    markLoginSyncPending();
+    markLoginSyncPending(Date.now());
     assert.deepEqual(takeBoth(), ['login', 'login']);
   });
 

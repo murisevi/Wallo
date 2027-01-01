@@ -101,6 +101,7 @@ async function newPage(browser, url, options) {
 
 const syncs = ({ asked }) => asked.filter((path) => path.includes('/sync')).sort();
 const AUTOMATIC = ['/banking/sync/automatic', '/investments/sync/automatic'];
+const LOGIN = ['/banking/sync/login', '/investments/sync/automatic'];
 const RELOAD = ['/banking/sync/reload', '/investments/sync/automatic'];
 
 async function until(condition, what) {
@@ -196,6 +197,62 @@ async function whatEachVisitAsks(browser, url) {
   await expectSyncs(app, [], 'coming back soon');
   await comeBack(2);
   await expectSyncs(app, AUTOMATIC, 'coming back later');
+  await page.context().close();
+}
+
+/** The user signs in, and may leave before the private area is ready. */
+async function signingIn(browser, url) {
+  const app = await newPage(browser, url);
+  const { page } = app;
+  const signIn = async () => {
+    const isOut = (route) => route.fulfill({ headers: { 'Access-Control-Allow-Origin': '*' }, status: 401, json: {} });
+    await page.route('**/api/v1/auth/me', isOut);
+    await page.goto(`${url}/dashboard`);
+    await page.waitForURL('**/login');
+    await page.unroute('**/api/v1/auth/me', isOut);
+    app.asked.length = 0;
+    await page.getByLabel(/correo/i).fill('ana@example.com');
+    await page.getByLabel('Contraseña', { exact: true }).fill('a long password');
+    return () => page.getByRole('button', { name: /iniciar sesión|entrar/i }).click();
+  };
+  const show = (minutes) => page.evaluate((ms) => {
+    const now = Date.now();
+    Date.now = () => now + ms;
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, minutes * 60_000);
+  const hide = () => page.evaluate(() => Object.defineProperty(document, 'hidden', { value: true, configurable: true }));
+  let answerLogin = null;
+  await page.route('**/api/v1/auth/login', async (route) => {
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*, authorization, content-type' };
+    if (route.request().method() === 'OPTIONS') return route.fulfill({ headers });
+    await answerLogin;
+    return route.fulfill({ headers, json: { access_token: `token-${Date.now()}`, token_type: 'bearer', user: { id: 'u', name: 'Ana', email: 'ana@example.com', currency: 'EUR' } } });
+  });
+
+  let submit = await signIn();
+  await submit();
+  await expectSyncs(app, LOGIN, 'signing in');
+
+  for (const [minutes, expected] of [[0, LOGIN], [60, AUTOMATIC]]) {
+    submit = await signIn();
+    await hide();
+    await submit();
+    await page.waitForURL('**/dashboard');
+    await expectSyncs(app, [], 'signing in and leaving');
+    await show(minutes);
+    await expectSyncs(app, expected, `coming back ${minutes} minutes after signing in`);
+  }
+
+  // The phone was locked before the answer arrived.
+  submit = await signIn();
+  let arrive;
+  answerLogin = new Promise((resolve) => (arrive = resolve));
+  await submit();
+  await show(60);
+  arrive();
+  await page.waitForURL('**/dashboard');
+  await expectSyncs(app, AUTOMATIC, 'an answer that arrives an hour later');
   await page.context().close();
 }
 
@@ -315,7 +372,7 @@ try {
   const results = await Promise.allSettled(names.map(async (name) => {
     const browser = await playwright[name].launch();
     try {
-      await Promise.all([whatEachVisitAsks, whatIsOnScreenMeanwhile, pullingDown].map((test) => test(browser, app.url)));
+      await Promise.all([whatEachVisitAsks, signingIn, whatIsOnScreenMeanwhile, pullingDown].map((test) => test(browser, app.url)));
     } finally {
       await browser.close();
     }

@@ -311,7 +311,7 @@ describe('bank OAuth state and disconnect security (T3.4, T3.5)', () => {
 describe('signing out', () => {
   it('forgets that somebody had just signed in', () => {
     startSession(client, 'token-ana');
-    markLoginSyncPending();
+    markLoginSyncPending(Date.now());
     endSession(client);
     startSession(client, 'token-bruno'); // Without signing in: a new account.
     assert.equal(takeInitialSyncMode('banking'), 'automatic');

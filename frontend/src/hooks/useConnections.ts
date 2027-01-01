@@ -9,6 +9,7 @@ import { isServerSyncing } from '@/lib/bank-status';
 import { BANK_SYNC, syncBanksNow, syncBanksOnVisit, type BankVisit } from '@/lib/bank-sync';
 import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
 import { finishBankSync, forgetBankData, invalidateAfter } from '@/lib/invalidation';
+import { startedAt } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
 import { tellOtherTabs } from '@/lib/tabs';
 import type { BankConnection } from '@/types/settings';
@@ -92,8 +93,7 @@ export function useAutomaticBankSync(): () => boolean {
     (visit: Visit) => {
       // The server also syncs on its own, so there may be newer data already.
       if (visit === 'return') void invalidateAfter(queryClient, 'bankData');
-      const at = visit === 'reload' ? performance.timeOrigin : Date.now();
-      mutate({ visit, at, mark: getSessionMark() });
+      mutate({ visit, at: startedAt(visit), mark: getSessionMark() });
     },
     [mutate, queryClient],
   );
