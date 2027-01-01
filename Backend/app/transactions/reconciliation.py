@@ -775,11 +775,16 @@ class Imports:
         rows: Collection[Transaction],
         held: Collection[Transaction] = (),
         added: Collection[Transaction] = (),
+        known: Collection[Transaction] = (),
     ) -> None:
-        """``added`` are the confirmed payments of those days that are not imports."""
+        """``added`` are the confirmed payments of those days that are not imports.
+
+        ``known`` are the visible ones that have a reference of the answer.
+        """
         self._rows = rows
         self._held = held
         self._added = added
+        self._known = known
         self._doubts: list[BankMovement] = []
         self.unchanged = 0
         self.incomplete = 0
@@ -837,7 +842,11 @@ class Imports:
                     day.remove(own)
                     self.unchanged += 1
             inside = remaining
-        self._doubts += inside
+        for new in inside:
+            if any(_is_a_version_of(row, new) for row in self._known):
+                self.conflicts += 1  # It is already visible, with its other date.
+            else:
+                self._doubts.append(new)
         return outside
 
     def _is_covered(self, new: BankMovement | None) -> TypeGuard[BankMovement]:

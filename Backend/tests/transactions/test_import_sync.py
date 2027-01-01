@@ -303,6 +303,25 @@ async def test_the_simulation_says_what_is_stored(
         assert everything(await world.rows()) == before
 
 
+async def test_a_visible_payment_moved_into_the_statement_is_not_missing(
+    world: World,
+) -> None:
+    seen = booked("seen", day="2026-04-22")
+    await world.store([seen, pending("open", day="2026-04-22")])
+    for each in (FIRST_DAY, LAST_DAY):
+        await add_import(world, each, each)
+    before = everything(await world.rows())
+    moved = [
+        booked("seen", day="2026-04-19"),
+        booked("open", day="2026-04-19", amount="21.00"),
+    ]
+    assert await world.store(moved) == StorageResult(0, complete=True, conflicts=2)
+    # With another price, its reference does not say that it is the same one.
+    moved[0]["amount"] = Decimal("7.00")
+    assert await world.store(moved) == StorageResult(0, complete=False, conflicts=2)
+    assert everything(await world.rows()) == before
+
+
 async def test_find_stored_never_offers_an_import_by_fingerprint(world: World) -> None:
     await add_import(world)
     incoming = prepare([read_movement(booked(None))], "EUR")

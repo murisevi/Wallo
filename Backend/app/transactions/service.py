@@ -391,7 +391,10 @@ async def separate_imports(
     imported = [row for row in rows if row.account_id == account.id]
     held = [row for row in rows if row.account_id != account.id]
     added: Sequence[Transaction] = ()
+    known: list[Transaction] = []
     if imported:
+        same = await _find_by_reference(db, account, set(incoming.references))
+        known = [row for each in same.values() for row in each]
         days = [row.date for row in imported]
         found = await db.scalars(
             select(Transaction)
@@ -403,7 +406,7 @@ async def separate_imports(
             .order_by(Transaction.id)
         )
         added = found.all()
-    imports = Imports(imported, held, added)
+    imports = Imports(imported, held, added, known)
     return imports.set_aside(incoming), imports
 
 
