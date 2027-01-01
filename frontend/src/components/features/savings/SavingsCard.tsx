@@ -3,8 +3,7 @@
 import { useState } from 'react';
 import type { SavingsSummary } from '@/types';
 import { Amount, ConvertedAmount } from '@/components/features/amounts';
-import { formatDate } from '@/lib/format';
-import { SAVINGS_NAMES } from '@/lib/savings';
+import { SAVINGS_NAMES, savingsRisk, savingsSource } from '@/lib/savings';
 import { CorrectSavingsDialog } from './CorrectSavingsDialog';
 
 interface SavingsCardProps {
@@ -16,9 +15,7 @@ interface SavingsCardProps {
 /** What there is in a savings product of Revolut, next to the accounts. */
 export function SavingsCard({ savings, mainCurrency }: SavingsCardProps) {
   const [correcting, setCorrecting] = useState(false);
-  const correctedOn =
-    savings.corrected_on &&
-    formatDate(new Date(savings.corrected_on + 'T00:00:00'), { day: 'numeric', month: 'short' });
+  const risk = savingsRisk(savings);
 
   return (
     <article className="flex flex-col rounded-2xl bg-white p-5 shadow-card-md">
@@ -32,16 +29,8 @@ export function SavingsCard({ savings, mainCurrency }: SavingsCardProps) {
         </span>
       </div>
 
-      <p className="mt-3 text-xs text-[#5d605f]">
-        {correctedOn
-          ? `Corregido el ${correctedOn} y calculado con tus movimientos desde entonces`
-          : 'Calculado con tus movimientos, sin intereses'}
-      </p>
-      {savings.product === 'money_market_fund' && (
-        <p className="mt-1 text-xs text-[#5d605f]">
-          Inversión de bajo riesgo, sin garantía de depósitos
-        </p>
-      )}
+      <p className="mt-3 text-xs text-[#5d605f]">{savingsSource(savings)}</p>
+      {risk && <p className="mt-1 text-xs text-[#5d605f]">{risk}</p>}
 
       <p className="mt-4 text-2xl font-extrabold tabular-nums text-[#303333]">
         <Amount value={savings.balance} currency={savings.currency} />

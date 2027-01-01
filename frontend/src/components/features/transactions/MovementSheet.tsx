@@ -22,7 +22,7 @@ import type { Transaction } from '@/types';
 import type { Category } from '@/types/categories';
 import { BankDetails } from './BankDetails';
 import { targetOf } from './category-target';
-import { amountTone, MovementIcon } from './MovementList';
+import { amountTone, MovementIcon } from './MovementRow';
 
 const CARD = 'rounded-2xl bg-white shadow-card';
 

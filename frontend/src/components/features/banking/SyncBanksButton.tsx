@@ -33,7 +33,7 @@ export function SyncBanksButton({ isInHero = false }: { isInHero?: boolean }) {
         <button
           onClick={() => syncBanks.mutate()}
           disabled={syncBanks.isPending || isAsking}
-          className="mx-auto flex min-h-11 max-w-full items-center justify-center gap-2 text-[12.5px] text-[#3c5a49]"
+          className="flex min-h-11 max-w-full items-center gap-2 text-left text-[12.5px] text-[#3c5a49]"
         >
           <RefreshCw size={14} className={`shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
           {isSyncing ? (
@@ -46,7 +46,7 @@ export function SyncBanksButton({ isInHero = false }: { isInHero?: boolean }) {
           )}
         </button>
         {hasFailed && (
-          <p role="alert" className="mx-auto max-w-60 text-xs font-medium text-red-700">
+          <p role="alert" className="text-xs font-medium text-red-700">
             {failure}
           </p>
         )}

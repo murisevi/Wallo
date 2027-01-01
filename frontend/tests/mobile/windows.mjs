@@ -26,7 +26,7 @@ const GETS = {
   '/dashboard/': {
     ...TOTALS, total_balance: '1', available_balance: '1', net_worth: '1', reserved_for_goals: '0', recent_transactions: [],
     upcoming_charges: [], accounts: [{ id: 'a', bank_name: 'Demo', currency: 'EUR', balance: '1.00', iban: null }],
-    savings: [{ account_id: 'a', product: 'savings', bank_name: 'Revolut', bank_logo: null, balance: '10.00', currency: 'EUR', converted_balance: '10.00', corrected_on: null }],
+    savings: [{ account_id: 'a', product: 'savings_account', bank_name: 'Revolut', bank_logo: null, balance: '10.00', currency: 'EUR', converted_balance: '10.00', corrected_on: null }],
   },
   '/goals/': {
     goals: [GOAL], total_saved: '10', total_target: '100', total_balance: '1', reserved_for_goals: '10', available_to_reserve: '1',
@@ -124,7 +124,15 @@ export const WINDOWS = [
     field: (it) => it.getByLabel('ID de consulta'), value: '3451234', save: 'Guardar cambios', says: 'Guardando los cambios…',
   },
   {
-    name: 'Corregir saldo', path: 'dashboard', open: (page) => page.getByRole('button', { name: 'Corregir saldo' }).click(),
+    name: 'Corregir saldo', path: 'dashboard',
+    /** On a phone, from the sheet of the savings. */
+    open: async (page) => {
+      const correct = page.getByRole('button', { name: 'Corregir saldo' });
+      const row = page.getByRole('button', { name: /^Cuenta remunerada/ });
+      await correct.or(row).first().waitFor();
+      if (!(await correct.isVisible())) await row.click();
+      await correct.click();
+    },
     field: (it) => it.getByRole('textbox'), value: '20,50', save: 'Guardar', says: 'Guardando el saldo…',
   },
 ];

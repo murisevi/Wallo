@@ -16,10 +16,13 @@ import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useIsSyncingInvestments } from '@/hooks/useInvestments';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { AccountCard } from '@/components/features/AccountCard';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankNotices } from '@/components/features/banking/BankNotices';
 import { SyncBanksButton } from '@/components/features/banking/SyncBanksButton';
+import { MonthAhead } from '@/components/features/home/MonthAhead';
+import { PhoneHome, PhoneHomeSkeleton } from '@/components/features/home/PhoneHome';
 import { SavingsCard } from '@/components/features/savings/SavingsCard';
 import { TransactionRow } from '@/components/features/TransactionRow';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
@@ -33,7 +36,6 @@ import { formatDate, parseLocalDate } from '@/lib/format';
 import {
   overdueDays,
   periodicityLabel,
-  projectedMonthEndBalance,
   recentPriceChangePct,
 } from '@/lib/recurring';
 import type { RecurringCharge } from '@/types';
@@ -44,7 +46,7 @@ import type { RecurringCharge } from '@/types';
 
 function SkeletonHero() {
   return (
-    <div className="home-hero animate-pulse rounded-3xl bg-[#e8f5ee] px-8 py-12 text-center">
+    <div className="animate-pulse rounded-3xl bg-[#e8f5ee] px-8 py-12 text-center">
       <div className="mx-auto h-3 w-40 rounded-full bg-[#cce8d7]" />
       <div className="mx-auto mt-5 h-16 w-72 rounded-2xl bg-[#cce8d7]" />
       <div className="mx-auto mt-4 h-3 w-48 rounded-full bg-[#cce8d7]" />
@@ -73,7 +75,8 @@ function SkeletonRow() {
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const { data, isLoading, isError, refetch } = useDashboard();
+  const { data, isLoading, isError, isFetching, refetch } = useDashboard();
+  const isPhone = useIsPhone();
   const isSyncingInvestments = useIsSyncingInvestments();
 
   const { name } = useAmountText();
@@ -87,9 +90,10 @@ export default function DashboardPage() {
 
   // ── Loading ──────────────────────────────────────────────────────────────
   if (isLoading || !user) {
+    if (isPhone) return <PhoneHomeSkeleton />;
     return (
       <div className="space-y-8">
-        <div className="movil:hidden">
+        <div>
           <div className="h-8 w-48 animate-pulse rounded-full bg-[#f3f4f3]" />
           <div className="mt-2 h-4 w-64 animate-pulse rounded-full bg-[#edeeed]" />
         </div>
@@ -117,7 +121,7 @@ export default function DashboardPage() {
         </p>
         <button
           onClick={() => refetch()}
-          className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all"
+          className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all movil:min-h-11"
         >
           <RefreshCw size={14} />
           Reintentar
@@ -127,18 +131,27 @@ export default function DashboardPage() {
   }
 
   // ── Content ──────────────────────────────────────────────────────────────
+  if (isPhone && data) {
+    return (
+      <>
+        <PhoneHome data={data} firstName={firstName} isSettled={!isFetching && !isError} />
+        <BankConnectedToast />
+      </>
+    );
+  }
+
   return (
-    <div className="space-y-8 movil:flex movil:flex-col">
-      {/* Greeting: on a phone, in the header */}
-      <div className="flex flex-wrap items-start justify-between gap-2 movil:contents">
-        <div className="min-w-0 wrap-anywhere movil:sr-only">
+    <div className="space-y-8">
+      {/* Greeting */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 wrap-anywhere">
           <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
             Hola, {firstName}
           </h1>
           <p className="mt-1 text-sm text-[#5d605f]">Que tengas un día tranquilo y bajo control.</p>
         </div>
         {hasAccounts && (
-          <div className="mt-1 ml-auto max-w-full movil:hidden">
+          <div className="mt-1 ml-auto max-w-full">
             <SyncBanksButton />
           </div>
         )}
@@ -147,25 +160,19 @@ export default function DashboardPage() {
       <BankNotices />
       <UnconvertedNotice currencies={data?.unconverted_currencies ?? []} />
 
-      {/* Hero balance card — soft mint green. On a phone it goes on from the header, so it
-          is the first thing, above the notices. */}
-      <div className="home-hero movil:order-first relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-4 py-12 text-center sm:px-8 shadow-card-md">
+      {/* Hero balance card — soft mint green */}
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#e8f5ee] via-[#ddf0e5] to-[#cce8d7] px-4 py-12 text-center sm:px-8 shadow-card-md">
         {/* Decorative rings */}
-        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/30 movil:top-0" />
+        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-white/30" />
         <div className="pointer-events-none absolute -bottom-20 -left-20 h-72 w-72 rounded-full bg-white/20" />
 
         <p className="relative text-xs font-bold uppercase tracking-[0.22em] text-[#5d605f]">
           Dinero libre disponible
         </p>
-        <p className="relative mt-4 text-[clamp(2.25rem,11vw,3.75rem)] font-extrabold tabular-nums tracking-tight text-[#1a3a2a] lg:text-7xl movil:mt-1">
+        <p className="relative mt-4 text-[clamp(2.25rem,11vw,3.75rem)] font-extrabold tabular-nums tracking-tight text-[#1a3a2a] lg:text-7xl">
           <Amount value={data?.available_balance} currency={userCurrency} size="large" />
         </p>
-        {hasAccounts && (
-          <div className="relative hidden movil:block">
-            <SyncBanksButton isInHero />
-          </div>
-        )}
-        <div className="relative mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/60 movil:mt-2 px-4 py-1.5 backdrop-blur-sm">
+        <div className="relative mt-5 inline-flex items-center gap-1.5 rounded-full bg-white/60 px-4 py-1.5 backdrop-blur-sm">
           <TrendingDown size={13} className="text-[#216c36]" />
           <p className="text-xs font-medium text-[#5d605f]">
             {accountCount === 0
@@ -328,44 +335,16 @@ export default function DashboardPage() {
             </div>
 
             {(() => {
-              const remExp = parseFloat(data?.recurring_remaining_expenses ?? '0');
-              const remInc = parseFloat(data?.recurring_remaining_income ?? '0');
               const suggestedCount = data?.recurring_suggested_count ?? 0;
-              const projected = projectedMonthEndBalance(
-                data?.available_balance,
-                data?.recurring_remaining_expenses,
-                data?.recurring_remaining_income,
-              );
               const upcomingItems = (data?.upcoming_charges ?? []).slice(0, 6);
 
               return (
                 <>
-                  {(remExp > 0 || remInc > 0) && (
-                    <div className="mb-4 rounded-xl bg-[#f7f8f7] px-3.5 py-2.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
-                        <span className="font-semibold text-[#5d605f]">
-                          Quedan este mes:
-                        </span>
-                        {remExp > 0 && (
-                          <span className="font-bold text-[#303333]">
-                            -<Amount value={remExp} currency={userCurrency} /> pagos
-                          </span>
-                        )}
-                        {remInc > 0 && (
-                          <span className="font-bold text-[#1a6b3c]">
-                            +<Amount value={remInc} currency={userCurrency} /> cobros
-                          </span>
-                        )}
-                      </div>
-                      {projected !== null && (
-                        <p className="mt-1 tabular-nums text-[11px] text-[#5d605f]">
-                          Tras pagos/cobros previstos este mes:{' '}
-                          <strong className="font-semibold text-[#303333]">
-                            <Amount value={projected} currency={userCurrency} />
-                          </strong>
-                        </p>
-                      )}
-                    </div>
+                  {data && (
+                    <MonthAhead
+                      data={data}
+                      className="mb-4 rounded-xl bg-[#f7f8f7] px-3.5 py-2.5 text-xs"
+                    />
                   )}
 
                   {upcomingItems.length === 0 ? (

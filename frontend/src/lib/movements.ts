@@ -42,6 +42,13 @@ export function dayLabel(date: string, now = new Date()): string {
   return label.charAt(0).toUpperCase() + label.slice(1) + year;
 }
 
+/** In a row, where the day is a detail, e.g. "Hoy" or "28 dic". */
+export function shortDayLabel(date: string, now = new Date()): string {
+  const label = dayLabel(date, now);
+  if (label === 'Hoy' || label === 'Ayer') return label;
+  return formatDate(parseLocalDate(date), { day: 'numeric', month: 'short' });
+}
+
 /** For the sheet of a movement, e.g. "Ayer, 30 dic" or "Lunes, 28 dic". */
 export function fullDayLabel(date: string, now = new Date()): string {
   const label = dayLabel(date, now);

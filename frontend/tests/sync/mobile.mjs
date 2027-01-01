@@ -12,7 +12,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 320, height: 640 } });
   await page.addInitScript(() => localStorage.setItem('access_token', 'test-session'));
   const dashboard = {
-    currency: 'EUR', total_balance: '1', available_balance: '1', net_worth: '1',
+    currency: 'EUR', unconverted_currencies: [], total_balance: '1', available_balance: '1', net_worth: '1',
     reserved_for_goals: '0', savings: [], recent_transactions: [], upcoming_charges: [],
     accounts: [{ id: 'a', bank_name: 'Demo', currency: 'EUR', balance: '1', iban: null }],
   };

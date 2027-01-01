@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useReducer, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Calendar, ChevronLeft, Repeat, Search, SlidersHorizontal } from 'lucide-react';
@@ -8,10 +8,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useIsPhone } from '@/hooks/useIsPhone';
+import { useSheetSteps } from '@/hooks/useSheetSteps';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { whenUnguarded } from '@/lib/back-guard';
 import { categoryLabel, NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
 import { queries } from '@/lib/queries';
+import { categorySavedLabel } from '@/lib/suggestions';
 import {
   rangeLabel,
   readTransactionFilters,
@@ -24,7 +26,6 @@ import {
   restoreReturnFocus,
   transactionsViewHistory as viewHistory,
   type FilterDraft,
-  type Sheet,
   type ViewMemory,
 } from '@/lib/transactions-view';
 import { TRANSFERS_FILTER } from '@/lib/transfers';
@@ -53,8 +54,6 @@ interface ToastState {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-const leaveSheet = () => viewHistory.closeSheet(window);
-
 /** What the user has written in the filter bar, applied or not. */
 function draftOf(filters: TransactionFilters) {
   return {
@@ -76,32 +75,10 @@ export default function TransactionsPage() {
   const urlFilters = readTransactionFilters(searchParams);
   const { page, accountId, merchantOf } = urlFilters;
   const urlKey = searchParams.toString();
-  const historyState = typeof window !== 'undefined' ? window.history.state : null;
-  const entry = viewHistory.resolve(historyState, merchantOf);
+  const { entry, openSheet, closeSheet } = useSheetSteps('/transactions', urlKey, merchantOf);
   const navKey = `${entry.key ?? ''}|${urlKey}`;
 
-  // Neither opening a sheet nor closing it changes the address, so Next says nothing then.
-  const [, readHistory] = useReducer((count: number) => count + 1, 0);
-  useEffect(() => {
-    whenUnguarded(() => viewHistory.leaveForgottenSheet(window));
-  }, []);
-  useEffect(() => {
-    function handlePopState() {
-      const { pathname, search } = window.location;
-      const isHere = pathname === '/transactions';
-      if (isHere && new URLSearchParams(search).toString() === urlKey) readHistory();
-    }
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [urlKey]);
-  const openSheet = useCallback((sheet: Sheet) => {
-    whenUnguarded(() => {
-      viewHistory.openSheet(window, sheet);
-      readHistory();
-    });
-  }, []);
   const openMovement = useCallback((movement: string) => openSheet({ movement }), [openSheet]);
-  const closeSheet = useCallback(() => whenUnguarded(leaveSheet), []);
   const sheet = isPhone ? entry.sheet : undefined;
   // The step before this shop is the list of shops, open.
   const sheetBefore = isPhone && entry.cameFromSheet;
@@ -281,7 +258,7 @@ export default function TransactionsPage() {
   /** From the sheet of filters, whose place in the history they take. */
   function applyFromSheet(next: TransactionFilters) {
     if (transactionsHref(next) === transactionsHref({ ...urlFilters, page: 1 })) {
-      whenUnguarded(leaveSheet, { force: true });
+      closeSheet({ force: true });
       return;
     }
     whenUnguarded(
@@ -337,11 +314,7 @@ export default function TransactionsPage() {
     : 'este comercio';
 
   function handleCategorySaved(changed: number) {
-    setToast({
-      message:
-        changed > 1 ? `Categoría actualizada en ${changed} movimientos` : 'Categoría actualizada',
-      type: 'success',
-    });
+    setToast({ message: categorySavedLabel(changed), type: 'success' });
   }
 
   function handleToggleExpanded(txnId: string) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { dayLabel, groupByDay, joinPages, type MovementPage } from '@/lib/movements';
+import { dayLabel, groupByDay, joinPages, shortDayLabel, type MovementPage } from '@/lib/movements';
 import type { Transaction, TransactionList } from '@/types';
 
 const movement = (id: string, date = '2026-12-30') => ({ id, date }) as Transaction;
@@ -86,4 +86,10 @@ describe('the pages as one list', () => {
     assert.equal(isUneven(page([], { total: 0, total_pages: 1 })), false);
     assert.equal(isUneven(waiting), false);
   });
+});
+
+it('says the day of a row in a word or as a date', () => {
+  const now = new Date(2027, 0, 1, 9, 30);
+  const labels = ['2027-01-01', '2026-12-31', '2026-12-28'].map((day) => shortDayLabel(day, now));
+  assert.deepEqual(labels, ['Hoy', 'Ayer', '28 dic']);
 });
