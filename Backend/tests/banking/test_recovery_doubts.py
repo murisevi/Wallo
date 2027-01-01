@@ -193,7 +193,7 @@ async def test_a_copy_is_only_decided_once(
         assert await visible(life) == before
     # The bank can also move it again, or take it out of those days.
     for day_ in (moved, day, "2026-10-20"):
-        life.santander[-1]["booking_date"] = day_
+        life.santander[-1] |= {"booking_date": day_, "value_date": day_}
         assert await is_up_to_date(life)
         assert await visible(life) == before
     # It was a mistake: it can still be added.
@@ -202,13 +202,14 @@ async def test_a_copy_is_only_decided_once(
     assert len(await visible(life)) == len(before) + 1
 
 
+@pytest.mark.parametrize("reference", ["ref-31", None])
 async def test_a_payment_of_the_days_of_the_statement_can_be_added(
-    committed: Sessions,
+    committed: Sessions, reference: str | None
 ) -> None:
     """Nobody knows why the statement does not have it, but it is only once."""
     life = await start(committed, "2026-09-28", "created")
     before = await visible(life)
-    other = sent("ref-31", coffee("2026-09-28", OTHER))
+    other = sent("", coffee("2026-09-28", OTHER), entry_reference=reference)
     life.santander += [other, sent("ref-30", coffee("2026-09-29"))]
     assert not await is_up_to_date(life)
     shown = await doubts(life)
