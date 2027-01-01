@@ -33,7 +33,7 @@ interface CategoryDialogProps {
 }
 
 export function CategoryDialog({ target, categories, onClose, onSaved }: CategoryDialogProps) {
-  const { sentence, shop } = useAmountText();
+  const { sentence, name } = useAmountText();
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const { categoryId, suggestedId, isIncome, isShop = false } = target;
@@ -124,7 +124,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
               {isShop ? 'Elegir categoría' : 'Editar categoría'}
             </h2>
             <p className="mt-0.5 truncate text-sm font-semibold text-[#303333]">
-              {isShop ? shop(target.title, 'Comercio sin confirmar') : sentence(target.title)}
+              {isShop ? name(target.title, 'Comercio sin confirmar') : sentence(target.title)}
             </p>
             {target.movement && (
               <p className="text-xs text-[#5d605f]">

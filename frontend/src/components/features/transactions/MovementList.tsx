@@ -75,7 +75,7 @@ interface MovementRowProps {
 }
 
 const MovementRow = memo(function MovementRow({ transaction: txn, onOpen }: MovementRowProps) {
-  const { sentence } = useAmountText();
+  const { sentence, name } = useAmountText();
   const kind = countsAs(txn);
   const suggestion = txn.suggested_category
     ? categoryLabel(txn.suggested_category)
@@ -106,7 +106,7 @@ const MovementRow = memo(function MovementRow({ transaction: txn, onOpen }: Move
                   }`}
                 >
                   <Repeat size={13} aria-hidden="true" />
-                  <span className="sr-only">{recurringLinkLabel(txn)}</span>
+                  <span className="sr-only">{name(recurringLinkLabel(txn), 'Recurrente')}</span>
                 </span>
               )}
             </span>

@@ -1,5 +1,6 @@
 import type { ConnectedAccount } from '@/types';
 import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { maskIban, relativeTime } from '@/lib/format';
 
 interface AccountHeaderProps {
@@ -11,7 +12,8 @@ interface AccountHeaderProps {
 /** Title of the page of movements when it shows those of one account. */
 export function AccountHeader({ account, mainCurrency }: AccountHeaderProps) {
   const { balance_amount: balance, currency } = account;
-  const details = [account.name, account.iban && maskIban(account.iban)].filter(Boolean);
+  const { name } = useAmountText();
+  const details = [account.name && name(account.name), account.iban && maskIban(account.iban)].filter(Boolean);
 
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">

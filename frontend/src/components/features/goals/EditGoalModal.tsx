@@ -6,6 +6,7 @@ import {
   GraduationCap, Laptop, Gift, Music, Camera, Book, Coffee,
   Sun, Umbrella, Anchor, Target, Trophy, X, type LucideIcon,
 } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import type { GoalUpdate, SavingsGoal } from '@/types/goals';
@@ -64,6 +65,7 @@ export function EditGoalModal({
   isLoading,
 }: EditGoalModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
+  const { name: shownName, coverField } = useAmountText();
   const fieldId = useId();
   const completeTriggerRef = useRef<HTMLButtonElement>(null);
   const confirmCancelRef = useRef<HTMLButtonElement>(null);
@@ -139,7 +141,7 @@ export function EditGoalModal({
               onChange={(e) => setName(e.target.value)}
               maxLength={100}
               required
-              className="w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+              className={`w-full rounded-xl border border-[#e0e7ef] px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20 ${coverField(name)}`}
             />
           </div>
           <div>
@@ -228,7 +230,7 @@ export function EditGoalModal({
               {confirmComplete ? (
                 <div>
                   <p className="text-sm text-green-800">
-                    ¿Marcar &quot;{goal.name}&quot; como completado? El objetivo quedará registrado
+                    ¿Marcar &quot;{shownName(goal.name)}&quot; como completado? El objetivo quedará registrado
                     en tu historial.
                   </p>
                   <div className="mt-2 flex gap-2">

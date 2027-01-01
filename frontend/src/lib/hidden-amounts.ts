@@ -133,14 +133,12 @@ export function maskSentence(text: string): string {
 }
 
 /**
- * Safe shop name when privacy mode is active. Covers recognised amounts and IBANs;
- * if any digit remains (for instance, a title-cased currency code such as
- * "123.45 Dkk" or a bare figure), returns a generic label instead.
+ * Any name that a person or a bank wrote: of a shop, a recurring charge, a goal, an account
+ * or the user. Covers recognised amounts and IBANs; if any digit remains (for instance, a
+ * title-cased currency code such as "123.45 Dkk" or a bare figure), returns a generic label
+ * instead.
  */
-export function maskMerchantName(
-  name: string,
-  fallback = 'Comercio sin confirmar',
-): string {
+export function maskName(name: string, fallback = 'Nombre oculto'): string {
   const masked = maskSentence(name);
   return /\d/.test(masked) ? fallback : masked;
 }

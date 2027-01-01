@@ -58,7 +58,7 @@ export function UnconfirmedMerchants({
   onListReady,
 }: UnconfirmedMerchantsProps) {
   const [showAll, setShowAll] = useState(false);
-  const { shop } = useAmountText();
+  const { name } = useAmountText();
   const { data: merchants, isFetching } = useUnconfirmedMerchants(visible);
   const confirm = useAcceptSuggestions();
 
@@ -77,7 +77,7 @@ export function UnconfirmedMerchants({
   );
 
   function handleConfirm(merchant: UnconfirmedMerchant) {
-    const label = shop(merchant.name, 'Comercio sin confirmar');
+    const label = name(merchant.name, 'Comercio sin confirmar');
     const { suggested_category } = merchant;
     confirm.mutate(seenSuggestions([merchant]), {
       onSuccess: ({ accepted, also_updated }) =>
@@ -116,7 +116,7 @@ export function UnconfirmedMerchants({
     <>
       <ul className="mt-3 divide-y divide-[#f3f4f3] movil:space-y-3 movil:divide-y-0">
         {shown.map((merchant) => {
-          const label = shop(merchant.name, 'Comercio sin confirmar');
+          const label = name(merchant.name, 'Comercio sin confirmar');
           return (
             <li
               key={merchant.transaction_id}

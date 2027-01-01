@@ -54,7 +54,7 @@ function TableRow({
   onToggleExpanded,
   onDone,
 }: TableRowProps) {
-  const { sentence } = useAmountText();
+  const { sentence, name } = useAmountText();
   // A transfer does not use its category, but gets it back if it is undone.
   const transfer = activeTransfer(txn);
   // Neither does what was sent back or cancelled. A refund uses the one of its charge.
@@ -120,7 +120,7 @@ function TableRow({
                 >
                   <Repeat size={10} className="shrink-0" />
                   <span className="truncate">
-                    {recurringLinkLabel(txn)}
+                    {name(recurringLinkLabel(txn), 'Recurrente')}
                   </span>
                 </Link>
               )}

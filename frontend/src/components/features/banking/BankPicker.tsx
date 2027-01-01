@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ExternalLink, Globe, Loader2, Search } from 'lucide-react';
 import { BankLogo } from '@/components/features/banking/BankLogo';
 import { useInstitutions } from '@/hooks/useConnections';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { bankingApi } from '@/lib/api';
 import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
 import {
@@ -28,6 +29,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
   const [country, setCountry] = useState<string>(DEFAULT_BANK_COUNTRY);
   const [search, setSearch] = useState('');
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
+  const { sentence } = useAmountText();
   const [connectError, setConnectError] = useState<string | null>(null);
 
   const {
@@ -130,7 +132,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
             isGrid ? 'px-5 py-4 text-sm' : 'px-4 py-2.5 text-xs'
           }`}
         >
-          {connectError}
+          {sentence(connectError)}
         </div>
       )}
 

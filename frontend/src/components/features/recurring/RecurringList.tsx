@@ -11,6 +11,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { formatDate, parseLocalDate } from '@/lib/format';
 import {
   endReasonLabel,
@@ -41,6 +42,7 @@ export function RecurringList({
   onResume,
   isResuming = false,
 }: RecurringListProps) {
+  const { name } = useAmountText();
   const [direction, setDirection] = useState<'ALL' | RecurringDirection>('ALL');
   const [query, setQuery] = useState('');
 
@@ -144,7 +146,7 @@ export function RecurringList({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate text-sm font-bold text-[#303333]">
-                        {item.display_name}
+                        {name(item.display_name)}
                       </span>
                       <span className="rounded-full bg-[#f3f4f3] px-2 py-0.5 text-[10px] font-semibold text-[#5d605f]">
                         {periodicityLabel(item.periodicity)}
@@ -264,7 +266,7 @@ export function RecurringList({
                     <button
                       type="button"
                       onClick={() => onSelect(item)}
-                      aria-label={`Ver detalles de ${item.display_name}`}
+                      aria-label={`Ver detalles de ${name(item.display_name)}`}
                       className="flex h-8 w-8 items-center justify-center rounded-lg text-[#9ca3af] hover:bg-[#f3f4f3] hover:text-[#303333]"
                     >
                       <ChevronRight size={16} />

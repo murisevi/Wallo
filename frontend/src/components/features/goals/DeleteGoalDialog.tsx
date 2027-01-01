@@ -1,6 +1,7 @@
 'use client';
 
 import { useId } from 'react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { Amount } from '@/components/features/amounts';
 import type { SavingsGoal } from '@/types/goals';
@@ -19,6 +20,7 @@ export function DeleteGoalDialog({
   isLoading,
 }: DeleteGoalDialogProps) {
   const { dialogRef, titleId, close } = useModalDialog();
+  const { name } = useAmountText();
   const descId = useId();
   const hasSavings = parseFloat(goal.current_amount) > 0;
 
@@ -35,12 +37,12 @@ export function DeleteGoalDialog({
         <p id={descId} className="mt-2 text-sm text-[#5d605f]">
           {hasSavings ? (
             <>
-              ¿Eliminar &quot;{goal.name}&quot;? Tienes{' '}
+              ¿Eliminar &quot;{name(goal.name)}&quot;? Tienes{' '}
               <Amount value={goal.current_amount} currency="EUR" /> acumulados en este objetivo.
               Esta acción no se puede deshacer.
             </>
           ) : (
-            `¿Eliminar "${goal.name}"? Esta acción no se puede deshacer.`
+            `¿Eliminar "${name(goal.name)}"? Esta acción no se puede deshacer.`
           )}
         </p>
         <div className="sheet-actions mt-5 flex gap-3">

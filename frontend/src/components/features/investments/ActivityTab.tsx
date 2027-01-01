@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { UpdatingArea } from '@/components/features/UpdatingArea';
 import { Money, Quantity } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useInvestmentActivity } from '@/hooks/useInvestments';
 import type { ActivityItem } from '@/types/investments';
 import { formatFullDate, sectionLabel } from './format';
@@ -146,6 +147,7 @@ function Pagination({
 }
 
 export function ActivityTab({ emptySections }: ActivityTabProps) {
+  const { sentence } = useAmountText();
   const [page, setPage] = useState(1);
   const { data, isLoading, isError, isPlaceholderData, refetch } =
     useInvestmentActivity(page, PAGE_SIZE);
@@ -238,7 +240,7 @@ export function ActivityTab({ emptySections }: ActivityTabProps) {
                         </span>
                       )}
                       <span className="text-xs text-[#5d605f]">
-                        {item.description ?? '—'}
+                        {sentence(item.description ?? '—')}
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-4 py-4 text-right text-xs text-[#5d605f] tabular-nums">
@@ -298,7 +300,7 @@ export function ActivityTab({ emptySections }: ActivityTabProps) {
                       </p>
                     )}
                     <p className="truncate text-xs text-[#5d605f]">
-                      {item.description ?? '—'}
+                      {sentence(item.description ?? '—')}
                     </p>
                     {item.quantity !== null && item.price !== null && (
                       <p className="mt-0.5 text-xs text-[#5d605f] tabular-nums">

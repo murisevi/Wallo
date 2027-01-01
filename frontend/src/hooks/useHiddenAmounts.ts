@@ -6,7 +6,7 @@ import { formatCurrency } from '@/lib/format';
 import {
   areAmountsHidden,
   maskFormattedAmount,
-  maskMerchantName,
+  maskName,
   maskSentence,
   subscribeToHiddenAmounts,
 } from '@/lib/hidden-amounts';
@@ -30,8 +30,12 @@ export interface AmountTextHelpers {
     currency?: string,
     options?: { signed?: boolean; decimals?: number },
   ) => string;
+  /** Prose, and what a bank says of a movement: only its amounts and IBANs are covered. */
   sentence: (text: string) => string;
-  shop: (name: string, fallback?: string) => string;
+  /** A name: with a digit that may be private, the fallback takes its place. */
+  name: (text: string, fallback?: string) => string;
+  /** For a field that holds a name or a note: a class that covers it until it is touched. */
+  coverField: (text: string) => string;
 }
 
 /**
@@ -54,8 +58,11 @@ export function useAmountText(): AmountTextHelpers {
       sentence(text) {
         return hidden ? maskSentence(text) : text;
       },
-      shop(name, fallback) {
-        return hidden ? maskMerchantName(name, fallback) : name;
+      name(text, fallback) {
+        return hidden ? maskName(text, fallback) : text;
+      },
+      coverField(text) {
+        return hidden && maskName(text) !== text ? 'not-focus:[-webkit-text-security:disc]' : '';
       },
     }),
     [hidden],

@@ -6,7 +6,7 @@ import {
   maskAmounts,
   maskFormattedAmount,
   maskIbans,
-  maskMerchantName,
+  maskName,
   maskSentence,
   setAmountsHidden,
   splitAmount,
@@ -139,22 +139,22 @@ describe('maskIbans and maskSentence', () => {
   });
 });
 
-describe('maskMerchantName', () => {
+describe('maskName', () => {
   it('masks euro/ISO amounts and falls back to a generic label when digits remain', () => {
-    assert.equal(maskMerchantName('Kiosk Zurbax'), 'Kiosk Zurbax');
-    assert.equal(maskMerchantName('Kiosk Zurbax 123.45 €'), 'Kiosk Zurbax •••• €');
-    assert.equal(maskMerchantName('Kiosk Zurbax 123.45 EUR'), 'Kiosk Zurbax •••• EUR');
+    assert.equal(maskName('Kiosk Zurbax'), 'Kiosk Zurbax');
+    assert.equal(maskName('Kiosk Zurbax 123.45 €'), 'Kiosk Zurbax •••• €');
+    assert.equal(maskName('Kiosk Zurbax 123.45 EUR'), 'Kiosk Zurbax •••• EUR');
     assert.equal(
-      maskMerchantName('Kiosk Zurbax 123.45 Dkk', 'Comercio sin confirmar'),
+      maskName('Kiosk Zurbax 123.45 Dkk', 'Comercio sin confirmar'),
       'Comercio sin confirmar',
     );
     assert.equal(
-      maskMerchantName('Kiosk Zurbax 123.45 Dkk', 'este comercio'),
+      maskName('Kiosk Zurbax 123.45 Dkk', 'este comercio'),
       'este comercio',
     );
-    assert.equal(maskMerchantName('Kiosk Zurbax 123,45'), 'Comercio sin confirmar');
-    assert.equal(maskMerchantName('Kiosk Zurbax $49.99'), 'Comercio sin confirmar');
-    assert.equal(maskMerchantName('Es0000000000000000004821'), 'Comercio sin confirmar');
+    assert.equal(maskName('Kiosk Zurbax 123,45'), 'Nombre oculto');
+    assert.equal(maskName('Kiosk Zurbax $49.99'), 'Nombre oculto');
+    assert.equal(maskName('Es0000000000000000004821'), 'Nombre oculto');
   });
 });
 

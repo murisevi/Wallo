@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { useProfile, useUpdateProfile } from '@/hooks/useProfile';
 import { useAllConnections, useDisconnectBank, useRenewConsent } from '@/hooks/useConnections';
@@ -196,6 +197,7 @@ export default function SettingsPage() {
   // Profile
   const { data: profile, isLoading: profileLoading } = useProfile();
   const updateProfile = useUpdateProfile();
+  const { coverField } = useAmountText();
 
   const [draftFullName, setDraftFullName] = useState<string | null>(null);
   const [draftCurrency, setDraftCurrency] = useState<'EUR' | 'USD' | 'GBP' | null>(null);
@@ -384,7 +386,7 @@ export default function SettingsPage() {
                   type="text"
                   value={fullName}
                   onChange={(e) => setDraftFullName(e.target.value)}
-                  className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
+                  className={`w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all ${coverField(fullName)}`}
                   placeholder="Tu nombre"
                 />
               </div>

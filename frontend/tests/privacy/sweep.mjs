@@ -12,7 +12,9 @@
  *                              every visited screen so runs can be diffed before/after
  *   --hidden                   enable privacy mode and fail if any monetary amount, share
  *                              quantity or full IBAN remains visible in text, SVG, title,
- *                              aria-label, [data-amount] DOM or blurred amount inputs
+ *                              aria-label, [data-amount] DOM or blurred amount inputs.
+ *                              The names that the server sends get an amount and an IBAN
+ *                              on their way here, as if the user had written them
  */
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -66,10 +68,61 @@ async function waitQuiet(page, timeoutMs = 15_000) {
   await page.waitForTimeout(350);
 }
 
+/** Names as somebody could write them, in the answers of the server and not in its data. */
+function withPrivateNames(value) {
+  if (Array.isArray(value)) return value.map(withPrivateNames);
+  if (value === null || typeof value !== 'object') return value;
+  const result = Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, withPrivateNames(item)]),
+  );
+  const add = (key) => {
+    if (typeof result[key] === 'string') result[key] += ' 49,90 € DK0000000000000000';
+  };
+  if ('periodicity' in result) add('display_name'); // A recurring charge
+  if ('target_amount' in result || 'iban' in result) add('name'); // A goal and an account
+  add('recurring_display_name');
+  add('note');
+  add('notes');
+  return result;
+}
+
+async function writePrivateNames(page) {
+  const paths = /\/api\/v1\/(dashboard|recurring-charges|goals|transactions|banking\/accounts)\b/;
+  await page.route(paths, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    if (!response.headers()['content-type']?.includes('json')) return route.fulfill({ response });
+    return route.fulfill({ response, json: withPrivateNames(await response.json()) });
+  });
+}
+
+/** A notice with what the server says when it fails, which is not Wallo's own text. */
+async function sweepNotice(page) {
+  const failing = '**/api/v1/banking/**';
+  await page.route(failing, (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 502, json: { detail: 'Ejemplo 79,00 € de DK0000000000000000' } })
+      : route.fallback(),
+  );
+  const renew = page.getByRole('button', { name: 'Renovar', exact: true }).first();
+  if ((await renew.count()) === 0) {
+    errors.push('there is no bank to renew, and no notice to look at');
+    return;
+  }
+  await renew.click();
+  await page.getByText('No se pudo abrir la página del banco').waitFor();
+  await capture(page, 'settings:notice');
+  await page.unroute(failing);
+}
+
 async function navTo(page, path) {
   const inMenu = page.locator(`:is(header, nav, dialog) a[href="${path}"]:visible`);
   // On a phone, some sections are in "Más".
-  if ((await inMenu.count()) === 0) await page.getByRole('button', { name: 'Más', exact: true }).click();
+  if ((await inMenu.count()) === 0) {
+    await page.getByRole('button', { name: 'Más', exact: true }).click();
+    await page.waitForTimeout(350);
+    await capture(page, `more:before${path}`);
+  }
   const link = inMenu.first();
   await link.scrollIntoViewIfNeeded();
   await link.click();
@@ -395,13 +448,16 @@ try {
 
   page.on('response', (response) => {
     const { pathname } = new URL(response.url());
-    if (pathname.startsWith('/api/') && response.status() >= 400) {
+    // 502: the failure that sweepNotice makes up.
+    if (pathname.startsWith('/api/') && response.status() >= 400 && response.status() !== 502) {
       errors.push(`${response.request().method()} ${pathname} -> ${response.status()}`);
     }
   });
   page.on('pageerror', (err) => {
     errors.push(`pageerror: ${err.message}`);
   });
+
+  if (options.hidden) await writePrivateNames(page);
 
   // ── Login ──────────────────────────────────────────────────────────────────
   await page.goto(`${base}/login`, { waitUntil: 'networkidle' });
@@ -530,6 +586,11 @@ try {
   await capture(page, 'budgets');
 
   const editBudgetsBtn = page.getByRole('button', { name: 'Editar Presupuestos' });
+  // The budgets of the demo may be those of the month before.
+  if ((await editBudgetsBtn.count()) === 0) {
+    await page.locator('main div.rounded-full button').first().click();
+    await waitQuiet(page);
+  }
   if ((await editBudgetsBtn.count()) > 0) {
     await editBudgetsBtn.click();
     await page.waitForTimeout(250);
@@ -646,6 +707,7 @@ try {
   // ── 7. Settings ────────────────────────────────────────────────────────────
   await navTo(page, '/settings');
   await capture(page, 'settings');
+  if (options.hidden) await sweepNotice(page);
 
   await context.close();
 } finally {

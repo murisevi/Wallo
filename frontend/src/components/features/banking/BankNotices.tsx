@@ -2,6 +2,7 @@
 
 import { AlertTriangle } from 'lucide-react';
 import { useConnections, useRenewConsent } from '@/hooks/useConnections';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useMinuteTick } from '@/hooks/useMinuteTick';
 import { bankNotice } from '@/lib/bank-status';
 
@@ -9,6 +10,7 @@ import { bankNotice } from '@/lib/bank-status';
 export function BankNotices() {
   const { data: connections = [] } = useConnections();
   const renew = useRenewConsent('/dashboard');
+  const { sentence } = useAmountText();
   useMinuteTick();
   const notices = connections.flatMap((connection) => bankNotice(connection) ?? []);
   if (notices.length === 0) return null;
@@ -24,7 +26,7 @@ export function BankNotices() {
           }`}
         >
           <AlertTriangle size={16} className="shrink-0" />
-          <p className="min-w-0 flex-1 basis-48">{message}</p>
+          <p className="min-w-0 flex-1 basis-48">{sentence(message)}</p>
           {canRenew && (
             <button
               onClick={() => renew.mutate(connection)}
@@ -38,7 +40,7 @@ export function BankNotices() {
       ))}
       {renew.isError && (
         <p className="px-5 text-xs text-red-600">
-          No se pudo abrir la página del banco. {renew.error.message}
+          No se pudo abrir la página del banco. {sentence(renew.error.message)}
         </p>
       )}
     </div>

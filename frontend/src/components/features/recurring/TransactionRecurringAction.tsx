@@ -30,7 +30,7 @@ export function TransactionRecurringAction({
   const [linking, setLinking] = useState(false);
   const [selectedChargeId, setSelectedChargeId] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const { amount: formatAmountText } = useAmountText();
+  const { amount: formatAmountText, name } = useAmountText();
 
   const isTransfer = Boolean(activeTransfer(transaction));
   const isZero = Number(transaction.amount) === 0;
@@ -60,7 +60,7 @@ export function TransactionRecurringAction({
           }`}
         >
           <Repeat size={13} />
-          {recurringLinkLabel(transaction)}
+          {name(recurringLinkLabel(transaction), 'Recurrente')}
         </Link>
         <button
           type="button"
@@ -144,7 +144,7 @@ export function TransactionRecurringAction({
                 <option value="">Elige una serie…</option>
                 {candidateSeries.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.display_name} ({formatAmountText(s.amount, s.currency)} ·{' '}
+                    {name(s.display_name)} ({formatAmountText(s.amount, s.currency)} ·{' '}
                     {periodicityLabel(s.periodicity)})
                   </option>
                 ))}

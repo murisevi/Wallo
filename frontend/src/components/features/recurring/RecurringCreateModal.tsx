@@ -5,6 +5,7 @@ import { X } from 'lucide-react';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { useCategories } from '@/hooks/useCategories';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
 import { selectableCategories } from '@/lib/categories';
 import { periodicityLabel, toIsoDate } from '@/lib/recurring';
@@ -64,6 +65,7 @@ export function RecurringCreateModal({
 
   const { data: categories } = useCategories();
   const { create } = useRecurringChargeActions();
+  const { coverField } = useAmountText();
 
   const [displayName, setDisplayName] = useState(initialValues?.display_name ?? '');
   const [direction, setDirection] = useState<RecurringDirection>(
@@ -200,7 +202,7 @@ export function RecurringCreateModal({
               placeholder="Ej. Seguro de coche, Gimnasio, Nómina…"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="w-full rounded-xl bg-[#f3f4f3] px-3.5 py-2.5 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
+              className={`w-full rounded-xl bg-[#f3f4f3] px-3.5 py-2.5 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 ${coverField(displayName)}`}
             />
           </div>
 
@@ -365,7 +367,7 @@ export function RecurringCreateModal({
               placeholder="Detalles de póliza, cuenta o condiciones…"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              className="w-full rounded-xl bg-[#f3f4f3] px-3.5 py-2 text-sm text-[#303333] outline-none"
+              className={`w-full rounded-xl bg-[#f3f4f3] px-3.5 py-2 text-sm text-[#303333] outline-none ${coverField(notes)}`}
             />
           </div>
 

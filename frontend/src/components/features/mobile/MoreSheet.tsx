@@ -5,6 +5,7 @@ import { ChevronRight, X } from 'lucide-react';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
 import { Amount } from '@/components/features/amounts';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import { formatDate, parseLocalDate } from '@/lib/format';
 import { isInSection, MORE } from '@/lib/navigation';
@@ -13,6 +14,7 @@ import { isInSection, MORE } from '@/lib/navigation';
 export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: () => void }) {
   const { dialogRef, titleId, close, backdropProps } = useModalDialog();
   const { data } = useDashboard();
+  const { name } = useAmountText();
   const next = data?.upcoming_charges[0];
 
   const details: Record<string, ReactNode> = {
@@ -25,7 +27,7 @@ export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: ()
       'Lo que reservas para tus planes'
     ),
     '/recurring': next
-      ? `Próximo: ${next.display_name}, ${formatDate(parseLocalDate(next.next_predicted_date), {
+      ? `Próximo: ${name(next.display_name)}, ${formatDate(parseLocalDate(next.next_predicted_date), {
           day: 'numeric',
           month: 'short',
         })}`

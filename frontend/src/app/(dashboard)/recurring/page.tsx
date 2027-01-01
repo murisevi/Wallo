@@ -15,6 +15,7 @@ import { Toast } from '@/components/features/Toast';
 import { HeaderAction } from '@/components/features/mobile/MobileHeader';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import {
   useRecurringChargeActions,
   useRecurringColdStartHints,
@@ -50,6 +51,7 @@ function parseTab(raw: string | null): TabKey {
 
 function RecurringContent() {
   const { user } = useAuth();
+  const { name } = useAmountText();
   const searchParams = useSearchParams();
   const urlTab = parseTab(searchParams.get('tab'));
   const urlId = searchParams.get('id');
@@ -285,14 +287,14 @@ function RecurringContent() {
             isBusy={actions.confirm.isPending || actions.reject.isPending}
             onConfirm={(charge) =>
               actions.confirm.mutate(charge.id, {
-                onSuccess: () => notify(`«${charge.display_name}» confirmado`),
+                onSuccess: () => notify(`«${name(charge.display_name)}» confirmado`),
                 onError,
               })
             }
             onReject={(charge) =>
               actions.reject.mutate(charge.id, {
                 onSuccess: () =>
-                  notify(`«${charge.display_name}» descartado`, charge.id),
+                  notify(`«${name(charge.display_name)}» descartado`, charge.id),
                 onError,
               })
             }
@@ -343,7 +345,7 @@ function RecurringContent() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-bold text-[#303333]">
-                              {hint.display_name}
+                              {name(hint.display_name)}
                             </span>
                             <span className="rounded-md bg-[#e8f0f8] px-2 py-0.5 text-[10px] font-semibold text-[#0060ad]">
                               {signalLabel(hint.reason)}
@@ -397,7 +399,7 @@ function RecurringContent() {
                             onClick={() =>
                               actions.dismissColdStartHint.mutate(hint.txn_id, {
                                 onSuccess: () =>
-                                  notify(`Sugerencia «${hint.display_name}» ignorada`),
+                                  notify(`Sugerencia «${name(hint.display_name)}» ignorada`),
                                 onError,
                               })
                             }
@@ -425,7 +427,10 @@ function RecurringContent() {
           isResuming={actions.resume.isPending}
           onResume={(charge) =>
             actions.resume.mutate(charge.id, {
-              onSuccess: (updated) => notify(reactivatedMessage(updated)),
+              onSuccess: (updated) =>
+                notify(
+                  reactivatedMessage({ ...updated, display_name: name(updated.display_name) }),
+                ),
               onError,
             })
           }

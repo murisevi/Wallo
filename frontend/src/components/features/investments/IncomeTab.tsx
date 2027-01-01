@@ -3,6 +3,7 @@
 import { Calendar } from 'lucide-react';
 import { LazyDividendsChart } from '@/components/charts';
 import { Money } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useInvestmentCashflows } from '@/hooks/useInvestments';
 import { MetricCard } from './MetricCard';
 import {
@@ -17,6 +18,7 @@ interface IncomeTabProps {
 }
 
 export function IncomeTab({ emptySections }: IncomeTabProps) {
+  const { sentence } = useAmountText();
   const { data, isLoading, isError, refetch } = useInvestmentCashflows();
 
   if (isLoading) {
@@ -178,7 +180,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
                   <div className="min-w-0">
                     <p className="font-bold text-[#303333]">{div.symbol}</p>
                     <p className="truncate text-xs text-[#5d605f]">
-                      {div.description}
+                      {sentence(div.description)}
                     </p>
                   </div>
                   <div className="text-right tabular-nums">

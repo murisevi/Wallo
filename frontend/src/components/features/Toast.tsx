@@ -1,4 +1,7 @@
+'use client';
+
 import { Check, RotateCcw, X } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 
 /** On a computer each page keeps the look that it had. On a phone they are the same. */
 const LOOKS = {
@@ -37,6 +40,7 @@ const ON_PAGE =
 
 /** On a phone, above the menu and from side to side. */
 export function Toast({ message, type, onClose, onUndo, look = 'standard', isInSheet = false }: ToastProps) {
+  const { sentence } = useAmountText();
   const { box, icon, ...colors } = LOOKS[look];
   const Icon = type === 'success' ? Check : X;
   return (
@@ -45,7 +49,7 @@ export function Toast({ message, type, onClose, onUndo, look = 'standard', isInS
       className={`${isInSheet ? '' : ON_PAGE} flex items-center gap-3 text-sm text-white shadow-lg transition-all ${box} ${colors[type]} movil:rounded-2xl movil:py-1 movil:pr-1 movil:pl-4 movil:font-medium`}
     >
       <Icon size={15} aria-hidden="true" className={`shrink-0 ${icon}`} />
-      <span className="movil:min-w-0 movil:flex-1 movil:py-2.5">{message}</span>
+      <span className="movil:min-w-0 movil:flex-1 movil:py-2.5">{sentence(message)}</span>
       {onUndo && (
         <button
           type="button"

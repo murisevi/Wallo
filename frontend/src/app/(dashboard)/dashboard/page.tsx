@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useIsSyncingInvestments } from '@/hooks/useInvestments';
 import { AccountCard } from '@/components/features/AccountCard';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
@@ -75,7 +76,8 @@ export default function DashboardPage() {
   const { data, isLoading, isError, refetch } = useDashboard();
   const isSyncingInvestments = useIsSyncingInvestments();
 
-  const firstName = user?.name?.split(' ')[0] ?? '';
+  const { name } = useAmountText();
+  const firstName = name(user?.name?.split(' ')[0] ?? '', '');
   const accountCount = data?.accounts.length ?? 0;
   const hasAccounts = accountCount > 0;
   const userCurrency = data?.currency ?? user?.currency ?? 'EUR';
@@ -407,7 +409,7 @@ export default function DashboardPage() {
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="truncate text-sm font-semibold text-[#303333]">
-                                    {charge.display_name}
+                                    {name(charge.display_name)}
                                   </span>
                                   {charge.status === 'overdue' && (
                                     <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-600">
@@ -497,7 +499,7 @@ export default function DashboardPage() {
             style={{ borderLeft: `4px solid ${data.active_goal.color}` }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-[#303333]">{data.active_goal.name}</span>
+              <span className="font-medium text-[#303333]">{name(data.active_goal.name)}</span>
               <span className="text-sm font-semibold text-[#0060ad]">
                 {data.active_goal.percentage.toFixed(0)}%
               </span>

@@ -64,7 +64,7 @@ function draftOf(filters: TransactionFilters) {
 
 export default function TransactionsPage() {
   const { user } = useAuth();
-  const { shop } = useAmountText();
+  const { name } = useAmountText();
   const isPhone = useIsPhone();
   const searchParams = useSearchParams();
 
@@ -321,7 +321,7 @@ export default function TransactionsPage() {
           : categoryId && 'Una categoría';
   const filterSummary = [categoryName, rangeLabel(urlFilters)].filter(Boolean).join(' · ');
   const openedShopLabel = entry.shopName
-    ? shop(entry.shopName, 'este comercio')
+    ? name(entry.shopName, 'este comercio')
     : 'este comercio';
 
   function handleCategorySaved(changed: number) {

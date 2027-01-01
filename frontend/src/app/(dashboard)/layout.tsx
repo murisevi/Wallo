@@ -14,6 +14,7 @@ import {
 } from '@/components/features/mobile/MobileHeader';
 import { MoreSheet } from '@/components/features/mobile/MoreSheet';
 import { TabBar } from '@/components/features/mobile/TabBar';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useKeyboardRoom } from '@/hooks/useKeyboardRoom';
 import { isBankCallback } from '@/lib/banking-state';
 import { activeTab, isInSection, pageTitle, TOP_MENU } from '@/lib/navigation';
@@ -22,6 +23,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const { user, status, logout, retry } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const { name } = useAmountText();
   const [isMoreOpen, setIsMoreOpen] = useState(false);
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
 
@@ -65,8 +67,10 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   // While the server confirms the session, the page can already ask for its own data:
   // without a valid token it gets nothing but a 401, which leads to /login.
 
-  const initials = user?.name
-    ? user.name
+  const userName = name(user?.name ?? '', '');
+  const firstName = name(user?.name.split(' ')[0] ?? '', '');
+  const initials = userName
+    ? userName
         .split(' ')
         .map((w) => w[0])
         .slice(0, 2)
@@ -89,7 +93,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
       )}
 
       <MobileHeader
-        title={isHome ? (user ? `Hola, ${user.name.split(' ')[0]}` : '') : pageTitle(pathname)}
+        title={isHome ? (user ? (firstName ? `Hola, ${firstName}` : 'Hola') : '') : pageTitle(pathname)}
         isHome={isHome}
         onBack={activeTab(pathname) === 'more' ? openMore : undefined}
         onSlot={setActionSlot}
@@ -126,7 +130,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
           <div className="flex items-center gap-3">
             {/* Hidden at lg: the seven links leave no room for it */}
             <span className="hidden max-w-48 truncate text-sm font-medium text-[#303333] sm:block lg:hidden xl:block">
-              {user?.name}
+              {userName}
             </span>
             <HideAmountsButton />
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#e8f0f8] text-xs font-bold text-[#0060ad]">

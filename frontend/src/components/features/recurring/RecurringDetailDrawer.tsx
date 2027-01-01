@@ -81,7 +81,7 @@ export function RecurringDetailDrawer({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const fieldId = useId();
-  const { hidden, amount: formatAmountText, sentence } = useAmountText();
+  const { hidden, amount: formatAmountText, sentence, name, coverField } = useAmountText();
 
   // The browser keeps the focus inside, closes it with Escape and gives the focus back.
   useEffect(() => {
@@ -211,7 +211,7 @@ export function RecurringDetailDrawer({
             {detail ? statusLabel(detail.status) : 'Detalle'}
           </p>
           <h2 id={titleId} className="mt-0.5 truncate text-xl font-extrabold text-[#303333]">
-            {detail?.display_name ?? 'Cargando…'}
+            {detail ? name(detail.display_name) : 'Cargando…'}
           </h2>
         </div>
         <div className="flex items-center gap-1.5">
@@ -339,7 +339,7 @@ export function RecurringDetailDrawer({
 
               {detail.notes && (
                 <p className="mt-2 text-xs text-[#5d605f] whitespace-pre-wrap">
-                  {detail.notes}
+                  {sentence(detail.notes)}
                 </p>
               )}
 
@@ -379,7 +379,7 @@ export function RecurringDetailDrawer({
                     required
                     value={form.display_name}
                     onChange={(e) => setForm({ ...form, display_name: e.target.value })}
-                    className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
+                    className={`w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 ${coverField(form.display_name)}`}
                   />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -527,7 +527,7 @@ export function RecurringDetailDrawer({
                     rows={2}
                     value={form.notes}
                     onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                    className="w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none"
+                    className={`w-full rounded-xl bg-[#f3f4f3] px-3 py-2 text-sm text-[#303333] outline-none ${coverField(form.notes)}`}
                   />
                 </div>
 
@@ -623,7 +623,12 @@ export function RecurringDetailDrawer({
                       actions.resume.mutate(
                         detail.id,
                         outcome('No se pudo reactivar.', (updated: RecurringCharge) =>
-                          onActionMessage(reactivatedMessage(updated)),
+                          onActionMessage(
+                            reactivatedMessage({
+                              ...updated,
+                              display_name: name(updated.display_name),
+                            }),
+                          ),
                         ),
                       )
                     }
@@ -698,7 +703,7 @@ export function RecurringDetailDrawer({
               {confirmingRemoval && (
                 <div className="space-y-2.5 rounded-xl border border-red-100 bg-red-50 p-3.5">
                   <p className="text-xs font-bold text-red-700">
-                    ¿Eliminar «{detail.display_name}»?
+                    ¿Eliminar «{name(detail.display_name)}»?
                   </p>
                   <p className="text-[11px] text-[#5d605f]">
                     No se puede deshacer. Tus movimientos no se borran.
@@ -824,7 +829,7 @@ export function RecurringDetailDrawer({
                     <option value="">Selecciona la serie destino…</option>
                     {candidates.map((s) => (
                       <option key={s.id} value={s.id}>
-                        {s.display_name} ({formatAmountText(s.amount, s.currency)} ·{' '}
+                        {name(s.display_name)} ({formatAmountText(s.amount, s.currency)} ·{' '}
                         {periodicityLabel(s.periodicity)})
                       </option>
                     ))}
