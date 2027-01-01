@@ -54,7 +54,6 @@ interface EditGoalModalProps {
   onMarkCompleted: (id: string) => void;
   onCancel: () => void;
   isLoading?: boolean;
-  error?: string | null;
 }
 
 export function EditGoalModal({
@@ -63,7 +62,6 @@ export function EditGoalModal({
   onMarkCompleted,
   onCancel,
   isLoading,
-  error,
 }: EditGoalModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const fieldId = useId();
@@ -270,8 +268,6 @@ export function EditGoalModal({
               )}
             </div>
           )}
-
-          {error && <p role="alert" className="text-xs font-medium text-red-600">{error}</p>}
 
           <div className="flex gap-3 pt-2">
             <button

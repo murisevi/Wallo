@@ -10,43 +10,8 @@ import { GoalEmptyState } from '@/components/features/goals/GoalEmptyState';
 import { NewGoalModal } from '@/components/features/goals/NewGoalModal';
 import { EditGoalModal } from '@/components/features/goals/EditGoalModal';
 import { DeleteGoalDialog } from '@/components/features/goals/DeleteGoalDialog';
-import { NEW_GOAL, useGoalChanges } from '@/components/features/goals/goalChanges';
 import GoalsLoading from './loading';
 import type { GoalCreate, GoalUpdate, SavingsGoal } from '@/types/goals';
-
-const ENGLISH_ERROR_MESSAGES = new Set([
-  'Bad Request',
-  'Unauthorized',
-  'Forbidden',
-  'Not Found',
-  'Conflict',
-  'Unprocessable Entity',
-  'Unprocessable Content',
-  'Too Many Requests',
-  'Internal Server Error',
-  'Bad Gateway',
-  'Service Unavailable',
-  'Gateway Timeout',
-  'Goal not found',
-]);
-
-function goalErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof Error) {
-    const message = error.message.replace(/^Value error,\s*/i, '').trim();
-    if (message && !ENGLISH_ERROR_MESSAGES.has(message)) return message;
-  }
-  return fallback;
-}
-
-interface GoalWindow {
-  goal: SavingsGoal;
-  error: string | null;
-}
-
-/** Leave the window alone if by now it belongs to another goal. */
-function ifStillOn(id: string, next: (open: GoalWindow) => GoalWindow | null) {
-  return (open: GoalWindow | null) => (open?.goal.id === id ? next(open) : open);
-}
 
 export default function GoalsPage() {
   const { sentence } = useAmountText();
@@ -56,74 +21,68 @@ export default function GoalsPage() {
   const deleteGoal = useDeleteGoal();
   const addContribution = useAddContribution();
 
-  const { changing, change } = useGoalChanges();
-  const isCreating = changing.includes(NEW_GOAL);
-
-  const [creating, setCreating] = useState<{ error: string | null } | null>(null);
-  const [editing, setEditing] = useState<GoalWindow | null>(null);
-  const [deleting, setDeleting] = useState<GoalWindow | null>(null);
+  const [showNewModal, setShowNewModal] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<SavingsGoal | null>(null);
+  const [deletingGoal, setDeletingGoal] = useState<SavingsGoal | null>(null);
   const [completedExpanded, setCompletedExpanded] = useState(false);
   const [contributionError, setContributionError] = useState<string | null>(null);
 
   if (isLoading) return <GoalsLoading />;
 
+  if (isError) {
+    return (
+      <div className="rounded-2xl bg-white px-6 py-8 text-center shadow-card-md">
+        <p role="alert" className="text-sm font-medium text-red-600">
+          No se pudieron cargar los objetivos.
+        </p>
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          disabled={isFetching}
+          className="mt-3 rounded-full bg-[#0060ad] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] disabled:opacity-60"
+        >
+          {isFetching ? 'Reintentando…' : 'Reintentar'}
+        </button>
+      </div>
+    );
+  }
+
   const activeGoals = summary?.goals.filter((g) => g.status === 'active') ?? [];
   const completedGoals = summary?.goals.filter((g) => g.status === 'completed') ?? [];
   const hasGoals = (summary?.goals.length ?? 0) > 0;
 
-  function openNewModal() {
-    if (!isCreating) setCreating({ error: null });
-  }
-
-  function openEditModal(goal: SavingsGoal) {
-    if (!changing.includes(goal.id)) setEditing({ goal, error: null });
-  }
-
-  function openDeleteModal(goal: SavingsGoal) {
-    if (!changing.includes(goal.id)) setDeleting({ goal, error: null });
-  }
-
   function handleCreate(data: GoalCreate) {
-    setCreating({ error: null });
-    void change(NEW_GOAL, () => createGoal.mutateAsync(data), {
-      onSaved: () => setCreating(null),
-      onError: (error) => {
-        const message = goalErrorMessage(error, 'No se pudo crear el objetivo.');
-        setCreating((open) => open && { error: message });
-      },
-    });
+    createGoal.mutate(data, { onSuccess: () => setShowNewModal(false) });
   }
 
   function handleUpdate(id: string, data: GoalUpdate) {
-    setEditing(ifStillOn(id, (open) => ({ ...open, error: null })));
-    void change(id, () => updateGoal.mutateAsync({ id, data }), {
-      onSaved: () => setEditing(ifStillOn(id, () => null)),
-      onError: (error) => {
-        const message = goalErrorMessage(error, 'No se pudieron guardar los cambios.');
-        setEditing(ifStillOn(id, (open) => ({ ...open, error: message })));
-      },
-    });
+    updateGoal.mutate({ id, data }, { onSuccess: () => setEditingGoal(null) });
   }
 
-  function handleDelete(id: string) {
-    setDeleting(ifStillOn(id, (open) => ({ ...open, error: null })));
-    void change(id, () => deleteGoal.mutateAsync(id), {
-      onSaved: () => setDeleting(ifStillOn(id, () => null)),
-      onError: (error) => {
-        const message = goalErrorMessage(error, 'No se pudo eliminar el objetivo.');
-        setDeleting(ifStillOn(id, (open) => ({ ...open, error: message })));
-      },
-    });
+  function handleMarkCompleted(id: string) {
+    updateGoal.mutate(
+      { id, data: { status: 'completed' } },
+      { onSuccess: () => setEditingGoal(null) },
+    );
+  }
+
+  function handleDelete() {
+    if (!deletingGoal) return;
+    deleteGoal.mutate(deletingGoal.id, { onSuccess: () => setDeletingGoal(null) });
   }
 
   function handleContribute(id: string, amount: number, note: string | null) {
     setContributionError(null);
-    void change(id, () => addContribution.mutateAsync({ id, data: { amount, note } }), {
-      onError: (error) =>
-        setContributionError(
-          error instanceof Error ? error.message : 'No se pudo reservar el dinero.',
-        ),
-    });
+    addContribution.mutate(
+      { id, data: { amount, note } },
+      {
+        onError: (error) => {
+          setContributionError(
+            error instanceof Error ? error.message : 'No se pudo reservar el dinero.',
+          );
+        },
+      },
+    );
   }
 
   return (
@@ -131,39 +90,24 @@ export default function GoalsPage() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold text-[#303333]">Objetivos de ahorro</h1>
         <button
-          onClick={openNewModal}
-          aria-disabled={isCreating}
-          className="flex items-center gap-2 rounded-full bg-[#0060ad] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] aria-disabled:opacity-50 transition-colors"
+          onClick={() => setShowNewModal(true)}
+          className="flex items-center gap-2 rounded-full bg-[#0060ad] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#0052a3] transition-colors"
         >
           <Plus size={16} />
-          {isCreating ? 'Creando...' : 'Nuevo objetivo'}
+          Nuevo objetivo
         </button>
       </div>
 
-      {contributionError && (
-        <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-700">
-          {sentence(contributionError)}
-        </div>
-      )}
-
-      {isError ? (
-        <div className="rounded-2xl bg-white px-6 py-8 text-center shadow-card-md">
-          <p role="alert" className="text-sm font-medium text-red-600">
-            No se pudieron cargar los objetivos.
-          </p>
-          <button
-            type="button"
-            onClick={() => void refetch()}
-            disabled={isFetching}
-            className="mt-3 rounded-full bg-[#0060ad] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#0052a3] disabled:opacity-60"
-          >
-            {isFetching ? 'Reintentando…' : 'Reintentar'}
-          </button>
-        </div>
-      ) : !hasGoals ? (
-        <GoalEmptyState onCreateClick={openNewModal} isCreating={isCreating} />
+      {!hasGoals ? (
+        <GoalEmptyState onCreateClick={() => setShowNewModal(true)} />
       ) : (
         <>
+          {contributionError && (
+            <div className="rounded-xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-medium text-orange-700">
+              {sentence(contributionError)}
+            </div>
+          )}
+
           {summary && (
             <GoalSummaryCard
               summary={summary}
@@ -183,9 +127,9 @@ export default function GoalsPage() {
                     key={goal.id}
                     goal={goal}
                     onContribute={handleContribute}
-                    onEdit={openEditModal}
-                    onDelete={openDeleteModal}
-                    isChanging={changing.includes(goal.id)}
+                    onEdit={setEditingGoal}
+                    onDelete={setDeletingGoal}
+                    isContributing={addContribution.isPending}
                   />
                 ))}
               </div>
@@ -208,9 +152,8 @@ export default function GoalsPage() {
                       key={goal.id}
                       goal={goal}
                       onContribute={handleContribute}
-                      onEdit={openEditModal}
-                      onDelete={openDeleteModal}
-                      isChanging={changing.includes(goal.id)}
+                      onEdit={setEditingGoal}
+                      onDelete={setDeletingGoal}
                     />
                   ))}
                 </div>
@@ -220,33 +163,28 @@ export default function GoalsPage() {
         </>
       )}
 
-      {creating && (
+      {showNewModal && (
         <NewGoalModal
           onSubmit={handleCreate}
-          onCancel={() => setCreating(null)}
-          isLoading={isCreating}
-          error={creating.error && sentence(creating.error)}
+          onCancel={() => setShowNewModal(false)}
+          isLoading={createGoal.isPending}
         />
       )}
-      {editing && (
+      {editingGoal && (
         <EditGoalModal
-          key={editing.goal.id}
-          goal={editing.goal}
+          goal={editingGoal}
           onSubmit={handleUpdate}
-          onMarkCompleted={(id) => handleUpdate(id, { status: 'completed' })}
-          onCancel={() => setEditing(null)}
-          isLoading={changing.includes(editing.goal.id)}
-          error={editing.error && sentence(editing.error)}
+          onMarkCompleted={handleMarkCompleted}
+          onCancel={() => setEditingGoal(null)}
+          isLoading={updateGoal.isPending}
         />
       )}
-      {deleting && (
+      {deletingGoal && (
         <DeleteGoalDialog
-          key={deleting.goal.id}
-          goal={deleting.goal}
-          onConfirm={() => handleDelete(deleting.goal.id)}
-          onCancel={() => setDeleting(null)}
-          isLoading={changing.includes(deleting.goal.id)}
-          error={deleting.error && sentence(deleting.error)}
+          goal={deletingGoal}
+          onConfirm={handleDelete}
+          onCancel={() => setDeletingGoal(null)}
+          isLoading={deleteGoal.isPending}
         />
       )}
     </div>
