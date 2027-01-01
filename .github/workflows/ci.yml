@@ -84,9 +84,27 @@ jobs:
         run: python3 -m tools.guardia.probar
 
   backend:
-    name: Backend tests and dependency audit
+    name: Backend tests and dependency audit (${{ matrix.group }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The suite in groups that run at once, each one with its own database. "rest" takes
+    # all of tests/ except the paths of the others, so a new file is always in a group:
+    # whatever is given to another one has to be ignored here. nginx/probar_infra.py
+    # checks that every file is in exactly one. The other steps take seconds.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: statement recovery
+            tests: tests/banking/test_recovery*.py
+          - group: categories and refunds
+            tests: tests/categories/ tests/refunds/
+          - group: rest
+            tests: >-
+              tests/
+              --ignore-glob=tests/banking/test_recovery*.py
+              --ignore=tests/categories/
+              --ignore=tests/refunds/
     services:
       postgres:
         image: postgres:16-alpine
@@ -151,7 +169,7 @@ jobs:
         run: python -m alembic upgrade head
         env:
           DATABASE_URL: ${{ env.WALLO_TEST_POSTGRES_URL }}
-      - run: python -m pytest tests/
+      - run: python -m pytest ${{ matrix.tests }}
 
   backend-image:
     name: Clean production image
