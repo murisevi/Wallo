@@ -153,15 +153,37 @@ async function whatEachVisitAsks(browser, url) {
   await expectSyncs(app, AUTOMATIC, 'opening again');
 
   // An entry of the history that Next did not write: it reloads the page to go back to it.
-  await page.evaluate(() => {
-    History.prototype.pushState.call(history, { other: 1 }, '', '/dashboard?x=1');
-    History.prototype.pushState.call(history, { __NA: true }, '', '/dashboard?x=2');
-    history.back();
-  });
-  await page.waitForFunction(() => performance.getEntriesByType('navigation')[0].type === 'reload' && location.search === '?x=1');
+  const goBackToForeignEntry = async (search) => {
+    await page.evaluate((url) => {
+      History.prototype.pushState.call(history, { other: 1 }, '', url);
+      History.prototype.pushState.call(history, { __NA: true }, '', '/dashboard?later');
+      history.back();
+    }, `/dashboard${search}`);
+    await page.waitForFunction((expected) => performance.getEntriesByType('navigation')[0].type === 'reload' && location.search === expected, search);
+  };
+  await goBackToForeignEntry('?x=1');
   await expectSyncs(app, AUTOMATIC, 'reloaded by Next');
   await page.reload();
   await expectSyncs(app, RELOAD, 'reloading after that');
+
+  // The same with the storage full, which can still be read and deleted.
+  await page.evaluate(() => {
+    for (let size = 2 ** 24; size >= 1; size = Math.floor(size / 2)) {
+      try {
+        for (let n = 0; ; n++) sessionStorage.setItem(`full-${size}-${n}`, 'x'.repeat(size));
+      } catch { /* A smaller one may fit. */ }
+    }
+  });
+  await goBackToForeignEntry('?x=3');
+  await expectSyncs(app, AUTOMATIC, 'reloaded by Next with the storage full');
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await expectSyncs(app, AUTOMATIC, 'reloading without knowing who does it');
+  await page.reload();
+  await expectSyncs(app, RELOAD, 'reloading when there is room again');
+
+  await page.evaluate(() => window.location.assign(window.location.href));
+  await expectSyncs(app, AUTOMATIC, 'the code opens the same address');
 
   // The browser kept the page and brings it back, more than 5 minutes later.
   const comeBack = (minutes) => page.evaluate((ms) => {

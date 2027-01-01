@@ -5,8 +5,12 @@ import { getSessionMark } from '@/lib/auth';
  * banks as a request of the user, so in doubt the answer is no.
  */
 
-/** Left for the page that comes next when it is not the user who reloads this one. */
-const BY_CODE_KEY = 'wallo:reloaded_by_code';
+/**
+ * Kept in the tab while only the user can reload the page, and taken away before the code
+ * does. A full storage can still be read and deleted, but not written: what has to be
+ * noted in it must be that the reload counts, never that it does not.
+ */
+const ONLY_BY_USER_KEY = 'wallo:reloads_are_by_user';
 /** A gesture older than this no longer says that the user is waiting. */
 export const GESTURE_LASTS_MS = 60_000;
 
@@ -31,18 +35,19 @@ function startedAsReload(): boolean {
   );
 }
 
-function takeReloadByCode(): boolean {
+/** Whether the page before this one left it noted. Notes the same for the next one. */
+function takeOnlyByUser(): boolean {
   try {
-    const wasByCode = sessionStorage.getItem(BY_CODE_KEY) !== null;
-    sessionStorage.removeItem(BY_CODE_KEY);
-    return wasByCode;
+    const wasNoted = sessionStorage.getItem(ONLY_BY_USER_KEY) !== null;
+    if (!wasNoted) sessionStorage.setItem(ONLY_BY_USER_KEY, '1');
+    return wasNoted;
   } catch {
-    return true;
+    return false; // Without storage, or without room in it, no reload counts.
   }
 }
 
 /**
- * Look at how this page started, and note if it is going to be reloaded by code. Call it
+ * Look at how this page started, and watch for when the code is going to reload it. Call it
  * once, before the router starts (src/instrumentation-client.ts).
  *
  * The router of Next reloads the page when the user goes back or forward to an entry of the
@@ -51,14 +56,14 @@ function takeReloadByCode(): boolean {
  */
 export function captureReload(): void {
   if (typeof window === 'undefined') return;
-  const wasByCode = takeReloadByCode();
-  reloadedSession = !wasByCode && startedAsReload() ? getSessionMark() : null;
+  const wasByUser = takeOnlyByUser();
+  reloadedSession = wasByUser && startedAsReload() ? getSessionMark() : null;
   window.addEventListener('popstate', ({ state }: PopStateEvent) => {
     if (!state || (state as { __NA?: boolean }).__NA) return;
     try {
-      sessionStorage.setItem(BY_CODE_KEY, '1');
+      sessionStorage.removeItem(ONLY_BY_USER_KEY);
     } catch {
-      // Without storage, no reload counts: see takeReloadByCode.
+      // It cannot be read either: see takeOnlyByUser.
     }
   });
 }
