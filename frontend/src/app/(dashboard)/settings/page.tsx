@@ -60,7 +60,7 @@ const MODAL =
   'sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-black/40';
 
 function AddBankModal({ onClose }: { onClose: () => void }) {
-  const { dialogRef, titleId, close } = useModalDialog();
+  const { dialogRef, titleId } = useModalDialog();
   return (
     <ModalDialog
       dialogRef={dialogRef}
@@ -104,7 +104,7 @@ function DisconnectModal({
   error: string | null;
 }) {
   const { sentence } = useAmountText();
-  const { dialogRef, titleId, close } = useModalDialog();
+  const { dialogRef, titleId } = useModalDialog();
   return (
     <ModalDialog
       dialogRef={dialogRef}

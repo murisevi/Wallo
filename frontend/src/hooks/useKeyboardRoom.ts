@@ -41,28 +41,37 @@ export function useKeyboardRoom(): void {
         if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
       }
     }
-    function handleResize() {
+    function keepFieldInSight() {
       measure();
-      // The sheet is shorter now: what the user is writing has to stay in sight.
+      // The sheet may be shorter now: what the user is writing has to stay in sight.
       const field = document.activeElement;
-      if (field?.closest('dialog.sheet')) field.scrollIntoView({ block: 'nearest' });
+      if (isWriting() && field?.closest('dialog.sheet')) field.scrollIntoView({ block: 'nearest' });
+    }
+    // From one field to the next the focus goes through the page, with the keyboard still up.
+    let settled: ReturnType<typeof setTimeout> | undefined;
+    function handleFocusOut() {
+      clearTimeout(settled);
+      settled = setTimeout(measure);
     }
 
     // The keyboard of the login page may have left it raised before this page existed.
     measure();
-    viewport.addEventListener('resize', handleResize);
+    viewport.addEventListener('resize', keepFieldInSight);
     viewport.addEventListener('scroll', measure);
     window.addEventListener('scroll', measure, { passive: true });
     window.addEventListener('pageshow', measure);
     document.addEventListener('visibilitychange', measure);
-    document.addEventListener('focusout', measure);
+    document.addEventListener('focusin', keepFieldInSight);
+    document.addEventListener('focusout', handleFocusOut);
     return () => {
-      viewport.removeEventListener('resize', handleResize);
+      clearTimeout(settled);
+      viewport.removeEventListener('resize', keepFieldInSight);
       viewport.removeEventListener('scroll', measure);
       window.removeEventListener('scroll', measure);
       window.removeEventListener('pageshow', measure);
       document.removeEventListener('visibilitychange', measure);
-      document.removeEventListener('focusout', measure);
+      document.removeEventListener('focusin', keepFieldInSight);
+      document.removeEventListener('focusout', handleFocusOut);
       for (const name of VARIABLES) style.removeProperty(name);
     };
   }, []);
