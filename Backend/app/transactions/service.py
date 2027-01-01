@@ -42,6 +42,7 @@ from app.transactions.reconciliation import (
     Answer,
     BankMovement,
     Fingerprint,
+    Imports,
     Plan,
     Stored,
     is_by_hand,
@@ -353,74 +354,36 @@ class StorageResult:
 
 async def separate_imports(
     db: AsyncSession, account: BankAccount, incoming: Answer
-) -> tuple[Answer, int, int]:
+) -> tuple[Answer, Imports]:
     """Set aside the statement period once, before either reconciliation pass.
 
-    A reference already represents all its versions. Use its settled day and signed
-    amount. References and descriptions themselves can differ from the statement.
-
-    Returns the rest of the answer, for ``find_stored`` and ``make_plan``, and how many
-    of those set aside have an import and how many do not.
+    Returns the rest of the answer, for ``find_stored`` and ``make_plan``, and the
+    imports, whose ``hold_back`` has to look at the plan before it is written.
     """
     if not incoming.references and not any(fp for _, fp in incoming.loose):
-        return incoming, 0, 0
-
-    rows = await db.execute(
-        select(Transaction.date, Transaction.amount, func.count())
+        return incoming, Imports([])
+    rows = await db.scalars(
+        select(Transaction)
         .where(
             Transaction.account_id == account.id,
             Transaction.user_id == account.user_id,
             Transaction.original_account_id.is_not(None),
         )
-        .group_by(Transaction.date, Transaction.amount)
+        .order_by(Transaction.id)
     )
-    remaining = {(day, amount): count for day, amount, count in rows}
-    if not remaining:
-        return incoming, 0, 0
-
-    first, last = min(remaining)[0], max(remaining)[0]
-    unchanged = conflicts = 0
-
-    def covered(movement: BankMovement | None) -> bool:
-        nonlocal unchanged, conflicts
-        if movement is None or movement.date is None:
-            return False
-        if not first <= movement.date <= last:
-            return False
-        # A cancellation can update a pending row by reference even without an
-        # amount. A loose row without an amount can only count as incomplete.
-        if movement.amount is None:
-            if movement.entry_reference is None:
-                return False
-            conflicts += 1
-            return True
-        key = movement.date, movement.amount
-        if remaining.get(key, 0):
-            remaining[key] -= 1
-            unchanged += 1
-        else:
-            conflicts += 1
-        return True
-
-    outside = Answer({}, [], incoming.invalid)
-    for reference, versions in incoming.references.items():
-        if not covered(versions.insertion):
-            outside.references[reference] = versions
-    for movement, fingerprint in incoming.loose:
-        if not covered(movement):
-            outside.loose.append((movement, fingerprint))
-    return outside, unchanged, conflicts
+    imports = Imports(rows.all())
+    return imports.set_aside(incoming), imports
 
 
-def count_result(plan: Plan, imported: int, conflicts: int) -> StorageResult:
+def count_result(plan: Plan, imports: Imports) -> StorageResult:
     """The counts of a plan, and of what ``separate_imports`` set aside before it."""
     return StorageResult(
         inserted=len(plan.inserts),
         complete=plan.complete,
         updated=len(plan.updates),
-        unchanged=plan.unchanged + imported,
+        unchanged=plan.unchanged + imports.unchanged,
         incomplete=plan.incomplete,
-        conflicts=plan.conflicts + conflicts,
+        conflicts=plan.conflicts + imports.conflicts,
     )
 
 
@@ -453,7 +416,7 @@ async def store_transactions(
     # only this account's changes without aborting the caller's transaction or
     # committing half-processed rows.
     async with db.begin_nested():
-        incoming, imported, conflicts = await separate_imports(db, account, incoming)
+        incoming, imports = await separate_imports(db, account, incoming)
         stored = await find_stored(db, account, incoming)
         plan = make_plan(incoming, stored, downloaded_at)
         if plan.updates:
@@ -465,11 +428,12 @@ async def store_transactions(
             await _lock_rows(db, account, {row.id for row in rows})
             stored = await find_stored(db, account, incoming)
             plan = make_plan(incoming, stored, downloaded_at)
+        imports.hold_back(plan)
 
         new_txns = [new_transaction(account, each) for each in plan.inserts]
         await _write_batch(db, account, plan.updates, new_txns)
 
-    result = count_result(plan, imported, conflicts)
+    result = count_result(plan, imports)
     logger.info(
         "Synced transactions account=%s new=%d updated=%d incomplete=%d conflicts=%d "
         "total=%d",

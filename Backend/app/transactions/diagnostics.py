@@ -256,9 +256,10 @@ async def _simulate(
 ) -> tuple[StorageResult, list[_Row]]:
     """The counts of storing the answer, and the rows that there would be."""
     incoming = prepare(map(read_movement, answer), account.currency)
-    incoming, imported, conflicts = await separate_imports(db, account, incoming)
+    incoming, imports = await separate_imports(db, account, incoming)
     stored = await find_stored(db, account, incoming)
     plan = make_plan(incoming, stored, downloaded_at)
+    imports.hold_back(plan)
     after = {row.id: row for row in rows}
     names = {each.name for each in fields(_Row)}
     for movement, changes in plan.updates:
@@ -267,7 +268,7 @@ async def _simulate(
     for new in plan.inserts:
         row = replace(_read(new_transaction(account, new)), id=uuid.uuid4())
         after[row.id] = row
-    return count_result(plan, imported, conflicts), list(after.values())
+    return count_result(plan, imports), list(after.values())
 
 
 async def diagnose(

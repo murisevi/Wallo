@@ -37,6 +37,7 @@ from tests.banking.recovery_support import (
     IBAN,
     KIOSK,
     MARKET,
+    ORIGINALS,
     PAYMENTS,
     REVOLUT,
     SECOND,
@@ -47,6 +48,7 @@ from tests.banking.recovery_support import (
     make_world,
     numbered,
     shop,
+    stored,
 )
 from tests.banking.support import make_bank
 from tests.banking.test_recovery import Pause, is_waiting
@@ -361,6 +363,45 @@ def compare(world: World, mine: dict[str, Any], other: dict[str, Any]) -> None:
             assert row["account_id"] in (str(FIRST), str(SECOND)), seen
             assert row["category_id"] is None, seen
             assert changed <= OF_THE_CATEGORY
+
+
+LAST: Payment = ("2026-09-28", CLOUD, "-7.77")
+
+
+@pytest.mark.parametrize("kind", ["created", "recovered"])
+async def test_a_payment_that_the_bank_moves_out_of_the_statement_is_not_repeated(
+    committed: Sessions, kind: str
+) -> None:
+    life = Life(await make_world(committed, LAST))
+    world = life.world
+    if kind == "recovered":
+        await world.add(stored(30, FIRST, LAST))
+        world.measured(created=world.m.created - 1, booked=world.m.booked + 1)
+    await world.apply()
+    life.santander.append(sent("ref-30", LAST))
+    await life.sync()
+    before = await visible(life)
+    assert len(before) == len(PAYMENTS) + 1
+
+    life.santander[-1]["booking_date"] = "2026-09-29"
+    for change in (life.sync, life.sync, lambda: life.connect("renewed"), life.sync):
+        await change()
+        assert await visible(life) == before
+    await life.disconnect()
+    await life.connect("linked-again")
+    await life.sync()
+    assert await visible(life) == before
+
+    # Another one of the same price, with its own reference and its own day.
+    life.santander.append(sent("ref-31", ("2026-09-30", MARKET, "-7.77")))
+    await life.sync()
+    assert len(await visible(life)) == len(before) + 1
+
+    # Without the statement it is only once too, and then it has to be looked at.
+    await world.run("undo")
+    await life.sync()
+    assert len(await visible(life)) == len(ORIGINALS) + 2
+    assert (await world.run("preview")).stopped == "review"
 
 
 # ── A sync at the same time ───────────────────────────────────────────────────
