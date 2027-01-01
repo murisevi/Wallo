@@ -83,6 +83,8 @@ services:
       - ./Backend/keys:/app/keys:ro
     environment:
       WALLO_DISABLE_DOTENV: "1"
+      # The day changes when it does for the user, and not one or two hours later.
+      TZ: Europe/Madrid
       DATABASE_URL: postgresql+asyncpg://wallo:${DEV_POSTGRES_PASSWORD:-wallo}@db:5432/wallo
       REDIS_URL: redis://redis:6379/0
       # Only nginx, at its fixed address. Port 8000 is also open without going through it.

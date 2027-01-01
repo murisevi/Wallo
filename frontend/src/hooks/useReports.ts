@@ -29,7 +29,8 @@ export function useExportCSV() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const today = new Date().toISOString().slice(0, 10);
+      // YYYY-MM-DD, in the time zone of the user.
+      const today = new Date().toLocaleDateString('sv-SE');
       a.download = `wallo_transactions_${period}_${today}.csv`;
       document.body.appendChild(a);
       a.click();

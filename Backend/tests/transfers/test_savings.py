@@ -1,13 +1,16 @@
 """Revolut savings: which movements they are, and how much there is each day."""
 
+import time
 import uuid
-from collections.abc import AsyncGenerator
-from datetime import date, timedelta
+from collections.abc import AsyncGenerator, Iterator
+from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import yaml
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -340,6 +343,58 @@ async def test_correct_the_balance_and_take_some_out(
     await correct_savings(db, user_id, revolut.id, "savings_account", Decimal(1911))
     assert await saved(db, user_id) == {"savings_account": Decimal("1911.00")}
     assert len((await db.scalars(select(SavingsBalance))).all()) == 1
+
+
+@pytest.fixture(params=["", ".demo", ".prod"])
+def server_time_zone(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """The time zone that each Compose file gives to the backend, or else UTC."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("The time zone of the process cannot be changed here")
+    file = Path(__file__).resolve().parents[3] / f"docker-compose{request.param}.yml"
+    services = yaml.safe_load(file.read_text(encoding="utf-8"))["services"]
+    with monkeypatch.context() as patched:
+        patched.setenv("TZ", services["backend"]["environment"].get("TZ", "UTC"))
+        time.tzset()
+        yield
+    time.tzset()
+
+
+@pytest.mark.usefixtures("server_time_zone")
+@pytest.mark.parametrize(
+    "midnight", ["2027-01-15T00:00+01:00", "2027-07-15T00:00+02:00"]
+)
+async def test_correct_the_balance_just_after_midnight_in_spain(
+    db: AsyncSession,
+    revolut: BankAccount,
+    monkeypatch: pytest.MonkeyPatch,
+    midnight: str,
+) -> None:
+    """In UTC it is still the day before, for one hour in winter and two in summer."""
+    start = datetime.fromisoformat(midnight)
+
+    def set_clock(hours: float) -> None:
+        now = (start + timedelta(hours=hours)).timestamp()
+        # Where date.today() reads the time.
+        monkeypatch.setattr(time, "time", lambda: now)
+
+    set_clock(0.5)
+    today = start.date()
+    await add(
+        db,
+        savings(revolut, "-600.00", today - timedelta(days=9)),
+        savings(revolut, "-100.00", today),
+    )
+    await correct_savings(
+        db, revolut.user_id, revolut.id, "savings_account", Decimal(700)
+    )
+
+    assert await db.scalar(select(SavingsBalance.as_of)) == today
+    assert await saved(db, revolut.user_id) == {"savings_account": Decimal(700)}
+    # What had already moved that day is not added again when UTC gets there.
+    set_clock(12)
+    assert await saved(db, revolut.user_id) == {"savings_account": Decimal(700)}
 
 
 async def _connect_revolut(
