@@ -20,7 +20,7 @@ from app.banking import service as banking
 from app.banking.client import EnableBankingClient
 from app.banking.exceptions import EnableBankingAPIError
 from app.banking.models import BankAccount, BankConnection
-from app.banking.service import BankingService, as_aware
+from app.banking.service import AccountToAsk, BankingService, as_aware
 from app.banking.sync import Trigger, sync_user
 from app.recurring_charges import service as recurring
 from app.transactions.models import Transaction
@@ -148,7 +148,7 @@ async def test_concurrent_refresh_without_balance_or_references(
             assert account is not None
             # The callback has stored the download but has not committed yet.
             await BankingService(first, bank)._refresh_accounts(
-                user_id, [account], full=True
+                user_id, [AccountToAsk.of(account, None)], full=True
             )
             async with sessions(bind=connection) as second:
                 pid = await second.scalar(text("SELECT pg_backend_pid()"))
@@ -238,7 +238,9 @@ async def test_incomplete_full_history_retries_without_duplicating_valid_movemen
         [valid, old],
     ]
     service = BankingService(db, bank)
-    await service._refresh_accounts(user_id, [account], full=True)
+    await service._refresh_accounts(
+        user_id, [AccountToAsk.of(account, None)], full=True
+    )
     await db.commit()
     assert await stored_references(db) == {"valid"}
     assert (await accounts_by_uid(db))[uid].history_synced_at is None

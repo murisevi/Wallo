@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.banking.client import EnableBankingClient
 from app.banking.models import BankAccount
-from app.banking.service import BankingService
+from app.banking.service import AccountToAsk, BankingService
 from app.refunds.models import Refund
 from app.transactions.models import Transaction
 
@@ -71,7 +71,9 @@ async def sync(
     bank.get_account_balances.return_value = []
     bank.get_all_transactions.return_value = list(answers)
     stored = await db.get_one(BankAccount, account.id)
-    await BankingService(db, bank)._refresh_accounts(account.user_id, [stored])
+    await BankingService(db, bank)._refresh_accounts(
+        account.user_id, [AccountToAsk.of(stored, None)]
+    )
 
 
 async def links(

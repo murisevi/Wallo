@@ -25,10 +25,11 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.banking.client import EnableBankingClient
-from app.banking.models import BankAccount, BankConnection, BankSyncAttempt
+from app.banking.models import BankConnection, BankSyncAttempt
 from app.banking.schemas import SyncError
 from app.banking.service import (
     LIMIT_WINDOW,
+    AccountToAsk,
     BankingService,
     accounts_to_ask,
     as_aware,
@@ -140,7 +141,7 @@ def is_due(
 
 async def _claim(
     db: AsyncSession, user_id: uuid.UUID, trigger: Trigger, requested_at: datetime
-) -> tuple[dict[uuid.UUID, uuid.UUID], list[BankAccount], bool]:
+) -> tuple[dict[uuid.UUID, uuid.UUID], list[AccountToAsk], bool]:
     """Log an attempt for each connection to sync, before sending any request.
 
     Returns the attempt of each connection, the accounts that it is for, and whether

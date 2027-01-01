@@ -144,18 +144,40 @@ class _Download:
     errors: list[Exception] = field(default_factory=list)
 
 
+Consent = tuple[uuid.UUID, str, str | None]
+
+
+@dataclass(frozen=True)
+class AccountToAsk:
+    """An account, and the consent that it is asked for with.
+
+    That is its connection, its uid and the authorization that the user gave. Each
+    renewal has another authorization, also when the bank gives the same session and
+    the same uids again. An answer is only valid while none of them has changed.
+    """
+
+    account: BankAccount
+    consent: Consent
+
+    @classmethod
+    def of(cls, account: BankAccount, authorization_id: str | None) -> AccountToAsk:
+        return cls(
+            account, (account.connection_id, account.external_uid, authorization_id)
+        )
+
+
 async def accounts_to_ask(
     db: AsyncSession,
     user_id: uuid.UUID,
     connection_ids: Collection[uuid.UUID] | None = None,
-) -> list[BankAccount]:
+) -> list[AccountToAsk]:
     """The accounts of the active connections, or only of some of them.
 
     Whoever counts the requests needs them from before letting go of the connections:
     a renewal can add to one of them accounts that have already spent theirs.
     """
     query = (
-        select(BankAccount)
+        select(BankAccount, BankConnection.authorization_id)
         .join(BankConnection, BankAccount.connection_id == BankConnection.id)
         .where(
             BankAccount.user_id == user_id,
@@ -166,7 +188,7 @@ async def accounts_to_ask(
     )
     if connection_ids is not None:
         query = query.where(BankConnection.id.in_(connection_ids))
-    return list(await db.scalars(query))
+    return [AccountToAsk.of(*row) for row in await db.execute(query)]
 
 
 def as_aware(value: datetime) -> datetime:
@@ -1235,7 +1257,7 @@ class BankingService:
             )
             await self._db.commit()
             merchant_profiles.wake()
-        response = [BankAccountResponse.model_validate(a) for a in accounts]
+        response = [BankAccountResponse.model_validate(a.account) for a in accounts]
         if on_committed is not None:
             await on_committed()
 
@@ -1320,10 +1342,12 @@ class BankingService:
         state_id: uuid.UUID,
         connection_id: uuid.UUID,
         session: dict[str, Any],
-    ) -> tuple[uuid.UUID, list[BankAccount], list[uuid.UUID]]:
+    ) -> tuple[uuid.UUID, list[AccountToAsk], list[uuid.UUID]]:
         """Store a new session, if the user has not changed their mind meanwhile.
 
         Returns the active connection, its accounts and the closures that were queued.
+        It does not wait for the downloads that are running: what they bring is from
+        the previous consent, and ``_lock_unchanged`` discards it.
         """
         connections = await _lock_connections(self._db, user_id)
         pending = connections.get(connection_id)
@@ -1394,6 +1418,7 @@ class BankingService:
 
         # Activate the connection — distinct authorization_id vs session_id.
         connection.session_id = session_id
+        connection.authorization_id = pending.authorization_id
         connection.status = "active"
         connection.session_valid_until = _parse_valid_until(session.get("access"))
         await self._db.flush()
@@ -1401,7 +1426,10 @@ class BankingService:
         accounts, closures = await self._adopt_accounts(
             user_id, connection, accounts_data
         )
-        return connection.id, accounts, closures
+        to_ask = [
+            AccountToAsk.of(each, connection.authorization_id) for each in accounts
+        ]
+        return connection.id, to_ask, closures
 
     async def _adopt_accounts(
         self,
@@ -1500,14 +1528,14 @@ class BankingService:
     # ── Balance sync ──────────────────────────────────────────────────────────
 
     async def _lock_unchanged(
-        self, user_id: uuid.UUID, asked_for: dict[uuid.UUID, tuple[uuid.UUID, str]]
+        self, user_id: uuid.UUID, asked_for: dict[uuid.UUID, Consent]
     ) -> set[uuid.UUID]:
         """Lock the accounts to write what was downloaded, and say which still apply.
 
-        ``asked_for`` has the connection and the uid of each account when the download
-        started. Meanwhile the user may have disconnected the bank, or renewed the
-        consent, which keeps the account but changes both: what was downloaded with the
-        previous ones must be discarded (T3.5).
+        ``asked_for`` has the consent of each account when it was decided to ask for it.
+        Meanwhile the user may have disconnected the bank, or renewed the consent, which
+        keeps the account: what was downloaded with the previous one must be discarded,
+        whether it is data or a failure (T3.5).
         """
         connections = await _lock_connections(self._db, user_id)
         if not asked_for:
@@ -1528,7 +1556,7 @@ class BankingService:
                 connection is not None
                 and connection.status == "active"
                 and asked_for[account.id]
-                == (account.connection_id, account.external_uid)
+                == AccountToAsk.of(account, connection.authorization_id).consent
             ):
                 unchanged.add(account.id)
         for account_id in asked_for.keys() - unchanged:
@@ -1545,8 +1573,9 @@ class BankingService:
         Kept for backwards compatibility — prefer ``sync_all`` which also
         refreshes transactions.
         """
-        accounts = await accounts_to_ask(self._db, user_id)
-        asked_for = {a.id: (a.connection_id, a.external_uid) for a in accounts}
+        to_ask = await accounts_to_ask(self._db, user_id)
+        accounts = [each.account for each in to_ask]
+        asked_for = {each.account.id: each.consent for each in to_ask}
         await self._db.commit()
 
         downloaded: list[tuple[BankAccount, list[dict[str, Any]]]] = []
@@ -1580,7 +1609,7 @@ class BankingService:
         user_id: uuid.UUID,
         psu_ip: str | None = None,
         psu_user_agent: str | None = None,
-        accounts: Sequence[BankAccount] | None = None,
+        accounts: Sequence[AccountToAsk] | None = None,
     ) -> dict[uuid.UUID, SyncError | None]:
         """Refresh balances AND transactions for all active accounts.
 
@@ -1608,7 +1637,7 @@ class BankingService:
     async def _refresh_accounts(
         self,
         user_id: uuid.UUID,
-        accounts: Sequence[BankAccount],
+        to_ask: Sequence[AccountToAsk],
         *,
         full: bool = False,
         psu_ip: str | None = None,
@@ -1627,7 +1656,8 @@ class BankingService:
         from app.transactions.service import store_transactions
         from app.transfers.service import match_transfers
 
-        asked_for = {a.id: (a.connection_id, a.external_uid) for a in accounts}
+        accounts = [each.account for each in to_ask]
+        asked_for = {each.account.id: each.consent for each in to_ask}
         await self._db.commit()
         limit = asyncio.Semaphore(MAX_PARALLEL_DOWNLOADS)
 
@@ -1740,33 +1770,27 @@ class BankingService:
             if account.id not in unchanged:
                 continue
             found.setdefault(account.connection_id, []).extend(data.errors)
-        # The user may have renewed the consent meanwhile. If the connection is the same
-        # and not all of its accounts are in this answer, it is not up to date.
-        missing = (
-            await self._db.execute(
-                select(BankAccount.connection_id, BankAccount.id).where(
+        # Its connection may have another account that the bank did not give when the
+        # consent was renewed. Without it, this answer does not say that all is well.
+        incomplete = set(
+            await self._db.scalars(
+                select(BankAccount.connection_id).where(
                     BankAccount.connection_id.in_(list(found)),
                     BankAccount.id.not_in(list(unchanged)),
                 )
             )
-        ).all()
-        incomplete = {connection_id for connection_id, _ in missing}
-        renewed = {connection_id for connection_id, id_ in missing if id_ in asked_for}
+        )
         errors = {
             id_: _worst_error(list_)
             for id_, list_ in found.items()
             if list_ or id_ not in incomplete
         }
-        ended = [
-            id_
-            for id_, error in errors.items()
-            if error == "session_expired" and id_ not in renewed
-        ]
+        ended = [id_ for id_, error in errors.items() if error == "session_expired"]
         if ended:
+            # Still locked since ``_lock_unchanged``: it is the consent that failed.
             await self._db.execute(
                 update(BankConnection)
-                # The user may have disconnected or renewed it meanwhile.
-                .where(BankConnection.id.in_(ended), BankConnection.status == "active")
+                .where(BankConnection.id.in_(ended))
                 .values(status="expired")
             )
         await self._db.flush()

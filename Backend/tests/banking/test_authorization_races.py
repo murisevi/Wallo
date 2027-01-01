@@ -566,8 +566,7 @@ async def test_a_late_answer_does_not_hide_that_the_bank_asked_for_a_break(
     (bank,) = (await scene.banks()).values()
     assert (bank.id, bank.status) == (connection_id, "active")
     assert bank.sync_error == "rate_limited"
-    # With the same uid, what arrived late was stored. But it was asked for before.
-    assert (bank.last_success_at is not None) == (uids == ("old",))
+    assert bank.last_success_at is None
     asked = scene.bank.get_account_balances.await_count
     for minutes, due in ((16, False), (5 * 60 + 59, False), (6 * 60 + 1, True)):
         now = _now() + timedelta(minutes=minutes)
@@ -576,8 +575,9 @@ async def test_a_late_answer_does_not_hide_that_the_bank_asked_for_a_break(
     assert scene.bank.get_account_balances.await_count == asked + len(uids)
 
 
+@pytest.mark.parametrize("uid", ["new", "old"])
 async def test_a_late_rejection_does_not_end_the_renewed_consent(
-    committed: Sessions,
+    committed: Sessions, uid: str
 ) -> None:
     async with committed() as db:
         user_id = await add_user(db)
@@ -585,11 +585,46 @@ async def test_a_late_rejection_does_not_end_the_renewed_consent(
     scene = LateAnswer(committed, user_id)
     scene.late = {"two": EnableBankingSessionError("EXPIRED_SESSION")}
 
-    await scene.arrives_after(lambda: scene.renew("known", "new", "two"))
+    await scene.arrives_after(lambda: scene.renew("known", uid, "two"))
 
     (bank,) = (await scene.banks()).values()
     assert (bank.status, bank.sync_error) == ("active", None)
     assert bank.last_success_at is not None
+
+
+def _answer(amount: str) -> list[dict[str, Any]]:
+    return [{"balance_type": "ITAV", "amount": Decimal(amount), "currency": "EUR"}]
+
+
+async def test_the_second_of_two_renewals_stays(committed: Sessions) -> None:
+    """The first one is still downloading, with the same session and uid."""
+    async with committed() as db:
+        user_id = await add_user(db)
+        await add_connection(db, user_id, "same", session_id="known")
+    bank = make_bank()
+    bank.create_session.return_value = bank_session(
+        "known", "same", same_accounts_as="BBVA"
+    )
+    states = [await _start(committed, bank, user_id) for _ in range(2)]
+    calls = 0
+
+    async def balances(*_: Any, **__: Any) -> list[dict[str, Any]]:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return _answer("200.00")
+        await _come_back(committed, bank, user_id, states[1])
+        raise EnableBankingSessionError("EXPIRED_SESSION")
+
+    bank.get_account_balances.side_effect = balances
+    await _come_back(committed, bank, user_id, states[0])
+
+    async with committed() as db:
+        account = (await db.scalars(select(BankAccount))).one()
+        (connection,) = await BankingService(db).get_connections(user_id)
+    assert account.balance_amount == Decimal("200.00")
+    assert (connection.status, connection.sync_error) == ("active", None)
+    assert connection.last_success_at is not None
 
 
 async def test_the_accounts_that_stay_are_up_to_date(committed: Sessions) -> None:
