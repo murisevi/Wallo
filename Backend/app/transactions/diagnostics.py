@@ -14,7 +14,7 @@ import uuid
 from collections import Counter, defaultdict
 from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, fields, replace
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -35,7 +35,13 @@ from app.transactions.reconciliation import (
     stored_indicator,
     stored_status,
 )
-from app.transactions.service import find_stored, new_transaction
+from app.transactions.service import (
+    StorageResult,
+    count_result,
+    find_stored,
+    new_transaction,
+    separate_imports,
+)
 
 # When the confirmation of a pending movement could be dated. Before it too: without any
 # date, earlier versions of Wallo used the one of the download.
@@ -247,9 +253,10 @@ async def _simulate(
     rows: Collection[_Row],
     answer: Sequence[Mapping[str, Any]],
     downloaded_at: datetime | None,
-) -> tuple[dict[str, Any], list[_Row]]:
+) -> tuple[StorageResult, list[_Row]]:
     """The counts of storing the answer, and the rows that there would be."""
     incoming = prepare(map(read_movement, answer), account.currency)
+    incoming, imported, conflicts = await separate_imports(db, account, incoming)
     stored = await find_stored(db, account, incoming)
     plan = make_plan(incoming, stored, downloaded_at)
     after = {row.id: row for row in rows}
@@ -260,15 +267,7 @@ async def _simulate(
     for new in plan.inserts:
         row = replace(_read(new_transaction(account, new)), id=uuid.uuid4())
         after[row.id] = row
-    counts = {
-        "inserted": len(plan.inserts),
-        "updated": len(plan.updates),
-        "unchanged": plan.unchanged,
-        "incomplete": plan.incomplete,
-        "conflicts": plan.conflicts,
-        "complete": plan.complete,
-    }
-    return counts, list(after.values())
+    return count_result(plan, imported, conflicts), list(after.values())
 
 
 async def diagnose(
@@ -319,7 +318,7 @@ async def diagnose(
     [account] = accounts
     counts, after = await _simulate(db, account, rows, answer, downloaded_at)
     later = _summarise(after, is_connected, date_from, date_to)
-    return Diagnosis(buckets, Simulation(**counts, buckets=later))
+    return Diagnosis(buckets, Simulation(**asdict(counts), buckets=later))
 
 
 @asynccontextmanager

@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -27,9 +28,18 @@ from app.transactions.diagnostics import (
     read_only,
 )
 from app.transactions.models import Transaction
+from app.transactions.service import StorageResult
 from scripts import diagnose_reconciliation as script
 from tests.dashboard.test_dashboard_queries import record_queries
-from tests.transactions.support import World, answer, booked, everything, pending
+from tests.transactions.support import (
+    BOOKED_DAY,
+    World,
+    answer,
+    booked,
+    everything,
+    pending,
+)
+from tests.transfers.factories import movement
 
 
 async def ask(world: World, **options: Any) -> Diagnosis:
@@ -252,6 +262,29 @@ async def test_the_simulation_is_what_storing_it_does(world: World) -> None:
     assert (result.inserted, result.updated, result.conflicts) == (4, 4, 2)
     assert (await ask(world, account_id=world.main.id)).buckets == simulation.buckets
     assert simulation.buckets != before.buckets
+
+
+async def test_the_simulation_sets_the_imports_aside(world: World) -> None:
+    async with world.sessions() as db:
+        row = movement(world.main, "-18.00", date.fromisoformat(BOOKED_DAY))
+        row.original_account_id = world.second.id
+        db.add(row)
+        await db.commit()
+    lot = [
+        booked("resent"),  # The imported payment, with another reference
+        booked("one too many"),
+        booked("later", day="2026-04-05"),
+    ]
+
+    simulation = (await ask(world, account_id=world.main.id, answer=lot)).simulation
+
+    assert simulation is not None
+    result = await world.store(lot)
+    assert result == StorageResult(1, complete=True, unchanged=1, conflicts=1)
+    assert {name: getattr(simulation, name) for name in asdict(result)} == asdict(
+        result
+    )
+    assert (await ask(world, account_id=world.main.id)).buckets == simulation.buckets
 
 
 @pytest.mark.parametrize("by_hand", [0, 1])

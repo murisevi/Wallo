@@ -42,6 +42,7 @@ from app.transactions.reconciliation import (
     Answer,
     BankMovement,
     Fingerprint,
+    Plan,
     Stored,
     is_by_hand,
     make_plan,
@@ -350,13 +351,16 @@ class StorageResult:
     conflicts: int = 0
 
 
-async def _separate_imports(
+async def separate_imports(
     db: AsyncSession, account: BankAccount, incoming: Answer
 ) -> tuple[Answer, int, int]:
     """Set aside the statement period once, before either reconciliation pass.
 
     A reference already represents all its versions. Use its settled day and signed
     amount. References and descriptions themselves can differ from the statement.
+
+    Returns the rest of the answer, for ``find_stored`` and ``make_plan``, and how many
+    of those set aside have an import and how many do not.
     """
     if not incoming.references and not any(fp for _, fp in incoming.loose):
         return incoming, 0, 0
@@ -408,6 +412,18 @@ async def _separate_imports(
     return outside, unchanged, conflicts
 
 
+def count_result(plan: Plan, imported: int, conflicts: int) -> StorageResult:
+    """The counts of a plan, and of what ``separate_imports`` set aside before it."""
+    return StorageResult(
+        inserted=len(plan.inserts),
+        complete=plan.complete,
+        updated=len(plan.updates),
+        unchanged=plan.unchanged + imported,
+        incomplete=plan.incomplete,
+        conflicts=plan.conflicts + conflicts,
+    )
+
+
 async def store_transactions(
     db: AsyncSession,
     account: BankAccount,
@@ -437,7 +453,7 @@ async def store_transactions(
     # only this account's changes without aborting the caller's transaction or
     # committing half-processed rows.
     async with db.begin_nested():
-        incoming, imported, conflicts = await _separate_imports(db, account, incoming)
+        incoming, imported, conflicts = await separate_imports(db, account, incoming)
         stored = await find_stored(db, account, incoming)
         plan = make_plan(incoming, stored, downloaded_at)
         if plan.updates:
@@ -453,14 +469,7 @@ async def store_transactions(
         new_txns = [new_transaction(account, each) for each in plan.inserts]
         await _write_batch(db, account, plan.updates, new_txns)
 
-    result = StorageResult(
-        inserted=len(new_txns),
-        complete=plan.complete,
-        updated=len(plan.updates),
-        unchanged=plan.unchanged + imported,
-        incomplete=plan.incomplete,
-        conflicts=plan.conflicts + conflicts,
-    )
+    result = count_result(plan, imported, conflicts)
     logger.info(
         "Synced transactions account=%s new=%d updated=%d incomplete=%d conflicts=%d "
         "total=%d",
