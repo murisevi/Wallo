@@ -100,6 +100,31 @@ async def test_pending_and_booked_use_only_the_final_day_and_price(
     assert everything(await world.rows()) == before
 
 
+async def test_a_bare_cancellation_takes_the_day_of_its_pending_version(
+    world: World,
+) -> None:
+    await add_import(world)
+    before = everything(await world.rows())
+    bare = answer(status="CNCL", day=None, amount=None, indicator=None)
+    # Same day and amount as the import, which it uses, and another amount.
+    for amount, counted in (("18.00", "unchanged"), ("5.00", "conflicts")):
+        lot = [pending(day=BOOKED_DAY, amount=amount), bare]
+        assert await world.store(lot) == StorageResult(0, complete=True, **{counted: 1})
+    assert everything(await world.rows()) == before
+
+
+async def test_an_unidentified_movement_without_amount_is_incomplete(
+    world: World,
+) -> None:
+    await add_import(world)
+    before = everything(await world.rows())
+    lot = [booked("first"), booked(None, amount=None)]
+    assert await world.store(lot) == StorageResult(
+        0, complete=False, unchanged=1, incomplete=1
+    )
+    assert everything(await world.rows()) == before
+
+
 @pytest.mark.parametrize("with_imports", [False, True])
 async def test_imports_do_not_challenge_a_corrected_pending_row(
     world: World, with_imports: bool
