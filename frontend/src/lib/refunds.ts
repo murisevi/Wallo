@@ -42,8 +42,8 @@ export function usesCategory(transaction: Transaction): boolean {
 /** Takes the place of the category in the lists, e.g. "Devolución: Ropa". */
 export function refundLabel({ kind, category, is_unassigned, is_bonus }: Refund): string {
   if (kind === 'returned') return 'Devuelto';
-  if (is_unassigned) return 'Devolución sin asignar';
   const prefix = is_bonus ? 'Bonificación' : 'Devolución';
+  if (is_unassigned) return `${prefix} sin asignar`;
   return `${prefix}: ${category ? categoryLabel(category) : NO_CATEGORY_LABEL}`;
 }
 

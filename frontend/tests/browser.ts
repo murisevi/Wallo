@@ -4,6 +4,8 @@
  * sessionStorage and address.
  */
 
+import { act } from 'react';
+
 const values = new Map<string, string>();
 
 export interface Tab {
@@ -145,3 +147,16 @@ export function installBrowser(): Tab {
 
 /** Let the pending promise callbacks run. */
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** Wait, rendering with React, until `check` stops throwing. */
+export async function waitFor(check: () => void): Promise<void> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1)));
+    try {
+      return check();
+    } catch (err) {
+      if (Date.now() > deadline) throw err;
+    }
+  }
+}

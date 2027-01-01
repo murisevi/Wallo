@@ -99,6 +99,10 @@ it('says of which category it is', () => {
     refundLabel(refund({ category: null, is_unassigned: true })),
     'Devolución sin asignar',
   );
+  assert.equal(
+    refundLabel(refund({ category: null, is_unassigned: true, is_bonus: true })),
+    'Bonificación sin asignar',
+  );
   assert.equal(refundLabel(refund({ kind: 'returned', category: null })), 'Devuelto');
 });
 
