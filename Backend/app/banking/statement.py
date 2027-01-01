@@ -548,11 +548,17 @@ def match_statement(
         [m for m in ordered if m.account_id in baseline.hidden_account_ids]
     )
     recover, create, copies = _pair_groups(old, candidates, visible=False)
-    hidden.extend(copies)
     # A movement whose row has the same text is explained, and so is its copy from
     # another connection: a free row is then another payment. Only these are not.
-    unexplained = [h.movement for h in copies]
-    unexplained += [p.movement for p in recover if p.different_text]
+    unclear = [h.movement for h in copies]
+    unclear += [p.movement for p in recover if p.different_text]
+    # Their copies can separate the words in another way. Compare them all, because
+    # which one is kept says nothing about the payment.
+    unexplained = [
+        *unclear,
+        *(h.movement for h in hidden if h.kept is not None and h.kept in unclear),
+    ]
+    hidden.extend(copies)
     doubts = [
         Doubt((row.number,), near)
         for row in create

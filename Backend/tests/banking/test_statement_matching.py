@@ -303,6 +303,41 @@ def test_free_row_near_an_explained_movement_is_another_payment(stored, free, st
     assert result.hidden == (Hidden(twin, "connection_copy", m),)
 
 
+@pytest.mark.parametrize("ids", [(11, 12), (12, 11)])
+@pytest.mark.parametrize("status", ["BOOK", "PDNG"])
+def test_free_row_is_compared_with_the_copy_of_each_connection(status, ids):
+    """Only one of them separates the words, and the identifiers choose which stays."""
+    spaced, joined = (
+        payment(
+            number,
+            account_id=account,
+            description=text,
+            status=status,
+            entry_reference="R",
+        )
+        for number, account, text in zip(
+            ids, (FIRST, SECOND), ("Cafe Azul", "CafeAzul"), strict=True
+        )
+    )
+    near = row(2, "Cafe Verde", "-8")
+    if status == "PDNG":
+        # Both are copies of a booked payment that has its row.
+        rows, movements = (
+            [row(1, "Cafe Azul"), near],
+            [payment(1, description="Cafe Azul")],
+        )
+    else:
+        # The booked payment takes the only row, which has another text.
+        rows, movements = [row(1, "Libreria"), near], []
+    movements += [spaced, joined]
+    with pytest.raises(DoubtError, match="fila libre") as error:
+        match(rows, movements, booked=1, created=1)
+    assert error.value.doubts == (Doubt((2,), (spaced,)),)
+    # Without anything like them, the other payment is created.
+    other = [rows[0], row(2, "Zapatos", "-8")]
+    assert match(other, movements, booked=1, created=1).create == (other[1],)
+
+
 def test_doubts_name_every_row_only_in_the_private_details():
     m = payment()
     rows = [
