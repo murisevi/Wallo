@@ -1025,12 +1025,17 @@ async def test_if_it_takes_too_long_it_gives_up(
 # ── Command ───────────────────────────────────────────────────────────────────
 
 
+CODE = f"--codigo={'a' * 64}"
+
+
 def test_options() -> None:
     given = arguments(MEASURED_EXAMPLE)
     options = recovery.parse_options("preview", given)
     assert recovery.read_measurement(options) == MEASURED_EXAMPLE
-    code = f"--codigo={'a' * 64}"
+    code = CODE
     assert recovery.parse_options("apply", [*given, code]).codigo == "a" * 64
+    decision = recovery.parse_options("decide", [*given, code, "--altas=1,12"])
+    assert (decision.altas, decision.copias) == ((1, 12), ())
 
 
 @pytest.mark.parametrize(
@@ -1043,6 +1048,14 @@ def test_options() -> None:
         ("preview", 0, ["--cierre=1.264x"]),
         ("preview", 0, ["--cod=" + "a" * 64]),
         ("preview", 0, ["--help"]),
+        ("undo", 0, ["--revisados=9"]),
+        ("preview", 0, ["--altas=1"]),
+        ("apply", 0, [CODE, "--copias=1"]),
+        ("apply", 0, [CODE, "--revisados=3", "--revisados=0"]),
+        ("apply", 0, [f"--codigo={'0' * 64}", CODE]),
+        ("decide", 0, ["--altas=1"]),
+        ("decide", 0, [CODE, "--revisados=1"]),
+        ("decide", 0, [CODE, "--altas=1,x"]),
     ],
 )
 def test_a_wrong_option_is_never_repeated(
@@ -1102,8 +1115,11 @@ async def test_the_script_knows_every_reason_and_state(world: World) -> None:
     def codes(error: type[StatementError]) -> set[str]:
         return {error.code}.union(*map(codes, error.__subclasses__()))
 
-    assert codes(StatementError) | {"unchanged", "running", *recovery._NOTICES} == known
+    states = {"unchanged", "running", "decided", *recovery._NOTICES}
+    assert codes(StatementError) | states == known
     answer = json.loads((await world.run("preview")).as_json())
     assert answer.keys() == {"html", "counts", "code"}
-    allowed = re.search(r"allowed = \{(.*?)\}", script)
-    assert allowed and answer["counts"].keys() == set(re.findall(r"\w+", allowed[1]))
+    allowed = re.search(r"allowed = \{(.*?)\}", script, re.S)
+    await world.run("apply", code=answer["code"])
+    counts = answer["counts"] | (await world.run("doubts")).counts
+    assert allowed and counts.keys() == set(re.findall(r"\w+", allowed[1]))

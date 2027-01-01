@@ -190,6 +190,8 @@ cp statement.xls statement.fods
             ("apply", [code, "--revisados=2"]),
             ("undo", []),
             ("status", []),
+            ("doubts", []),
+            ("decide", [code, "--altas=1,12", "--copias=3"]),
         ):
             self.program(
                 "docker",
@@ -217,6 +219,27 @@ echo '{"counts":{},"html":""}'
     def test_nothing_else_is_accepted_in_the_command_line(self):
         for option in ("--cierre=15.80", "--revisados", "--codigo=a", "x"):
             self.check_exit(self.start(options=(option,)))
+            self.assertFalse((self.root / "profile").exists())
+
+    def test_an_option_of_another_action_or_twice_never_reaches_backend(self):
+        code, reviewed = "--codigo=" + "a" * 64, "--revisados=1"
+        for action, *options in (
+            ("undo", reviewed),
+            ("undo", code),
+            ("status", code),
+            ("doubts", code),
+            ("preview", code),
+            ("preview", "--altas=1"),
+            ("apply", code, "--copias=1"),
+            ("apply", code, reviewed, "--revisados=0"),
+            ("apply", code, code),
+            ("decide", code, reviewed),
+            ("decide", code, "--altas=1", "--altas=2"),
+            ("decide", code, "--altas="),
+            ("decide", code, "--altas=1,"),
+        ):
+            output = self.check_exit(self.start(action=action, options=options))
+            self.assertIn("No se pudo", output)
             self.assertFalse((self.root / "profile").exists())
 
     def test_no_overwrite(self):
@@ -286,7 +309,7 @@ echo '{"counts":{},"html":""}'
             """echo '{"counts":{"secreto":1},"html":"hidden"}'""",
             """echo '{"counts":{},"html":"hidden","code":"ABC"}'""",
         )
-        for action in ("apply", "undo"):
+        for action in ("apply", "undo", "decide"):
             for body in bodies:
                 self.program("docker", "cat >/dev/null\n" + body)
                 output = self.check_exit(self.start(action=action), 4)

@@ -1,17 +1,25 @@
 #!/bin/bash
-# santander.sh CONTAINER XLS DATA NEW_HTML {preview|apply|undo|status} [--codigo=C] [--revisados=N]
+# santander.sh CONTAINER XLS DATA NEW_HTML ACTION [OPTION...]
+# ACTION and its options, each one only once:
+#   preview [--revisados=N]             what would be done, and its code
+#   apply --codigo=C [--revisados=N]    does exactly that
+#   undo                                takes it back
+#   status                              whether it is applied, and how many doubts
+#   doubts                              later payments that were not added, and a code
+#   decide --codigo=C [--altas=1,3] [--copias=2]
+#                                       which ones are added and which ones are copies
 # DATA is the private file of the measurement: the SHA256 of the XLS in the first line
 # and then one recovery option per line. It has the closing balance, so none of it may
 # be in a command line or in the environment: Docker keeps the ones of docker exec in
 # its events. recovery gets it on stdin, as a JSON list in the first line. After it, the
 # five UTF-8 CSV columns. Its only stdout is one JSON object with html, counts, state
-# and (for an approved preview) code. Never echo logs.
+# and (for an approved list) code. Never echo logs.
 # If it stops on purpose, after rolling back, it still exits with 0 and adds one
 # of the STOPPED codes: the private html then says which rows and why.
-# apply and undo must only answer once they have committed or rolled back.
+# apply, undo and decide must only answer once they have committed or rolled back.
 # status changes nothing: it says whether the statement is applied, as after a 4.
 # Exit codes: 0 done, 1 failed or 130 interrupted with nothing saved, 3 stopped
-# with nothing saved, 4 when apply or undo had started and nobody knows whether
+# with nothing saved, 4 when one of those three had started and nobody knows whether
 # it was saved, and 5 when they finished but the html could not be written.
 set -eu
 umask 077
@@ -51,15 +59,27 @@ STOPPED = {
     "linked": "Un movimiento oculto ya está en un pago recurrente o en un traspaso.",
     "checks": "El resultado no supera una comprobación.",
     "code": "La lista ya no es la que se aprobó. Repite la vista previa.",
+    "choice": "Algún número no es de la lista, se repite o no se puede añadir.",
     "busy": "Wallo está ocupado con otra operación. Espera un minuto.",
 }
 STATES = {
     "absent": "El extracto no está aplicado.",
     "applied": "El extracto está aplicado.",
     "undone": "El extracto está deshecho.",
+    "decided": "La decisión está guardada.",
     "unchanged": "Ya estaba así. No se ha cambiado nada.",
     "running": "Hay una operación en curso. Espera un minuto y vuelve a consultarlo.",
 }
+
+
+NUMBERS = "[0-9]{1,4}(?:,[0-9]{1,4})*"
+# What can be seen in the command line: nothing of it says anything of the bank.
+OPTIONS = {"--codigo": "[0-9a-f]{64}", "--revisados": "[0-9]{1,4}",
+           "--altas": NUMBERS, "--copias": NUMBERS}
+ACTIONS = {"preview": {"--revisados"}, "apply": {"--codigo", "--revisados"},
+           "undo": set(), "status": set(), "doubts": set(),
+           "decide": {"--codigo", "--altas", "--copias"}}
+WRITERS = ("apply", "undo", "decide")
 
 
 class Interrupted(BaseException):
@@ -283,7 +303,8 @@ def check(report):
     counts = report["counts"]
     code = report.get("code")
     stopped = report.get("stopped")
-    allowed = {"originals", "booked", "pending", "created", "hidden", "later", "review", "shops"}
+    allowed = {"originals", "booked", "pending", "created", "hidden", "later", "review", "shops",
+               "doubts", "copies"}
     if not all(k in allowed and type(n) is int and n >= 0
                for k, n in counts.items()):
         raise ValueError
@@ -297,6 +318,14 @@ def check(report):
     return report["html"].encode("utf-8"), counts, code, stopped, state
 
 
+def are_right(action, options):
+    """Each one at most once, and only those of the action: the last would win."""
+    given = [option.partition("=") for option in options]
+    names = [name for name, *_ in given]
+    return (len(set(names)) == len(names) and set(names) <= ACTIONS[action]
+            and all(re.fullmatch(OPTIONS[name], data) for name, _, data in given))
+
+
 may_have_saved = False
 # Asking changes nothing, but what was asked about may have: never say that it did not.
 NOTHING = "" if sys.argv[5:6] == ["status"] else " No se ha guardado nada."
@@ -307,13 +336,12 @@ def main():
     container, source, measured, output, action, *options = sys.argv[1:]
     destination = Path(output)
     digest, *measured = Path(measured).read_text(encoding="utf-8").splitlines()
-    if (action not in ("preview", "apply", "undo", "status")
+    if (action not in ACTIONS
             or not re.fullmatch("[0-9a-f]{64}", digest)
             or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_.-]*", container)
             or any("--sha256".startswith(arg.split("=")[0]) for arg in measured)
             # Nothing else: whatever is here can be seen by every user of the server.
-            or not all(re.fullmatch("--codigo=[0-9a-f]{64}|--revisados=[0-9]{1,4}", arg)
-                       for arg in options)
+            or not are_right(action, options)
             or os.path.lexists(destination)):
         raise ValueError
     header = json.dumps([f"--sha256={digest}", *measured, *options]).encode() + b"\n"
@@ -321,7 +349,7 @@ def main():
     with reserve(destination) as private:
         # Killing docker exec does not stop what already runs in the container.
         # Before launching it: a signal can arrive as soon as it runs.
-        may_have_saved = action in ("apply", "undo")
+        may_have_saved = action in WRITERS
         try:
             response = run(["docker", "exec", "-i", container, "python", "-m",
                             "app.banking.recovery", action],

@@ -42,6 +42,8 @@ class Transaction(Base):
         nullable=False,
     )
     # An import keeps its source account for undo. Only recovered rows had a status.
+    # A hidden row whose origin is a visible account waits there for somebody to decide
+    # whether it is an import: see is_held in app.transactions.service.
     original_account_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("bank_accounts.id")
     )

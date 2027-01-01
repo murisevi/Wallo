@@ -738,6 +738,26 @@ def _has_part_of_the_text_of(row: Transaction, new: BankMovement) -> bool:
     return bool(a and b) and (a in b or b in a)
 
 
+def _is_a_version_of(row: Transaction, new: BankMovement) -> bool:
+    """Its reference says so, unless it is already final and had another price."""
+    return (
+        _has_reference_of(row, new)
+        and not _changes_what_is_fixed(row, new)
+        and (new.amount in (None, row.amount) or stored_status(row) not in FINAL)
+    )
+
+
+def _is_a_copy_of(row: Transaction, new: BankMovement) -> bool:
+    """Without a reference in common, only if nothing else is different."""
+    return (
+        not (row.entry_reference and new.entry_reference)
+        and (new.date, new.amount) == (row.date, row.amount)
+        and _same_text(new.description) == _same_text(row.description)
+        and not _changes_what_is_fixed(row, new)
+        and (stored_status(row) in CANCELLED) == (new.status in CANCELLED)
+    )
+
+
 class Imports:
     """The rows that a statement brought into the account, next to an answer.
 
@@ -745,34 +765,55 @@ class Imports:
     or reference. Nothing tells that one from another equal payment, so Wallo does not
     try: within the days of the statement, and next to them, it adds nothing by itself.
     The bank almost never sends such old days again, so this costs little.
+
+    What is not added is kept apart, in ``held``, until somebody decides whether it is
+    another payment: see app.banking.recovery. Meanwhile the history is not complete.
     """
 
-    def __init__(self, rows: Collection[Transaction]) -> None:
+    def __init__(
+        self,
+        rows: Collection[Transaction],
+        held: Collection[Transaction] = (),
+        added: Collection[Transaction] = (),
+    ) -> None:
+        """``added`` are the confirmed payments of those days that are not imports."""
         self._rows = rows
+        self._held = held
+        self._added = added
+        self._doubts: list[BankMovement] = []
         self.unchanged = 0
+        self.incomplete = 0
         self.conflicts = 0
+        # What to keep apart, and the rows kept before with the columns that change.
+        self.to_hold: list[BankMovement] = []
+        self.updates: list[tuple[Transaction, dict[str, Any]]] = []
         # Whether nothing that was charged is left out.
         self.complete = True
 
-    def _doubt(self, new: BankMovement) -> None:
-        self.conflicts += 1
-        if new.status not in CANCELLED:
-            self.complete = False
+    @property
+    def origin_id(self) -> UUID | None:
+        """A hidden account of the same bank: the one of the last import."""
+        if not self._rows:
+            return next((row.account_id for row in self._held), None)
+        return max(self._rows, key=lambda row: (row.date, row.id)).original_account_id
 
     def set_aside(self, answer: Answer) -> Answer:
         """Take out of the answer what is of the period of the statement.
 
         A reference already represents all its versions. Each payment uses an import of
         its settled day and signed amount, if its reference or its text say that it is
-        that one. Any other is a conflict.
+        that one. Any other is a doubt.
         """
-        if not self._rows:
+        if not self._rows and not self._held:
             return answer
         outside = Answer({}, [], answer.invalid)
         inside: list[BankMovement] = []
+        waiting = {row.entry_reference for row in self._held}
         for reference, versions in answer.references.items():
             if self._is_covered(versions.insertion):
                 inside.append(versions.insertion)
+            elif reference in waiting and versions.insertion:
+                self._doubts.append(versions.insertion)
             else:
                 outside.references[reference] = versions
         for movement, fingerprint in answer.loose:
@@ -782,7 +823,7 @@ class Imports:
                 outside.loose.append((movement, fingerprint))
 
         by_day: dict[tuple[date, Decimal], list[Transaction]] = defaultdict(list)
-        for row in self._rows:
+        for row in (*self._rows, *self._added):
             by_day[row.date, row.amount].append(row)
         for is_its_own in (_has_reference_of, _has_text_of, _has_part_of_the_text_of):
             remaining: list[BankMovement] = []
@@ -796,12 +837,11 @@ class Imports:
                     day.remove(own)
                     self.unchanged += 1
             inside = remaining
-        for new in inside:
-            self._doubt(new)
+        self._doubts += inside
         return outside
 
     def _is_covered(self, new: BankMovement | None) -> TypeGuard[BankMovement]:
-        if new is None or new.date is None:
+        if not self._rows or new is None or new.date is None:
             return False
         # A cancellation can update a pending row by reference even without an amount. A
         # loose row without an amount can only count as incomplete.
@@ -824,15 +864,49 @@ class Imports:
             and min(settled) <= new.value_date <= max(settled)
         )
 
-    def hold_back(self, plan: Plan) -> None:
+    def hold_back(self, plan: Plan, downloaded_at: datetime | None = None) -> None:
         """Do not add what could be an import. Neither is it joined to it.
 
         It looks at nothing else of the answer: another payment like it does not prove
         which one is the import.
         """
-        if not self._rows:
-            return
-        kept: list[BankMovement] = []
-        for new in plan.inserts:
-            (self._doubt if self._could_have(new) else kept.append)(new)
-        plan.inserts = kept
+        if self._rows:
+            kept: list[BankMovement] = []
+            for new in plan.inserts:
+                (self._doubts if self._could_have(new) else kept).append(new)
+            plan.inserts = kept
+        free = [*self._held]
+        waiting = {row.id for row in self._held if not row.original_status}
+        for is_its_own in (_is_a_version_of, _is_a_copy_of):
+            remaining = []
+            for new in self._doubts:
+                row = next((row for row in free if is_its_own(row, new)), None)
+                if row is None:
+                    remaining.append(new)
+                    continue
+                free.remove(row)
+                _, changes = compare(row, new, downloaded_at)
+                if new.entry_reference and not row.entry_reference:
+                    changes["entry_reference"] = new.entry_reference
+                if changes:
+                    self.updates.append((row, changes))
+                if row.original_status:
+                    self.unchanged += 1
+                else:
+                    self.conflicts += 1
+                if changes.get("status", stored_status(row)) in CANCELLED:
+                    waiting.discard(row.id)
+            self._doubts = remaining
+        for new in self._doubts:
+            if new.status in CANCELLED:
+                self.conflicts += 1  # Nobody misses it.
+            elif new.is_complete:
+                self.conflicts += 1
+                self.to_hold.append(new)
+            else:
+                self.incomplete += 1
+                self.complete = False
+        # Also if the bank does not send them any more.
+        waiting -= {row.id for row in free if stored_status(row) in CANCELLED}
+        if waiting or self.to_hold:
+            self.complete = False

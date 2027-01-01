@@ -2,7 +2,7 @@
 
 Only through tools/extracto/santander.sh, which converts the file:
 
-    python -m app.banking.recovery {preview|apply|undo|status}
+    python -m app.banking.recovery {preview|apply|undo|status|doubts|decide}
 
 It reads the options of ``parse_options`` from the first line of the standard input, as
 a JSON list, and then the five columns of the file as CSV. Never as arguments: one of
@@ -11,6 +11,10 @@ them is the balance, and Docker remembers the command lines that it runs.
 ``preview`` does the same as ``apply`` in a transaction that is always rolled back, so
 what is saved is what was looked at. Everything measured beforehand comes in an option,
 and if Wallo does not have that any more, it stops.
+
+Once applied, a sync never adds what could be one of these payments: it keeps it apart
+(``Imports`` in app.transactions.reconciliation). ``doubts`` lists those payments and
+changes nothing, and ``decide`` says which ones are added and which ones are copies.
 
 The only output is a JSON object, written once the transaction has ended. What the bank
 sent is only in its ``html``: nothing else, not even an error, may have any of it.
@@ -46,8 +50,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.auth.models import User
 from app.banking.models import BankAccount, BankConnection
 from app.banking.recovery_list import (
+    Doubtful,
     Link,
     Recovery,
+    render_doubts,
     render_notice,
     render_recovery,
     render_stop,
@@ -59,6 +65,7 @@ from app.banking.statement import (
     MeasurementError,
     Movement,
     ReviewRequired,
+    Row,
     Statement,
     StatementError,
     match_statement,
@@ -78,13 +85,14 @@ from app.recurring_charges.models import RecurringOccurrence
 from app.refunds.models import Refund
 from app.refunds.service import match_refunds
 from app.transactions.models import Transaction
-from app.transactions.reconciliation import is_by_hand
+from app.transactions.reconciliation import CANCELLED, is_by_hand, stored_status
+from app.transactions.service import is_held
 from app.transfers import matching as transfers
 from app.transfers.models import Transfer
 from app.transfers.service import lock_transfers, match_transfers
 
 Sessions = async_sessionmaker[AsyncSession]
-Action = Literal["preview", "apply", "undo", "status"]
+Action = Literal["preview", "apply", "undo", "status", "doubts", "decide"]
 State = Literal["absent", "applied", "undone"]
 Figures = dict[str, Any]
 
@@ -106,6 +114,10 @@ _CATEGORISED = frozenset(
         "updated_at",
     }
 )
+# The actions that save something, as they are in a command line.
+_WRITERS = frozenset({b"apply", b"undo", b"decide"})
+# How far from a doubtful payment to look for others like it.
+_NEAR_DAYS = 5
 # They say nothing about what is saved: only when.
 _CLOCKS = frozenset({"created_at", "updated_at"})
 
@@ -138,6 +150,10 @@ class ChecksError(StatementError):
 
 class StaleError(StatementError):
     code = "code"
+
+
+class ChoiceError(StatementError):
+    code = "choice"
 
 
 class BusyError(StatementError):
@@ -329,7 +345,7 @@ def is_another_running(proc: Path = Path("/proc")) -> bool:
         if folder.name != str(os.getpid()):
             with suppress(OSError):  # It has just ended
                 words = (folder / "cmdline").read_bytes().split(b"\0")
-                if b"app.banking.recovery" in words and {b"apply", b"undo"} & {*words}:
+                if b"app.banking.recovery" in words and _WRITERS & {*words}:
                     return True
     return False
 
@@ -798,10 +814,13 @@ async def _take_back(db: AsyncSession, scope: _Scope, m: Measurement) -> str:
         imported.keys() - set(recovered),
         account_id=Transaction.original_account_id,
     )
+    # Without the statement they are like any other that the bank has sent.
+    held = await _held(db, m)
+    await _add(db, m, held)
     await match_transfers(db, m.user_id)
     await match_refunds(db, m.user_id)
     after = await _snapshot(db, m.user_id)
-    _check_others(before, after, imported)
+    _check_others(before, after, {*imported, *held})
     if await _read_state(db, m) != ("undone" if m.created else "absent"):
         raise ChecksError("No se ha deshecho todo.")
     kept = [
@@ -817,10 +836,197 @@ async def _take_back(db: AsyncSession, scope: _Scope, m: Measurement) -> str:
         removed=before.transfers - after.transfers,
         added=after.transfers - before.transfers,
         kept=kept,
+        shown=len(held),
     )
 
 
-# ── The four actions ──────────────────────────────────────────────────────────
+# ── What a sync did not add ───────────────────────────────────────────────────
+
+
+async def _held(db: AsyncSession, m: Measurement) -> list[uuid.UUID]:
+    found = await db.scalars(
+        select(Transaction.id)
+        .where(Transaction.user_id == m.user_id, is_held(m.active_id))
+        .order_by(Transaction.id)
+    )
+    return list(found)
+
+
+async def _count_waiting(db: AsyncSession, m: Measurement) -> int:
+    return (
+        await db.scalar(
+            select(func.count())
+            .select_from(Transaction)
+            .where(
+                Transaction.user_id == m.user_id,
+                is_held(m.active_id),
+                Transaction.original_status.is_(None),
+                Transaction.status.not_in(CANCELLED),
+            )
+        )
+        or 0
+    )
+
+
+async def _add(db: AsyncSession, m: Measurement, ids: list[uuid.UUID]) -> None:
+    """Leave them as the sync would have stored them."""
+    await _move(
+        db, ids, account_id=m.active_id, original_account_id=None, original_status=None
+    )
+    await _categorise(db, m, ids)
+
+
+async def _read_doubts(
+    db: AsyncSession, m: Measurement, statement: Statement
+) -> list[Doubtful]:
+    """Those to decide and then the copies, with all that can help to tell."""
+    rows = (
+        await db.scalars(
+            select(Transaction)
+            .where(
+                Transaction.user_id == m.user_id,
+                or_(Transaction.account_id == m.active_id, is_held(m.active_id)),
+            )
+            .order_by(Transaction.date, Transaction.amount, Transaction.id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    shown = [row for row in rows if row.account_id == m.active_id]
+    last = max(row.date for row in statement.rows)
+    first = min(row.date for row in statement.rows)
+
+    def read(row: Transaction) -> Doubtful:
+        def is_near(other: Transaction | Row) -> bool:
+            days = abs((other.date - row.date).days)
+            return other.amount == row.amount and days <= _NEAR_DAYS
+
+        alike = []
+        for other in shown:
+            reasons = [
+                reason
+                for reason, is_so in (
+                    (
+                        "misma referencia del banco",
+                        row.entry_reference
+                        and row.entry_reference == other.entry_reference,
+                    ),
+                    (
+                        "misma fecha valor",
+                        row.value_date is not None
+                        and (row.value_date, row.amount)
+                        == (other.value_date, other.amount),
+                    ),
+                    ("mismo importe", is_near(other)),
+                )
+                if is_so
+            ]
+            if reasons:
+                alike.append((other, ", ".join(reasons)))
+        return Doubtful(
+            row,
+            alike,
+            sum(map(is_near, statement.rows)) if first <= row.date <= last else None,
+            sum(map(is_near, shown)),
+        )
+
+    held = [row for row in rows if row.account_id != m.active_id]
+    return [
+        read(row)
+        for row in sorted(held, key=lambda row: row.original_status is not None)
+        if stored_status(row) not in CANCELLED
+    ]
+
+
+def _count_doubts(doubts: Iterable[Doubtful]) -> dict[str, int]:
+    copies = Counter(each.is_copy for each in doubts)
+    return {"doubts": copies[False], "copies": copies[True]}
+
+
+async def _decide(
+    db: AsyncSession,
+    m: Measurement,
+    doubts: Sequence[Doubtful],
+    added: Collection[int],
+    copies: Collection[int],
+) -> None:
+    """The numbers are those of the list, which begins with one."""
+    chosen = [*added, *copies]
+    if (
+        not chosen
+        or len(set(chosen)) != len(chosen)
+        or not {*chosen} <= {*range(1, len(doubts) + 1)}
+    ):
+        raise ChoiceError("Esos números no son de la lista, o están repetidos.")
+    to_add = [doubts[n - 1].movement for n in sorted(added)]
+    if any(stored_status(row) != "BOOK" for row in to_add):
+        raise ChoiceError("Un pago sin confirmar todavía no se puede añadir.")
+    before = await _snapshot(db, m.user_id)
+    await _add(db, m, [row.id for row in to_add])
+    await _move(
+        db,
+        [doubts[n - 1].movement.id for n in copies],
+        original_status=Transaction.status,
+    )
+    await match_transfers(db, m.user_id)
+    await match_refunds(db, m.user_id)
+    after = await _snapshot(db, m.user_id)
+    _check_others(before, after, {doubts[n - 1].movement.id for n in chosen})
+    if await _read_state(db, m) != "applied":
+        raise ChecksError("El extracto ya no estaría aplicado.")
+
+
+def _seal_doubts(m: Measurement, doubts: Iterable[Doubtful]) -> str:
+    """The code: every payment of the list, in its order, and what it looks like."""
+    columns = [c for c in Transaction.__table__.columns.keys() if c not in _CLOCKS]
+    parts = [
+        m.sha256,
+        *(
+            (
+                # One of them is not called like its column: see the model.
+                [str(getattr(d.movement, c, None)) for c in columns],
+                [(str(row.id), reasons) for row, reasons in d.alike],
+                d.in_statement,
+                d.in_wallo,
+            )
+            for d in doubts
+        ),
+    ]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+async def _look_at_doubts(
+    db: AsyncSession,
+    scope: _Scope,
+    m: Measurement,
+    source: str,
+    code: str | None,
+    choice: tuple[Collection[int], Collection[int]] | None,
+) -> Answer:
+    """List them or, with a ``choice``, decide them. It does not commit."""
+    active = _check_accounts(scope, m)
+    statement = read_statement(
+        io.StringIO(source, newline=""),
+        currency=active.currency,
+        expected_rows=m.rows,
+        closing=m.closing,
+    )
+    doubts = await _read_doubts(db, m, statement)
+    seal = _seal_doubts(m, doubts)
+    if choice is None:
+        html = render_doubts(doubts, "No se ha cambiado nada.")
+        return Answer(html, _count_doubts(doubts), code=seal if doubts else None)
+    if seal != code:
+        html = render_doubts(
+            doubts, "No se ha guardado nada. La lista ya no es la que se miró."
+        )
+        return Answer(html, _count_doubts(doubts), stopped=StaleError.code)
+    await _decide(db, m, doubts, *choice)
+    doubts = await _read_doubts(db, m, statement)
+    html = render_doubts(doubts, "Guardado. Esto es lo que queda apartado.")
+    return Answer(html, _count_doubts(doubts), state="decided")
+
+
+# ── The actions ───────────────────────────────────────────────────────────────
 
 
 _NOTICES = {
@@ -846,12 +1052,17 @@ async def run(
     *,
     code: str | None = None,
     reviewed: int = 0,
+    added: Collection[int] = (),
+    copies: Collection[int] = (),
     redis: Any | None = None,
 ) -> Answer:
     """Do it and answer, always after the transaction has ended."""
+    choice = (added, copies) if action == "decide" else None
     try:
         try:
-            return await _run(sessions, action, m, source, code, reviewed, redis)
+            return await _run(
+                sessions, action, m, source, code, reviewed, choice, redis
+            )
         except DBAPIError as error:
             if getattr(error.orig, "sqlstate", None) not in _BUSY:
                 raise
@@ -871,6 +1082,7 @@ async def _run(
     source: str,
     code: str | None,
     reviewed: int,
+    choice: tuple[Collection[int], Collection[int]] | None,
     redis: Any | None,
 ) -> Answer:
     # Leaving the block rolls back whatever has not been committed.
@@ -884,12 +1096,22 @@ async def _run(
                 return Answer(
                     render_notice("Hay una operación en curso."), state="running"
                 )
-            return Answer(render_notice(_NOTICES[state]), state=state)
-        if (state == "applied") != (action == "undo"):
+            waiting = await _count_waiting(db, m)
+            return Answer(
+                render_notice(_NOTICES[state]),
+                {"doubts": waiting} if waiting else {},
+                state=state,
+            )
+        if (state == "applied") == (action in ("preview", "apply")):
             return Answer(
                 render_notice(f"{_NOTICES[state]} No se ha cambiado nada."),
-                state=state if action == "preview" else "unchanged",
+                state=state if action in ("preview", "doubts") else "unchanged",
             )
+        if action in ("doubts", "decide"):
+            answer = await _look_at_doubts(db, scope, m, source, code, choice)
+            if answer.state == "decided":
+                await commit_and_invalidate_dashboard(db, redis, m.user_id)
+            return answer
         if action == "undo":
             html = await _take_back(db, scope, m)
             await commit_and_invalidate_dashboard(db, redis, m.user_id)
@@ -943,6 +1165,10 @@ def _hash(value: str) -> str:
     return value
 
 
+def _numbers(value: str) -> tuple[int, ...]:
+    return tuple(map(int, value.split(",")))
+
+
 class _PrivateParser(argparse.ArgumentParser):
     """The usual one writes the value that is wrong."""
 
@@ -975,8 +1201,20 @@ def parse_options(action: Action, given: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--codigo", type=_hash, help="el de la vista previa, con apply")
     parser.add_argument("--revisados", type=int, default=0, help="altas ya revisadas")
+    parser.add_argument("--altas", type=_numbers, default=(), help="son otros pagos")
+    parser.add_argument("--copias", type=_numbers, default=(), help="ya estaban")
     options = parser.parse_args(given)
-    if (action == "apply") != (options.codigo is not None):
+    names = [each.split("=")[0] for each in given if each.startswith("--")]
+    if len(set(names)) != len(names):
+        raise ValueError  # Only the last one would count.
+    for name, actions in (
+        ("--revisados", ("preview", "apply")),
+        ("--altas", ("decide",)),
+        ("--copias", ("decide",)),
+    ):
+        if name in names and action not in actions:
+            raise ValueError
+    if (action in ("apply", "decide")) != (options.codigo is not None):
         raise ValueError
     return options
 
@@ -1012,6 +1250,8 @@ async def _main(action: Action, options: argparse.Namespace, source: str) -> str
             source,
             code=options.codigo,
             reviewed=options.revisados,
+            added=options.altas,
+            copies=options.copias,
             redis=redis,
         )
     finally:

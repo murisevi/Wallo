@@ -29,6 +29,7 @@ from app.categories.models import Category, CategoryCorrection
 from app.categories.seed import seed_default_categories
 from app.database import AsyncSessionLocal, Base, engine
 from app.transactions.models import Transaction
+from app.transactions.service import store_transactions
 
 Sessions = async_sessionmaker[AsyncSession]
 
@@ -363,6 +364,24 @@ async def _create() -> None:
     print(json.dumps({"csv": world.source, "options": arguments(world.m)[1:]}))
 
 
+async def _send() -> None:
+    """A sync brings the last payment of the statement again, with another date."""
+    day, text, amount = PAYMENTS[10]
+    async with AsyncSessionLocal() as db:
+        raw = {
+            "entry_reference": "sent-again",
+            "booking_date": CUT.isoformat(),
+            "value_date": day,
+            "credit_debit_indicator": "DBIT",
+            "status": "BOOK",
+            "amount": abs(Decimal(amount)),
+            "currency": "EUR",
+            "remittance_information": text,
+        }
+        await store_transactions(db, await db.get_one(BankAccount, ACTIVE), [raw])
+        await db.commit()
+
+
 async def _hold(seconds: float) -> None:
     """Nobody else can start meanwhile."""
     async with AsyncSessionLocal() as db:
@@ -372,4 +391,7 @@ async def _hold(seconds: float) -> None:
 
 
 if __name__ == "__main__":
-    asyncio.run(_hold(float(sys.argv[1])) if sys.argv[1:] else _create())
+    if sys.argv[1:] == ["send"]:
+        asyncio.run(_send())
+    else:
+        asyncio.run(_hold(float(sys.argv[1])) if sys.argv[1:] else _create())

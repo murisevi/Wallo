@@ -22,6 +22,8 @@ from app.banking.statement import (
     StatementError,
 )
 from app.core.formatting import format_money
+from app.transactions.models import Transaction
+from app.transactions.reconciliation import stored_status
 
 _STYLE = """
 body{font:15px/1.45 system-ui,sans-serif;margin:0 auto;max-width:72rem;padding:1rem;
@@ -69,6 +71,23 @@ class Link(NamedTuple):
     inflow_id: uuid.UUID | None
     status: str
     reason: str = ""
+
+
+@dataclass(frozen=True)
+class Doubtful:
+    """A payment that a sync did not add, because it could be one of the statement."""
+
+    movement: Transaction
+    # The visible ones that it could be, and why
+    alike: Sequence[tuple[Transaction, str]]
+    # How many of its amount around its day. None if the statement does not reach it.
+    in_statement: int | None
+    in_wallo: int
+
+    @property
+    def is_copy(self) -> bool:
+        """Somebody has decided it."""
+        return self.movement.original_status is not None
 
 
 @dataclass(kw_only=True)
@@ -453,6 +472,54 @@ def render_stop(error: StatementError, records: Sequence[Sequence[str]]) -> str:
     return _page(*parts)
 
 
+def render_doubts(doubts: Sequence[Doubtful], warning: str) -> str:
+    def line(number: int, each: Doubtful) -> list[str]:
+        row = each.movement
+        state = "Decidido: es una copia" if each.is_copy else "Por decidir"
+        if stored_status(row) != "BOOK":
+            state += ". Sin confirmar"
+        found = "no llega a ese día" if each.in_statement is None else each.in_statement
+        settled = f"{row.value_date:%d/%m/%Y}" if row.value_date else "No la dice"
+        return [
+            str(number),
+            format_money(row.amount, row.currency),
+            f"{row.date:%d/%m/%Y}",
+            settled,
+            _name(row),
+            state,
+            f"En el extracto: {found}. En Wallo: {each.in_wallo}",
+            " | ".join(f"{_line(o, '')} ({why})" for o, why in each.alike) or "Nada",
+        ]
+
+    return _page(
+        _warning(warning),
+        _section(
+            "Pagos apartados",
+            "El banco los ha mandado después de aplicar el extracto, y pueden ser "
+            "alguno de sus pagos con otra fecha o con otro texto. No se ven en Wallo. "
+            "Mira cada uno en la web del banco: si es otro pago, añádelo; si ya está, "
+            "di que es una copia. Los recuentos son de su mismo importe, a 5 días o "
+            "menos: si el extracto llega a ese día y los dos coinciden, lo normal es "
+            "que sea una copia.",
+            _table(
+                (
+                    "Número",
+                    "Importe",
+                    "Fecha",
+                    "Fecha valor",
+                    "Concepto",
+                    "Estado",
+                    "Cuántos hay",
+                    "Se parece a",
+                ),
+                (line(n, each) for n, each in enumerate(doubts, 1)),
+            ),
+        ),
+        "<p>Lo que añadas será un movimiento más: puede preguntarse a Claude por su "
+        "comercio, como con los de cualquier sincronización.</p>",
+    )
+
+
 def render_undo(
     *,
     movements: Mapping[uuid.UUID, Any],
@@ -460,10 +527,14 @@ def render_undo(
     removed: Collection[Link],
     added: Collection[Link],
     kept: Collection[Link],
+    shown: int,
 ) -> str:
     return _page(
         "<p>Deshecho. Los movimientos vuelven a estar ocultos y conservan su "
         "categoría.</p>",
+        f"<p>Pagos que estaban apartados por dudosos y ahora se ven: {shown}.</p>"
+        if shown
+        else "",
         _section(
             "Traspasos que cambian",
             "Los automáticos que tenían una mitad del extracto.",

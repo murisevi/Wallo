@@ -110,6 +110,22 @@ class FromStartToEnd(unittest.TestCase):
                 break
             time.sleep(1)
         self.assertEqual(output, "El extracto está aplicado.\n")
+
+        # The bank sends one of them again, and somebody says what it is.
+        self.check(0, "doubts 0\n", "doubts")
+        subprocess.run(["docker", "exec", CONTAINER, *WORLD, "send"], check=True)
+        self.check(0, "doubts 1\n", "status")
+        code = self.check(0, "doubts 1\n", "doubts").split()[-1]
+        self.assertIn("misma fecha valor", self.html.read_text())
+        self.check(3, "no es de la lista", "decide", "--codigo=" + code, "--copias=2")
+        output = self.check(
+            0, "decisión está guardada", "decide", "--codigo=" + code, "--copias=1"
+        )
+        self.assertIn("doubts 0\ncopies 1\n", output)
+        self.check(3, "Repite", "decide", "--codigo=" + code, "--copias=1")
+        self.assertEqual(
+            self.check(0, "", "status"), "El extracto está aplicado.\n"
+        )
         self.check_nothing_is_kept()
 
     def assert_nothing_private(self, text):

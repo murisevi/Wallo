@@ -259,7 +259,7 @@ async def _simulate(
     incoming, imports = await separate_imports(db, account, incoming)
     stored = await find_stored(db, account, incoming)
     plan = make_plan(incoming, stored, downloaded_at)
-    imports.hold_back(plan)
+    imports.hold_back(plan, downloaded_at)
     after = {row.id: row for row in rows}
     names = {each.name for each in fields(_Row)}
     for movement, changes in plan.updates:

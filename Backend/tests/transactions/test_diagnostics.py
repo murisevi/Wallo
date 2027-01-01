@@ -33,6 +33,7 @@ from scripts import diagnose_reconciliation as script
 from tests.dashboard.test_dashboard_queries import record_queries
 from tests.transactions.support import (
     BOOKED_DAY,
+    SHOP,
     World,
     answer,
     booked,
@@ -268,19 +269,20 @@ async def test_the_simulation_sets_the_imports_aside(world: World) -> None:
     async with world.sessions() as db:
         row = movement(world.main, "-18.00", date.fromisoformat(BOOKED_DAY))
         row.original_account_id = world.second.id
+        row.description = SHOP
         db.add(row)
         await db.commit()
     lot = [
         booked("resent"),  # The imported payment, with another reference
         booked("one too many"),
-        booked("later", day="2026-04-05"),
+        booked("later", day="2026-04-10"),
     ]
 
     simulation = (await ask(world, account_id=world.main.id, answer=lot)).simulation
 
     assert simulation is not None
     result = await world.store(lot)
-    assert result == StorageResult(1, complete=True, unchanged=1, conflicts=1)
+    assert result == StorageResult(1, complete=False, unchanged=1, conflicts=1)
     assert {name: getattr(simulation, name) for name in asdict(result)} == asdict(
         result
     )

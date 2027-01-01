@@ -345,12 +345,24 @@ class StorageResult:
     inserted: int
     # Whether Wallo has everything that the bank sent. A conflict does not change it,
     # because downloading the same again would not solve it. Except next to an imported
-    # statement, where it can be a payment that is not anywhere.
+    # statement, until somebody decides whether it is a payment that is missing.
     complete: bool
     updated: int = 0
     unchanged: int = 0
     incomplete: int = 0
     conflicts: int = 0
+
+
+def is_held(account_id: uuid.UUID) -> ColumnElement[bool]:
+    """Payments of this account that wait, hidden in another, for somebody to decide.
+
+    Nobody knows whether they are an imported one. They have an original_status once
+    it is decided that they are.
+    """
+    return and_(
+        Transaction.original_account_id == account_id,
+        Transaction.account_id != account_id,
+    )
 
 
 async def separate_imports(
@@ -361,19 +373,52 @@ async def separate_imports(
     Returns the rest of the answer, for ``find_stored`` and ``make_plan``, and the
     imports, whose ``hold_back`` has to look at the plan before it is written.
     """
-    if not incoming.references and not any(fp for _, fp in incoming.loose):
-        return incoming, Imports([])
-    rows = await db.scalars(
-        select(Transaction)
-        .where(
-            Transaction.account_id == account.id,
-            Transaction.user_id == account.user_id,
-            Transaction.original_account_id.is_not(None),
-        )
-        .order_by(Transaction.id)
+    is_import = and_(
+        Transaction.account_id == account.id,
+        Transaction.original_account_id.is_not(None),
     )
-    imports = Imports(rows.all())
+    rows = (
+        await db.scalars(
+            select(Transaction)
+            .where(
+                Transaction.user_id == account.user_id,
+                or_(is_import, is_held(account.id)),
+            )
+            .order_by(Transaction.id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    imported = [row for row in rows if row.account_id == account.id]
+    held = [row for row in rows if row.account_id != account.id]
+    added: Sequence[Transaction] = ()
+    if imported:
+        days = [row.date for row in imported]
+        found = await db.scalars(
+            select(Transaction)
+            .where(
+                _bank_rows(account),
+                Transaction.status == "BOOK",
+                Transaction.date.between(min(days), max(days)),
+            )
+            .order_by(Transaction.id)
+        )
+        added = found.all()
+    imports = Imports(imported, held, added)
     return imports.set_aside(incoming), imports
+
+
+def _hold(account: BankAccount, imports: Imports) -> list[Transaction]:
+    """Write down what nobody knows if it is an import, where it does not count."""
+    for row, changes in imports.updates:
+        for name, value in changes.items():
+            setattr(row, name, value)
+    origin_id = imports.origin_id
+    if origin_id is None:
+        return []  # Without imports there is nothing to hold.
+    found = [new_transaction(account, new) for new in imports.to_hold]
+    for row in found:
+        row.account_id, row.original_account_id = origin_id, account.id
+    return found
 
 
 def count_result(plan: Plan, imports: Imports) -> StorageResult:
@@ -383,7 +428,7 @@ def count_result(plan: Plan, imports: Imports) -> StorageResult:
         complete=plan.complete and imports.complete,
         updated=len(plan.updates),
         unchanged=plan.unchanged + imports.unchanged,
-        incomplete=plan.incomplete,
+        incomplete=plan.incomplete + imports.incomplete,
         conflicts=plan.conflicts + imports.conflicts,
     )
 
@@ -429,10 +474,11 @@ async def store_transactions(
             await _lock_rows(db, account, {row.id for row in rows})
             stored = await find_stored(db, account, incoming)
             plan = make_plan(incoming, stored, downloaded_at)
-        imports.hold_back(plan)
+        imports.hold_back(plan, downloaded_at)
 
         new_txns = [new_transaction(account, each) for each in plan.inserts]
         await _write_batch(db, account, plan.updates, new_txns)
+        db.add_all(_hold(account, imports))
 
     result = count_result(plan, imports)
     logger.info(

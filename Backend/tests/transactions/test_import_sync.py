@@ -85,6 +85,7 @@ async def test_only_the_imported_dates_of_this_account_are_covered(
         booked("later", day="2026-04-10"),
         booked("earlier", day="2025-12-02"),
     ]
+    assert await world.store(lot, world.foreign) == StorageResult(6, complete=True)
     assert await world.store(lot) == StorageResult(
         2, complete=False, unchanged=1, conflicts=3
     )
@@ -94,7 +95,6 @@ async def test_only_the_imported_dates_of_this_account_are_covered(
         "2026-04-04",
         "2026-04-10",
     ]
-    assert await world.store(lot, world.second) == StorageResult(6, complete=True)
 
 
 async def test_old_cancellation_cannot_change_a_pending_row(world: World) -> None:
@@ -289,7 +289,8 @@ async def test_the_simulation_says_what_is_stored(
             [booked(day, day=day), near],
             StorageResult(0, complete=False, unchanged=1, conflicts=1),
         ),
-        ([booked(day, day=day)], StorageResult(0, complete=True, unchanged=1)),
+        # Nobody has decided yet about the others.
+        ([booked(day, day=day)], StorageResult(0, complete=False, unchanged=1)),
     ):
         async with world.sessions() as db:
             found = await diagnose(
