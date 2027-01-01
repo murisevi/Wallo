@@ -14,8 +14,10 @@ import {
 } from '@/components/features/mobile/MobileHeader';
 import { MoreSheet } from '@/components/features/mobile/MoreSheet';
 import { TabBar } from '@/components/features/mobile/TabBar';
+import { LostResult } from '@/components/features/LostResult';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useKeyboardRoom } from '@/hooks/useKeyboardRoom';
+import { watchBack } from '@/lib/back-guard';
 import { isBankCallback } from '@/lib/banking-state';
 import { activeTab, isInSection, pageTitle, TOP_MENU } from '@/lib/navigation';
 
@@ -28,6 +30,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
   const [actionSlot, setActionSlot] = useState<HTMLElement | null>(null);
 
   useKeyboardRoom();
+  useEffect(watchBack, []);
 
   useEffect(() => {
     if (status === 'anonymous') router.replace('/login');
@@ -98,6 +101,8 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
         onBack={activeTab(pathname) === 'more' ? openMore : undefined}
         onSlot={setActionSlot}
       />
+
+      <LostResult />
 
       {/* Top navigation */}
       <header className="sticky top-0 z-20 bg-white/90 backdrop-blur-md shadow-header movil:hidden">

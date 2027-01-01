@@ -59,6 +59,7 @@ export function useSyncBanks() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationKey: BANK_SYNC,
+    meta: { isQuiet: true }, // Each connection says how it went.
     mutationFn: () => syncBanksNow(queryClient),
     onSuccess: (result) => {
       if (result === 'updated') finishBankSync(queryClient);
@@ -84,6 +85,7 @@ export function useAutomaticBankSync(): () => boolean {
     mutationFn: (visit: BankVisit) => syncBanksOnVisit(queryClient, visit),
     // Nobody is waiting for it, and it changes nothing of the user: it can leave later.
     networkMode: 'online',
+    meta: { isQuiet: true },
     onSuccess: (result) => {
       if (result === 'updated') finishBankSync(queryClient);
     },
@@ -147,6 +149,8 @@ export function useIsSyncingBanks(): boolean {
 export function useRenewConsent(returnTo: BankReturnPath) {
   const goToBank = useBankTrip(returnTo);
   return useMutation({
+    // Leaving the page gives it up, so its result is nobody's.
+    meta: { isQuiet: true },
     mutationFn: (connection: BankConnection) => goToBank(() => bankingApi.renew(connection)),
   });
 }

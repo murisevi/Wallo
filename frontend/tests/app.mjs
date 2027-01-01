@@ -69,7 +69,7 @@ const ANSWERS = {
   '/investments/sync/automatic': null,
 };
 
-/** A page with the session open. `asked` are the requests, and `answer` can give another one. */
+/** A page with the session open. `asked` are the requests, and `answer` can give another one, or `isCut`. */
 export async function newPage(browser, url, options) {
   const context = await browser.newContext({ viewport: { width: 390, height: 780 }, ...options });
   await context.addInitScript(() => {
@@ -96,6 +96,7 @@ export async function newPage(browser, url, options) {
       return answer ? route.fulfill({ headers, ...answer }) : route.abort();
     }
     const own = await app.answer?.(path, request);
+    if (own?.isCut) return route.abort();
     if (own) return route.fulfill({ headers, ...own });
     const json = ANSWERS[path];
     return json === undefined ? route.fulfill({ headers, status: 404, json: {} }) : route.fulfill({ headers, json });

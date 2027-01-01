@@ -37,8 +37,9 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
   const [connectError, setConnectError] = useState<string | null>(null);
 
   // Until its page is known. Then the bank takes over, and on an iPhone with the app installed
-  // it opens on top: when the user closes it, this window has to let them go.
-  useDialogOperation(isAsking && 'Abriendo la página del banco…');
+  // it opens on top: when the user closes it, this window has to let them go. Going back leaves
+  // this page, and with it the trip to the bank.
+  useDialogOperation(isAsking && 'Abriendo la página del banco…', true);
 
   const {
     data: institutions,

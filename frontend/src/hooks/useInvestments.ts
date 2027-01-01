@@ -61,6 +61,7 @@ export function useSyncInvestmentsWhenDue() {
       syncInvestmentsWhenDue(queryClient, mark),
     // Like the one of the banks, it can wait for the connection.
     networkMode: 'online',
+    meta: { isQuiet: true },
     onError: (error, { mark, visit }) => {
       if (visit !== 'return' && mark === getSessionMark() && error instanceof NetworkError) {
         retryInitialSync('investments');
@@ -143,6 +144,7 @@ export function useDisconnectBroker() {
 export function useSyncInvestments() {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { isQuiet: true }, // The connection says how it went.
     mutationFn: () => investmentsApi.sync(),
     onMutate: () => startBrokerChange(queryClient),
     onSuccess: (connection, _data, publish) => {

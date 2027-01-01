@@ -31,6 +31,16 @@ async function open(browser, url, size, change = (_path, usual) => usual) {
 const unlocked = (sheet) => sheet.locator('input, select, textarea').evaluateAll((all) =>
   all.filter((one) => !one.matches(':disabled')).map((one) => one.id || one.getAttribute('aria-label') || one.name || one.type));
 
+/** As the button of the browser: the page may put back the step at once. */
+const goBack = (page) => page.evaluate(() => window.history.back());
+/** As fast as someone can press it. */
+async function goBackTimes(page, times) {
+  for (let time = 0; time < times; time += 1) {
+    await goBack(page);
+    await page.waitForTimeout(80);
+  }
+}
+
 /** What the user can do to leave a window. */
 function waysOut(page, sheet) {
   return {
@@ -60,6 +70,8 @@ async function oneWindow(browser, url, size, one) {
   const ways = waysOut(page, sheet);
   if ((await sheet.getByRole('button', { name: 'Cancelar', exact: true }).count()) === 0) delete ways.Cancelar;
   if ((await sheet.getByRole('button', { name: /^Cerrar/ }).count()) === 0) delete ways['the cross'];
+  // Without anything to lose, it leaves the page: see goingBack.
+  const allWays = { ...ways, 'going back': () => goBack(page) };
 
   for (const [way, leave] of Object.entries(ways)) {
     const what = `${one.name}, ${size}, with ${way}`;
@@ -106,7 +118,7 @@ async function oneWindow(browser, url, size, one) {
   await sheet.getByRole('button', { name: one.save, exact: true }).click();
   await page.waitForTimeout(A_MOMENT);
   assert.deepEqual(await unlocked(sheet), [], `nothing else can be written in it: ${one.name}`);
-  for (const [way, leave] of Object.entries(ways)) {
+  for (const [way, leave] of Object.entries(allWays)) {
     await leave();
     await question.getByText(one.says).waitFor().catch(() => assert.fail(`it does not say it: ${one.name}, with ${way}`));
     await question.getByRole('button', { name: 'Entendido' }).click();
@@ -136,7 +148,7 @@ async function oneWindow(browser, url, size, one) {
 /** B1: changing the query downloads its data, whatever the user does meanwhile. */
 async function connection(browser, url, size) {
   const sync = ({ path, method }) => method === 'POST' && path === '/investments/sync';
-  for (const leave of ['staying', 'leaving the page']) {
+  for (const leave of ['staying', 'going back']) {
     const { page, server, question, close } = await open(browser, url, size);
     await page.goto(`${url}/settings`);
     await page.locator('a[href="/investments"]').filter({ visible: true }).click();
@@ -147,12 +159,13 @@ async function connection(browser, url, size) {
     await sheet.getByRole('button', { name: one.save }).click();
     await page.keyboard.press('Escape');
     await question.getByText(one.says).waitFor();
-    if (leave === 'leaving the page') {
-      await page.goBack();
-      await sheet.waitFor({ state: 'detached' });
+    if (leave === 'going back') {
+      await goBackTimes(page, 2);
+      await page.waitForTimeout(A_MOMENT);
+      assert.ok(await sheet.isVisible());
     }
     await server.end({ json: { ...CONNECTION, query_id: one.value } });
-    if (leave === 'staying') await sheet.waitFor({ state: 'detached' });
+    await sheet.waitFor({ state: 'detached' });
     await page.waitForTimeout(A_MOMENT);
     assert.ok(server.held.some(sync), `its data is downloaded, ${leave}, ${size}`);
     await close();
@@ -527,18 +540,19 @@ async function oneAtATime(browser, url, size) {
   const sheet = page.getByRole('dialog', { name: 'Movimiento', exact: true });
   const choose = sheet.getByRole('button', { name: 'Elegir categoría' });
   const others = ['Marcar como recurrente', 'Es un traspaso'].map((name) => sheet.getByRole('button', { name }));
-  /** Also after closing it and opening it again. */
+  /** Also after trying to leave it. */
   const isBlocked = async (what) => {
     for (const again of [false, true]) {
       if (again) {
-        await page.goBack();
-        await sheet.waitFor({ state: 'detached' });
-        await row.click();
+        // It cannot be left while it saves, not even going back.
+        await goBack(page);
+        await page.getByRole('alertdialog').getByRole('button', { name: 'Entendido' }).click();
+        assert.ok(await sheet.isVisible(), what);
       }
       await sheet.waitFor();
       await page.waitForTimeout(A_MOMENT);
       for (const button of [sheet.getByRole('button', { name: /^(Confirmar|Guardando)/ }), choose, ...others]) {
-        assert.ok(await button.isDisabled(), `${what}${again ? ', opened again' : ''}: ${await button.innerText()}`);
+        assert.ok(await button.isDisabled(), `${what}${again ? ', after going back' : ''}: ${await button.innerText()}`);
       }
       assert.equal(server.held.length, 1, what);
     }
@@ -554,12 +568,270 @@ async function oneAtATime(browser, url, size) {
     await page.waitForTimeout(A_MOMENT);
     await isBlocked('choosing');
     await server.end(answer);
+    if (answer === FAILS) {
+      await dialog.getByRole('alert').waitFor();
+      await goBack(page);
+      await page.getByRole('button', { name: 'Salir sin guardar' }).click();
+    }
+    await dialog.waitFor({ state: 'detached' });
     await confirm.click({ trial: true, timeout: 3000 });
   }
   await close();
 }
 
-const TESTS = { eachWindow, connection, addBank, leaveBeforeBank, disconnectBank, movement, forms, oneAtATime, offline };
+/** The step that going back uses up is no longer there. */
+const settled = (page) => page.waitForFunction(() => !window.history.state?.walloGuard);
+/** The window has seen that there is something to lose. */
+const guarded = (page) => page.waitForFunction(() => window.history.state?.walloGuard);
+
+/** What the step of the history has, which must be nothing of what is written. */
+const step = (page) => page.evaluate(() => JSON.stringify([window.location.href, window.history.state]));
+
+/** Going back is another way to close a window, and only that. */
+async function goingBack(browser, url, size) {
+  const results = await Promise.allSettled(WINDOWS.map((one) => backFrom(browser, url, size, one)));
+  const failed = results.flatMap(({ reason }, index) => (reason ? `${WINDOWS[index].name}: ${reason.message}` : []));
+  assert.equal(failed.length, 0, failed.join('\n'));
+}
+
+async function backFrom(browser, url, size, one) {
+  const { page, server, question, close } = await open(browser, url, size);
+  const sheet = page.getByRole('dialog', { name: one.name, exact: true });
+  const field = one.field(sheet);
+  const before = one.path === 'dashboard' ? 'goals' : 'dashboard';
+  await page.goto(`${url}/${before}`);
+  await page.getByRole('main').first().waitFor();
+  const isInMore = size === 'phone' && ['budgets', 'goals', 'recurring', 'settings'].includes(one.path);
+  if (isInMore) await page.getByRole('button', { name: 'Más', exact: true }).click();
+  const menu = isInMore ? page.getByRole('dialog') : page;
+  await menu.locator(`a[href="/${one.path}"]`).filter({ visible: true }).first().click();
+  await page.waitForURL(`**/${one.path}`);
+  const show = async () => {
+    await one.open(page);
+    await one.before?.(sheet);
+    await field.fill(one.value);
+  };
+
+  await show();
+  const draft = await step(page);
+  assert.ok(!draft.includes(one.value), `what is written is in the history: ${draft}`);
+  const { length } = await page.evaluate(() => ({ length: window.history.length }));
+  // Also several times at once.
+  for (const times of [1, 3]) {
+    await goBackTimes(page, times);
+    await question.waitFor().catch(() => assert.fail(`going back ${times} times does not ask`));
+    await page.waitForTimeout(A_MOMENT);
+    assert.equal(await question.count(), 1);
+    await question.getByRole('button', { name: 'Seguir editando' }).click();
+    assert.equal(await field.inputValue(), one.value);
+  }
+  assert.equal(await page.evaluate(() => window.history.length), length, 'it does not grow');
+  await goBack(page);
+  await question.getByRole('button', { name: 'Salir sin guardar' }).click();
+  await sheet.waitFor({ state: 'detached' });
+  await page.waitForTimeout(A_MOMENT);
+  assert.equal(new URL(page.url()).pathname, `/${one.path}`, 'only the window is closed');
+
+  // While it saves: it is told how it ends, and then the window goes on as always.
+  await show();
+  await sheet.getByRole('button', { name: one.save, exact: true }).click();
+  await goBack(page);
+  await question.getByText(one.says).waitFor();
+  await server.end(FAILS);
+  await sheet.getByText('No ha ido bien').first().waitFor().catch(() => assert.fail('the error is lost'));
+  await goBack(page);
+  await question.getByRole('button', { name: 'Salir sin guardar' }).click();
+  await sheet.waitFor({ state: 'detached' });
+
+  // And the step before is still the page before, whatever there has been.
+  await settled(page);
+  await goBack(page);
+  await page.waitForURL(`**/${before}`, { timeout: 4000 }).catch(() => assert.fail('going back once does not leave the page'));
+  await page.goForward();
+  await page.waitForURL(`**/${one.path}`);
+
+  // A reload with something written leaves nothing behind either.
+  await show();
+  await page.reload();
+  await one.open(page);
+  await field.waitFor();
+  await page.keyboard.press('Escape');
+  await settled(page);
+  await goBack(page);
+  await page.waitForURL(`**/${before}`, { timeout: 4000 }).catch(() => assert.fail('after a reload, going back once does not leave the page'));
+  await close();
+}
+
+/** In a movement, which has its own step: each window over another is left by itself. */
+async function backFromMovement(browser, url) {
+  const { page, server, question, close } = await open(browser, url, 'phone');
+  await page.goto(`${url}/goals`);
+  await page.locator('a[href="/transactions"]').filter({ visible: true }).first().click();
+  await page.waitForURL('**/transactions');
+  const sheet = page.getByRole('dialog', { name: 'Movimiento', exact: true });
+  const recurring = page.getByRole('dialog', { name: 'Nuevo pago o cobro recurrente' });
+  await page.locator('[data-movement="olivo"]').click();
+  for (const answer of ['Seguir editando', 'Salir sin guardar']) {
+    if (answer === 'Seguir editando') {
+      await sheet.getByRole('button', { name: 'Marcar como recurrente' }).click();
+      await recurring.getByLabel('Nombre').fill('Borrador');
+    }
+    await goBack(page);
+    await question.getByRole('button', { name: answer }).click();
+    if (answer === 'Seguir editando') assert.equal(await recurring.getByLabel('Nombre').inputValue(), 'Borrador');
+  }
+  await recurring.waitFor({ state: 'detached' });
+  assert.ok(await sheet.isVisible(), 'the movement is still open');
+  await settled(page);
+  await goBack(page);
+  await sheet.waitFor({ state: 'detached' });
+  assert.equal(new URL(page.url()).pathname, '/transactions');
+
+  // What fails while the user goes back is told.
+  await page.locator('[data-movement="lumen"]').click();
+  await sheet.getByRole('button', { name: 'Confirmar Ocio y deporte' }).click();
+  await goBackTimes(page, 3);
+  await question.getByText('Guardando la categoría…').waitFor();
+  await server.end(FAILS);
+  await page.getByText('No ha ido bien').first().waitFor();
+  await question.waitFor({ state: 'detached' });
+  assert.ok(await sheet.isVisible());
+
+  // And what ends well closes nothing: the movement is still there, and a step is a step.
+  await settled(page);
+  await sheet.getByRole('button', { name: 'Confirmar Ocio y deporte' }).click();
+  await guarded(page);
+  await goBack(page);
+  await question.waitFor();
+  await server.end({ json: { id: 'lumen', transaction_id: 'lumen', also_updated: 0 } });
+  await question.waitFor({ state: 'detached' });
+  await settled(page);
+  await goBack(page);
+  await sheet.waitFor({ state: 'detached' });
+
+  // The network may be cut meanwhile, and a link of the sheet waits too: then it leaves as always.
+  await page.locator('[data-movement="music"]').click();
+  const unlink = sheet.getByRole('button', { name: 'Desvincular de esta serie' });
+  const link = sheet.locator('a[href="/recurring?id=r1"]');
+  for (const leave of [() => goBack(page), () => link.click()]) {
+    await settled(page);
+    await unlink.click();
+    await guarded(page);
+    await leave();
+    await question.getByText('Desvinculando el movimiento…').waitFor();
+    await server.end({ isCut: true });
+    await question.waitFor({ state: 'detached' });
+    await sheet.getByRole('alert').first().waitFor();
+    assert.equal(new URL(page.url()).pathname, '/transactions');
+  }
+  await settled(page);
+  await link.click();
+  await page.waitForURL('**/recurring?id=r1');
+  await settled(page);
+  await goBack(page);
+  await page.waitForURL('**/transactions');
+  if (await sheet.count()) {
+    await goBack(page);
+    await sheet.waitFor({ state: 'detached' });
+  }
+
+  // The filters that are applied take the place of their sheet.
+  await page.getByRole('button', { name: /^Filtros/ }).click();
+  const filters = page.getByRole('dialog', { name: 'Filtros' });
+  await filters.getByLabel('Categoría').selectOption('bars');
+  await goBack(page);
+  await question.getByRole('button', { name: 'Seguir editando' }).click();
+  await filters.getByRole('button', { name: 'Ver movimientos' }).click();
+  await filters.waitFor({ state: 'detached' });
+  await page.waitForURL(/category_id=bars/);
+  // Nothing is left behind going forward: neither the sheet nor the address of before.
+  await page.waitForTimeout(A_MOMENT);
+  await page.evaluate(() => window.history.forward());
+  await page.waitForTimeout(A_MOMENT);
+  assert.match(page.url(), /category_id=bars/);
+  assert.equal(await filters.count(), 0);
+  await goBack(page);
+  await page.waitForURL((at) => at.pathname === '/transactions' && !at.search);
+  await page.waitForTimeout(A_MOMENT);
+  assert.equal(await filters.count(), 0);
+  await goBack(page);
+  await page.waitForURL('**/goals');
+  await close();
+}
+
+/** Going back just as something ends or begins: the screen and the history always say the same. */
+async function backInTheInstant(browser, url) {
+  const { page, server, close } = await open(browser, url, 'phone');
+  await page.goto(`${url}/goals`);
+  await page.locator('a[href="/transactions"]').filter({ visible: true }).first().click();
+  await page.waitForURL('**/transactions');
+  const sheet = page.getByRole('dialog', { name: 'Movimiento', exact: true });
+  const confirm = sheet.getByRole('button', { name: 'Confirmar Ocio y deporte' });
+  for (const delay of [0, 1, 3, 6, 10, 20, 40]) {
+    for (const from of ['the end', 'the beginning']) {
+      const what = `${delay} ms after ${from}`;
+      if (!(await sheet.count())) await page.locator('[data-movement="lumen"]').click();
+      await confirm.click({ trial: true });
+      await settled(page);
+      if (from === 'the end') {
+        await confirm.click();
+        await guarded(page);
+        // As soon as it can be pressed again, it has ended.
+        const wentBack = sheet.evaluate((dialog, ms) => new Promise((resolve) => {
+          const observer = new MutationObserver(() => {
+            if (!dialog.innerText.includes('Confirmar Ocio y deporte')) return;
+            observer.disconnect();
+            setTimeout(() => resolve(window.history.back()), ms);
+          });
+          observer.observe(dialog, { subtree: true, attributes: true, childList: true, characterData: true });
+        }), delay);
+        await page.waitForTimeout(A_MOMENT);
+        await server.end(FAILS);
+        await wentBack;
+      } else {
+        await confirm.evaluate((button, ms) => {
+          button.click();
+          setTimeout(() => window.history.back(), ms);
+        }, delay);
+        await page.waitForTimeout(A_MOMENT);
+        await server.end(FAILS);
+      }
+      await settled(page);
+      await page.waitForTimeout(A_MOMENT);
+      const isOpen = (await sheet.count()) > 0;
+      assert.equal(new URL(page.url()).pathname, '/transactions', what);
+      assert.equal(await page.evaluate(() => Boolean(window.history.state.walloSheet)), isOpen, what);
+    }
+  }
+  await close();
+}
+
+/** What is saved without a window does not keep the user, but its end is told wherever they are. */
+async function lostResult(browser, url, size) {
+  for (const answer of [FAILS, { json: {} }, 'offline']) {
+    const { page, server, close } = await open(browser, url, size);
+    await page.goto(`${url}/goals`);
+    await page.getByRole('button', { name: /^Reservar/ }).first().click();
+    await page.getByPlaceholder('Cantidad personalizada').fill('35');
+    await page.getByRole('button', { name: 'Reservar', exact: true }).click();
+    await page.waitForTimeout(A_MOMENT);
+    await page.locator('a[href="/transactions"]').filter({ visible: true }).first().click();
+    await page.waitForURL('**/transactions');
+    if (answer === 'offline') {
+      await page.context().setOffline(true);
+      server.held.shift().resolve({ isCut: true });
+    } else await server.end(answer);
+    const said = answer === FAILS ? 'No ha ido bien' : answer === 'offline' ? 'No se pudo guardar el último cambio.' : 'Cambio guardado';
+    await page.getByText(said).first().waitFor().catch(() => assert.fail(`it does not say: ${said}`));
+    await page.context().setOffline(false);
+    await close();
+  }
+}
+
+const TESTS = {
+  goingBack, backFromMovement, backInTheInstant, lostResult,
+  eachWindow, connection, addBank, leaveBeforeBank, disconnectBank, movement, forms, oneAtATime, offline,
+};
 const only = process.env.ONLY?.split(',');
 const app = await startApp();
 try {
@@ -568,7 +840,7 @@ try {
     try {
       for (const [what, test] of Object.entries(TESTS)) {
         if (only && !only.includes(what)) continue;
-        for (const size of what === 'movement' ? ['phone'] : Object.keys(SIZES)) {
+        for (const size of ['movement', 'backFromMovement', 'backInTheInstant'].includes(what) ? ['phone'] : Object.keys(SIZES)) {
           const reason = await test(browser, app.url, size).then(() => null, (error) => error);
           console.log(name, what, size, reason ?? 'ok');
           if (reason) process.exitCode = 1;

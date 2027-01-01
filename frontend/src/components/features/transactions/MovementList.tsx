@@ -200,12 +200,13 @@ export function MovementList({
   );
   const days = useMemo(() => groupByDay(list.movements), [list.movements]);
 
-  // While the pages are read again, a movement that changes of page may be in none.
+  // While the pages are read again, a movement that changes of page may be in none. And if it
+  // is no longer in the list, its sheet stays until it closes: something may be written in it.
   const found = openedId ? list.movements.find(({ id }) => id === openedId) : undefined;
   const [lastFound, setLastFound] = useState<Transaction | null>(null);
   if (found && found !== lastFound) setLastFound(found);
   const isSettled = !list.isFetching && !list.isPending && !list.hasFailed;
-  const opened = found ?? (lastFound?.id === openedId && !isSettled ? lastFound : null);
+  const opened = found ?? (lastFound?.id === openedId ? lastFound : null);
   // For example, it now has a category and the list is of those without one.
   const isGone = Boolean(openedId) && !found && isSettled;
   useEffect(() => {
@@ -217,6 +218,7 @@ export function MovementList({
   if (days.length === 0) {
     return (
       <UpdatingArea updating={isUpdating} className="rounded-2xl bg-white shadow-card">
+        {opened && renderOpened(opened)}
         <EmptyMovements filters={filters} isAccountGone={isAccountGone} onReset={onReset} />
       </UpdatingArea>
     );

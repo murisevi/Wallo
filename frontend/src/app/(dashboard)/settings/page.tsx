@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   Check,
   ChevronDown,
@@ -202,6 +202,14 @@ export default function SettingsPage() {
   // Profile
   const { data: profile, isLoading: profileLoading } = useProfile();
   const updateProfile = useUpdateProfile();
+  // Mutations, so that how they end is also told to who has left this page (LostResult).
+  const passwordChange = useMutation({
+    mutationFn: ({ current, next }: { current: string; next: string }) =>
+      changePassword(current, next),
+    gcTime: 0, // Not to keep a password in memory.
+  });
+  const sessionEnd = useMutation({ mutationFn: authApi.revokeSession });
+  const allSessionsEnd = useMutation({ mutationFn: authApi.revokeAllSessions });
   const { coverField } = useAmountText();
 
   const [draftFullName, setDraftFullName] = useState<string | null>(null);
@@ -322,7 +330,7 @@ export default function SettingsPage() {
     if (!currentPassword || newPwProblem) return;
     setChangingPassword(true);
     try {
-      await changePassword(currentPassword, newPassword);
+      await passwordChange.mutateAsync({ current: currentPassword, next: newPassword });
       setCurrentPassword('');
       setNewPassword('');
       showToast('Contraseña actualizada. Las demás sesiones han sido cerradas.', 'success');
@@ -340,7 +348,7 @@ export default function SettingsPage() {
   async function handleRevokeSession(sessionId: string, isCurrent: boolean) {
     setRevokingId(sessionId);
     try {
-      await authApi.revokeSession(sessionId);
+      await sessionEnd.mutateAsync(sessionId);
       if (isCurrent) {
         leave();
         return;
@@ -357,7 +365,7 @@ export default function SettingsPage() {
   async function handleRevokeAllSessions() {
     setRevokingAll(true);
     try {
-      await authApi.revokeAllSessions();
+      await allSessionsEnd.mutateAsync();
       leave();
     } catch (err) {
       showToast(

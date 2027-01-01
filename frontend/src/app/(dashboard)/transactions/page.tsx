@@ -9,6 +9,7 @@ import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useIsPhone } from '@/hooks/useIsPhone';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { whenUnguarded } from '@/lib/back-guard';
 import { categoryLabel, NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categories';
 import { queries } from '@/lib/queries';
 import {
@@ -52,6 +53,8 @@ interface ToastState {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+const leaveSheet = () => viewHistory.closeSheet(window);
+
 /** What the user has written in the filter bar, applied or not. */
 function draftOf(filters: TransactionFilters) {
   return {
@@ -80,7 +83,7 @@ export default function TransactionsPage() {
   // Neither opening a sheet nor closing it changes the address, so Next says nothing then.
   const [, readHistory] = useReducer((count: number) => count + 1, 0);
   useEffect(() => {
-    viewHistory.leaveForgottenSheet(window);
+    whenUnguarded(() => viewHistory.leaveForgottenSheet(window));
   }, []);
   useEffect(() => {
     function handlePopState() {
@@ -92,11 +95,13 @@ export default function TransactionsPage() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [urlKey]);
   const openSheet = useCallback((sheet: Sheet) => {
-    viewHistory.openSheet(window, sheet);
-    readHistory();
+    whenUnguarded(() => {
+      viewHistory.openSheet(window, sheet);
+      readHistory();
+    });
   }, []);
   const openMovement = useCallback((movement: string) => openSheet({ movement }), [openSheet]);
-  const closeSheet = useCallback(() => viewHistory.closeSheet(window), []);
+  const closeSheet = useCallback(() => whenUnguarded(leaveSheet), []);
   const sheet = isPhone ? entry.sheet : undefined;
   // The step before this shop is the list of shops, open.
   const sheetBefore = isPhone && entry.cameFromSheet;
@@ -196,22 +201,24 @@ export default function TransactionsPage() {
 
   function handleOpenShop(merchant: UnconfirmedMerchant) {
     const y = window.scrollY;
-    viewHistory.navigate(
-      window,
-      unconfirmedOf(merchant.transaction_id),
-      {
-        expandedTxnId: merchant.transaction_id,
-        shopName: merchant.name,
-        returnScrollY: y,
-        returnShopId: merchant.transaction_id,
-        cameFromSheet: sheet === 'unconfirmed',
-      },
-      {
-        scrollY: y,
-        focusShopId: merchant.transaction_id,
-        expandedTxnId,
-      },
-    );
+    whenUnguarded(() => {
+      viewHistory.navigate(
+        window,
+        unconfirmedOf(merchant.transaction_id),
+        {
+          expandedTxnId: merchant.transaction_id,
+          shopName: merchant.name,
+          returnScrollY: y,
+          returnShopId: merchant.transaction_id,
+          cameFromSheet: sheet === 'unconfirmed',
+        },
+        {
+          scrollY: y,
+          focusShopId: merchant.transaction_id,
+          expandedTxnId,
+        },
+      );
+    });
   }
 
   // ── Toast ──────────────────────────────────────────────────────────────────
@@ -274,11 +281,16 @@ export default function TransactionsPage() {
   /** From the sheet of filters, whose place in the history they take. */
   function applyFromSheet(next: TransactionFilters) {
     if (transactionsHref(next) === transactionsHref({ ...urlFilters, page: 1 })) {
-      closeSheet();
+      whenUnguarded(leaveSheet, { force: true });
       return;
     }
-    viewHistory.replace(window, next);
-    window.scrollTo({ top: 0 });
+    whenUnguarded(
+      () => {
+        viewHistory.replace(window, next);
+        window.scrollTo({ top: 0 });
+      },
+      { force: true },
+    );
   }
 
   /** Neither the account nor the shop nor the text: each has its own way to leave it. */

@@ -317,12 +317,13 @@ async function filters(browser, url) {
   await sheet.waitFor({ state: 'detached' });
   await row('bread').waitFor({ state: 'detached' });
   await page.getByText(/^Bares y restaurantes · .+ – .+/).waitFor();
-  assert.equal(await steps(), before + 1, 'the filters are in the step of the sheet');
   const isBar = new Set(bank.movements.filter((one) => one.category_id === 'bars').map(({ id }) => id));
   assert.ok((await shown()).length > 5 && (await shown()).every((id) => isBar.has(id)));
   const filtered = new URL(page.url()).search;
+  // They are in the step of the sheet: the one before is the list without them.
   await page.goBack();
   await row('bread').waitFor();
+  assert.equal(await sheet.count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Quitar los filtros' }).count(), 0);
 
   // What another section links to: it says what is filtered, and it can be left.

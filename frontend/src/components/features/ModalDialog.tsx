@@ -3,21 +3,26 @@
 import {
   createContext,
   useContext,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
   type Dispatch,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   type SetStateAction,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Loader2 } from 'lucide-react';
+import { guardBack, whenUnguarded } from '@/lib/back-guard';
 import { CLOSED_BY_WALLO, closeDialog, useModalDialog } from '@/hooks/useModalDialog';
 
 interface Operation {
   message: string;
+  /** Going back gives it up, instead of waiting for it. */
+  canGoBack: boolean;
 }
 
 /** What is asked on top of a window: to wait, or how it would be left. */
@@ -51,9 +56,9 @@ interface ModalDialogProps {
 }
 
 /**
- * Every window of Wallo, opened by useModalDialog. Escape, a touch outside and each
- * <CloseButton> leave it in the same way: at once if there is nothing to lose, after asking
- * if something is not saved, and not while it is doing something.
+ * Every window of Wallo, opened by useModalDialog. Escape, a touch outside, each
+ * <CloseButton>, its links and going back leave it in the same way: at once if there is nothing
+ * to lose, after asking if something is not saved, and not while it is doing something.
  */
 export function ModalDialog({
   dialogRef,
@@ -70,6 +75,8 @@ export function ModalDialog({
   const [drafts, setDrafts] = useState(0);
   const [question, setQuestion] = useState<Question | null>(null);
   const startedOutside = useRef(false);
+  /** The link that the user said that they want to follow. */
+  const followed = useRef<Element | null>(null);
   const doing = busy || operations.at(-1)?.message;
   const isBusy = Boolean(doing);
   const hasDraft = hasChanges || drafts > 0;
@@ -86,6 +93,33 @@ export function ModalDialog({
     if (doing) setQuestion({ leave: null });
     else if (loses) setQuestion({ leave });
     else leave();
+  }
+
+  const isGuarded = hasDraft || Boolean(busy) || operations.some(({ canGoBack }) => !canGoBack);
+  const release = useRef<(() => void) | null>(null);
+  const handleBack = useEffectEvent(() => askToLeave());
+  useLayoutEffect(() => {
+    if (!isGuarded) return;
+    release.current = guardBack(() => handleBack());
+    return () => release.current?.();
+  }, [isGuarded]);
+
+  /** A link to another section leaves the window too. */
+  function handleLink(event: MouseEvent) {
+    const link = (event.target as Element).closest('a');
+    const isHere = link?.closest('dialog') === dialogRef.current;
+    if (!link || !isHere || link.target === '_blank' || followed.current === link) return;
+    if (!doing && !hasDraft) return;
+    event.preventDefault();
+    event.stopPropagation();
+    askToLeave(() => {
+      const follow = () => {
+        followed.current = link;
+        link.click();
+        followed.current = null;
+      };
+      whenUnguarded(follow, { force: true });
+    });
   }
 
   function handleEscape() {
@@ -121,8 +155,10 @@ export function ModalDialog({
             askToLeave();
             return;
           }
+          release.current?.();
           onClose();
         }}
+        onClickCapture={handleLink}
         onPointerDown={(event) => {
           startedOutside.current = event.target === dialogRef.current;
         }}
@@ -203,16 +239,19 @@ export function DialogFields({ className = 'contents', children }: { className?:
   );
 }
 
-/** For what is inside a ModalDialog and does something: what it is, or nothing. */
-export function useDialogOperation(message: string | false | null): void {
+/**
+ * For what is inside a ModalDialog and does something: what it is, or nothing. With
+ * `canGoBack`, going back leaves the page without waiting for it.
+ */
+export function useDialogOperation(message: string | false | null, canGoBack = false): void {
   const setOperations = useContext(DialogContext)?.setOperations;
   // At once: the next thing may be Escape.
   useLayoutEffect(() => {
     if (!setOperations || !message) return;
-    const operation = { message };
+    const operation = { message, canGoBack };
     setOperations((all) => [...all, operation]);
     return () => setOperations((all) => all.filter((one) => one !== operation));
-  }, [setOperations, message]);
+  }, [setOperations, message, canGoBack]);
 }
 
 /** For what is inside a ModalDialog and has something written: leaving it asks first. */
