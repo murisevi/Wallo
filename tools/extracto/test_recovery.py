@@ -71,8 +71,10 @@ class FromStartToEnd(unittest.TestCase):
         output, _ = process.communicate(timeout=60)
         self.assertEqual(process.returncode, expected, output)
         self.assertIn(text, output)
+        # The code can have any digits.
+        shown = re.sub("[0-9a-f]{64}", "", output)
         for private in ("Kiosk", "Farmacia", "500", "1.264"):
-            self.assertNotIn(private, output)
+            self.assertNotIn(private, shown)
         self.assertEqual(self.html.stat().st_mode & 0o777, 0o600)
         return output
 
