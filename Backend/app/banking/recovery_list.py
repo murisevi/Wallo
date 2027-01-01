@@ -451,3 +451,34 @@ def render_stop(error: StatementError, records: Sequence[Sequence[str]]) -> str:
         items = "".join(f"<li>{escape(each)}</li>" for each in (*rows, *stored))
         parts.append(f"<ul>{items}</ul>")
     return _page(*parts)
+
+
+def render_undo(
+    *,
+    movements: Mapping[uuid.UUID, Any],
+    banks: Mapping[uuid.UUID, str],
+    removed: Collection[Link],
+    added: Collection[Link],
+    kept: Collection[Link],
+) -> str:
+    return _page(
+        "<p>Deshecho. Los movimientos vuelven a estar ocultos y conservan su "
+        "categoría.</p>",
+        _section(
+            "Traspasos que cambian",
+            "Los automáticos que tenían una mitad del extracto.",
+            _table(
+                _LINK_HEADINGS,
+                [
+                    *_links(removed, movements, banks, "Desaparece"),
+                    *_links(added, movements, banks, "Nuevo"),
+                ],
+            ),
+        ),
+        _section(
+            "Traspasos que marcaste tú",
+            "Siguen como estaban, aunque una mitad ya no se vea. Si la otra tiene que "
+            "volver a contar, deshaz el traspaso en Movimientos.",
+            _table(_LINK_HEADINGS, _links(kept, movements, banks, "Se conserva")),
+        ),
+    )

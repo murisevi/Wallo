@@ -1,10 +1,11 @@
 #!/bin/bash
-# santander.sh CONTAINER XLS SHA256 NEW_HTML {preview|apply|undo} [recovery options...]
+# santander.sh CONTAINER XLS SHA256 NEW_HTML {preview|apply|undo|status} [recovery options...]
 # recovery reads five UTF-8 CSV columns on stdin. Its only stdout is one JSON
-# object with html, counts and (for an approved preview) code. Never echo logs.
+# object with html, counts, state and (for an approved preview) code. Never echo logs.
 # If it stops on purpose, after rolling back, it still exits with 0 and adds one
 # of the STOPPED codes: the private html then says which rows and why.
 # apply and undo must only answer once they have committed or rolled back.
+# status changes nothing: it says whether the statement is applied, as after a 4.
 # Exit codes: 0 done, 1 failed or 130 interrupted with nothing saved, 3 stopped
 # with nothing saved, 4 when apply or undo had started and nobody knows whether
 # it was saved, and 5 when they finished but the html could not be written.
@@ -39,6 +40,20 @@ STOPPED = {
     "baseline": "Wallo no tiene lo mismo que al medir.",
     "doubt": "Hay filas o movimientos dudosos.",
     "review": "Hay movimientos posteriores a la medición por revisar.",
+    # From here on, those of recovery.py.
+    "accounts": "Las cuentas no son las medidas, o no están como entonces.",
+    "state": "El extracto está aplicado solo en parte.",
+    "linked": "Un movimiento oculto ya está en un pago recurrente o en un traspaso.",
+    "checks": "El resultado no supera una comprobación.",
+    "code": "La lista ya no es la que se aprobó. Repite la vista previa.",
+    "busy": "Wallo está ocupado con otra operación. Espera un minuto.",
+}
+STATES = {
+    "absent": "El extracto no está aplicado.",
+    "applied": "El extracto está aplicado.",
+    "undone": "El extracto está deshecho.",
+    "unchanged": "Ya estaba así. No se ha cambiado nada.",
+    "running": "Hay una operación en curso. Espera un minuto y vuelve a consultarlo.",
 }
 
 
@@ -269,19 +284,25 @@ def check(report):
         raise ValueError
     if code is not None and not re.fullmatch("[0-9a-f]{64}", code):
         raise ValueError
+    state = report.get("state")
     if stopped is not None and (stopped not in STOPPED or code is not None):
         raise ValueError
-    return report["html"].encode("utf-8"), counts, code, stopped
+    if state is not None and (state not in STATES or stopped is not None):
+        raise ValueError
+    return report["html"].encode("utf-8"), counts, code, stopped, state
 
 
 may_have_saved = False
+# Asking changes nothing, but what was asked about may have: never say that it did not.
+NOTHING = "" if sys.argv[5:6] == ["status"] else " No se ha guardado nada."
 
 
 def main():
     global may_have_saved
     container, source, digest, output, action, *options = sys.argv[1:]
     destination = Path(output)
-    if (action not in ("preview", "apply", "undo") or not re.fullmatch("[0-9a-f]{64}", digest)
+    if (action not in ("preview", "apply", "undo", "status")
+            or not re.fullmatch("[0-9a-f]{64}", digest)
             or not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_.-]*", container)
             or any("--sha256".startswith(arg.split("=")[0]) for arg in options)
             or os.path.lexists(destination)):
@@ -290,7 +311,7 @@ def main():
     with reserve(destination) as private:
         # Killing docker exec does not stop what already runs in the container.
         # Before launching it: a signal can arrive as soon as it runs.
-        may_have_saved = action != "preview"
+        may_have_saved = action in ("apply", "undo")
         try:
             response = run(["docker", "exec", "-i", container, "python", "-m",
                             "app.banking.recovery", action, "--sha256", digest, *options],
@@ -300,14 +321,16 @@ def main():
             raise
         # The answer is here: publish it whole.
         ignore_signals()
-        html, counts, code, stopped = check(json.loads(response))
+        html, counts, code, stopped, state = check(json.loads(response))
         if stopped:
             may_have_saved = False
         published = publish(html, private, destination)
     for key, n in counts.items():
         print(key, n)
+    if state:
+        print(STATES[state])
     if stopped:
-        print(STOPPED[stopped], "No se ha guardado nada.",
+        print(STOPPED[stopped] + NOTHING,
               "El detalle está en el HTML." if published else "No se pudo crear el HTML.")
         return 3 if published else 1
     if not published:
@@ -315,7 +338,7 @@ def main():
         if may_have_saved:
             print("La operación ha terminado, pero no se pudo crear el HTML. No la repitas.")
             return 5
-        print("No se pudo crear el HTML. No se ha guardado nada.")
+        print("No se pudo crear el HTML." + NOTHING)
         return 1
     if code:
         print("Código", code)
@@ -337,9 +360,9 @@ except (Interrupted, Exception) as error:
         print("No se sabe si se ha guardado. Compruébalo antes de repetir.", flush=True)
         sys.exit(4)
     if isinstance(error, Interrupted):
-        print("Interrumpido. No se ha guardado nada.", flush=True)
+        print("Interrumpido." + NOTHING, flush=True)
         sys.exit(130)
-    print("No se pudo procesar el extracto. No se ha guardado nada. "
-          "Se omite el detalle por privacidad.", flush=True)
+    print("No se pudo " + ("procesar el extracto." if NOTHING else "consultar el estado.")
+          + NOTHING + " Se omite el detalle por privacidad.", flush=True)
     sys.exit(1)
 PY

@@ -3,7 +3,7 @@
 Only through tools/extracto/santander.sh, which converts the file and sends its five
 columns as CSV:
 
-    python -m app.banking.recovery {preview|apply} --sha256 HASH [options]
+    python -m app.banking.recovery {preview|apply|undo|status} --sha256 HASH [options]
 
 ``preview`` does the same as ``apply`` in a transaction that is always rolled back, so
 what is saved is what was looked at. Everything measured beforehand comes as an
@@ -22,6 +22,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import re
 import sys
 import uuid
@@ -31,10 +32,11 @@ from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy import Row as Record
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import delete, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -46,6 +48,7 @@ from app.banking.recovery_list import (
     render_notice,
     render_recovery,
     render_stop,
+    render_undo,
 )
 from app.banking.service import _lock_connections, as_aware
 from app.banking.statement import (
@@ -78,7 +81,7 @@ from app.transfers.models import Transfer
 from app.transfers.service import lock_transfers, match_transfers
 
 Sessions = async_sessionmaker[AsyncSession]
-Action = Literal["preview", "apply"]
+Action = Literal["preview", "apply", "undo", "status"]
 State = Literal["absent", "applied", "undone"]
 Figures = dict[str, Any]
 
@@ -273,6 +276,20 @@ def _check_accounts(scope: _Scope, m: Measurement) -> BankAccount:
     if not active.iban or visible != {m.active_id} or hidden != m.hidden_ids:
         raise AccountsError("Las cuentas de ese IBAN y moneda no son las medidas.")
     return active
+
+
+def is_another_running(proc: Path = Path("/proc")) -> bool:
+    """Whether another process of this container can still save something.
+
+    It may not have asked for its first lock yet, so the database does not show it.
+    """
+    for folder in proc.glob("[0-9]*"):
+        if folder.name != str(os.getpid()):
+            with suppress(OSError):  # It has just ended
+                words = (folder / "cmdline").read_bytes().split(b"\0")
+                if b"app.banking.recovery" in words and {b"apply", b"undo"} & {*words}:
+                    return True
+    return False
 
 
 # ── Before and after ──────────────────────────────────────────────────────────
@@ -694,11 +711,76 @@ async def _recover(
     return recovery, _seal(m, recovery, body, after)
 
 
-# ── The two actions ──────────────────────────────────────────────────────────
+# ── Undo ──────────────────────────────────────────────────────────────────────
+
+
+async def _take_back(db: AsyncSession, scope: _Scope, m: Measurement) -> str:
+    """Leave it as it was for the user. Categories and decisions stay as they are."""
+    _check_accounts(scope, m)
+    before = await _snapshot(db, m.user_id)
+    imported = {
+        id_: row
+        for id_, row in before.movements.items()
+        if row.account_id == m.active_id and row.original_account_id is not None
+    }
+    if any(row.original_account_id not in m.hidden_ids for row in imported.values()):
+        raise StateError("Hay un movimiento de otra importación.")
+    # First of all. Once a half is hidden, Wallo does not look at the transfer again and
+    # the other half would never count.
+    await db.execute(
+        delete(Transfer).where(
+            Transfer.user_id == m.user_id,
+            Transfer.status == "active",
+            Transfer.reason != "manual",
+            or_(Transfer.outflow_id.in_(imported), Transfer.inflow_id.in_(imported)),
+        )
+    )
+    recovered = [
+        id_ for id_, row in imported.items() if row.original_status is not None
+    ]
+    await _move(
+        db,
+        recovered,
+        account_id=Transaction.original_account_id,
+        original_account_id=None,
+        status=Transaction.original_status,
+        original_status=None,
+    )
+    # These keep their mark: it says that they come from a statement.
+    await _move(
+        db,
+        imported.keys() - set(recovered),
+        account_id=Transaction.original_account_id,
+    )
+    await match_transfers(db, m.user_id)
+    await match_refunds(db, m.user_id)
+    after = await _snapshot(db, m.user_id)
+    _check_others(before, after, imported)
+    if await _read_state(db, m) != ("undone" if m.created else "absent"):
+        raise ChecksError("No se ha deshecho todo.")
+    kept = [
+        link
+        for link in after.transfers
+        if link.status == "active"
+        and link.reason == "manual"
+        and {link.outflow_id, link.inflow_id} & imported.keys()
+    ]
+    return render_undo(
+        movements=after.movements,
+        banks={id_: scope.bank_of(id_) for id_ in scope.accounts},
+        removed=before.transfers - after.transfers,
+        added=after.transfers - before.transfers,
+        kept=kept,
+    )
+
+
+# ── The four actions ──────────────────────────────────────────────────────────
 
 
 _NOTICES = {
+    "absent": "El extracto no está aplicado.",
     "applied": "El extracto está aplicado.",
+    "undone": "El extracto está deshecho.",
 }
 
 
@@ -727,6 +809,10 @@ async def run(
         except DBAPIError as error:
             if getattr(error.orig, "sqlstate", None) not in _BUSY:
                 raise
+            if action == "status":
+                return Answer(
+                    render_notice("Hay una operación en curso."), state="running"
+                )
             raise BusyError("Otra operación tiene ocupados los movimientos.") from None
     except StatementError as error:
         return Answer(render_stop(error, _records(source)), stopped=error.code)
@@ -745,11 +831,23 @@ async def _run(
     async with sessions(autoflush=False) as db:
         scope = await _lock(db, m)
         state = await _read_state(db, m)
-        if state == "applied":
+        if action == "status":
+            if is_another_running():
+                return Answer(
+                    render_notice("Hay una operación en curso."), state="running"
+                )
+            return Answer(render_notice(_NOTICES[state]), state=state)
+        if (state == "applied") != (action == "undo"):
             return Answer(
                 render_notice(f"{_NOTICES[state]} No se ha cambiado nada."),
                 state=state if action == "preview" else "unchanged",
             )
+        if action == "undo":
+            html = await _take_back(db, scope, m)
+            await commit_and_invalidate_dashboard(db, redis, m.user_id)
+            counts = {"booked": m.booked, "pending": m.pending, "created": m.created}
+            return Answer(html, counts, state="undone")
+
         recovery, seal = await _recover(db, scope, m, source, reviewed)
         counts = recovery.counts
         if recovery.to_review:
@@ -804,7 +902,7 @@ def parse_arguments(arguments: Sequence[str] | None = None) -> argparse.Namespac
         "lanza con tools/extracto/santander.sh.",
         allow_abbrev=False,
     )
-    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("action", choices=("preview", "apply", "undo", "status"))
     for name, kind, what in (
         ("--sha256", _hash, "huella del archivo"),
         ("--usuario", uuid.UUID, "identificador del usuario"),

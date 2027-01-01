@@ -286,6 +286,55 @@ echo '{{"counts":{{}},"html":"{PRIVATE}","stopped":"{code}"}}'
                 self.assertEqual(self.output.read_text(), PRIVATE)
                 self.output.unlink()
 
+    def test_status_says_it_and_never_claims_that_nothing_was_saved(self):
+        # Somebody asks after a 4: a failure now says nothing about what happened then.
+        def respond(body):
+            self.program("docker", "cat >/dev/null\nprintf '%s\\n' \"$@\" >args\n" + body)
+
+        states = {
+            "absent": "no está aplicado",
+            "applied": "está aplicado",
+            "undone": "está deshecho",
+            "running": "en curso",
+        }
+        for state, text in states.items():
+            respond(f"""echo '{{"counts":{{}},"html":"{PRIVATE}","state":"{state}"}}'""")
+            self.assertIn(text, self.check_exit(self.start(action="status"), 0))
+            self.assertIn("status\n", (self.root / "args").read_text())
+            self.output.unlink()
+
+        respond(f"""echo '{{"counts":{{}},"html":"{PRIVATE}","stopped":"state"}}'""")
+        output, _ = (process := self.start(action="status")).communicate(timeout=30)
+        self.assertEqual(process.returncode, 3)
+        self.assertIn("solo en parte", output)
+        self.output.unlink()
+        outputs = [output]
+        for body in ("exit 1", "echo not json", "kill -INT $PPID; sleep 5"):
+            respond(body)
+            process = self.start(action="status")
+            output, _ = process.communicate(timeout=30)
+            self.assertIn(process.returncode, (1, 130))
+            outputs.append(output)
+        # It is known, even if the list cannot be written.
+        respond(
+            "mv result.html archived; echo other >result.html\n"
+            f"""echo '{{"counts":{{}},"html":"{PRIVATE}","state":"applied"}}'"""
+        )
+        output, _ = (process := self.start(action="status")).communicate(timeout=30)
+        self.assertEqual(process.returncode, 1)
+        self.assertIn("está aplicado", output)
+        for each in (*outputs, output):
+            self.assertNotIn("No se ha guardado", each)
+            self.assertNotIn(PRIVATE, each)
+
+    def test_state_and_reason_must_be_known_and_never_together(self):
+        for extra in (f'"state":"{PRIVATE}"', '"state":"applied","stopped":"busy"'):
+            self.program(
+                "docker",
+                f"cat >/dev/null\necho '{{\"counts\":{{}},\"html\":\"\",{extra}}}'\n",
+            )
+            self.check_exit(self.start(action="status"))
+
     def test_unknown_reason_is_not_shown(self):
         for extra in (f'"stopped":"{PRIVATE}"', f'"stopped":"doubt","code":"{"a" * 64}"'):
             self.program(

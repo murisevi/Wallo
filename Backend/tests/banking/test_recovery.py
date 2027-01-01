@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import subprocess
 import sys
@@ -16,21 +17,26 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.models import User
 from app.banking import recovery
 from app.banking.models import BankAccount, BankConnection
 from app.banking.recovery import Measurement
-from app.categories.merchant_profiles import run_round
+from app.banking.statement import StatementError
+from app.categories.merchant_profiles import find_shops, run_round
 from app.categories.models import (
     CategoryCorrection,
     CategoryRun,
     CategoryRunChange,
     Merchant,
 )
+from app.categories.service import correct_category
+from app.categories.unconfirmed import list_unconfirmed
 from app.recurring_charges.models import RecurringCharge, RecurringOccurrence
+from app.refunds.models import Refund
 from app.refunds.service import match_refunds
 from app.transactions.models import Transaction
 from app.transfers.models import Transfer
-from app.transfers.service import match_transfers
+from app.transfers.service import is_transfer, match_transfers
 from tests.banking.recovery_support import (
     ACTIVE,
     FIRST,
@@ -41,6 +47,7 @@ from tests.banking.recovery_support import (
     REVOLUT,
     SECOND,
     TO_MYSELF,
+    TOP_UP,
     USER,
     Sessions,
     World,
@@ -50,6 +57,7 @@ from tests.banking.recovery_support import (
     shop,
     stored,
 )
+from tests.banking.test_dashboard_cache import FakeRedis
 from tests.categories.test_merchant_profiles import FakeModel
 
 SCRIPT = Path(__file__).parents[3] / "tools" / "extracto" / "santander.sh"
@@ -145,6 +153,17 @@ async def test_what_is_written_in_each_movement(world: World) -> None:
     assert {r.id for r in await world.rows(FIRST)} == {numbered(9)}
 
 
+async def test_created_ones_belong_to_the_last_account_that_was_read(
+    world: World,
+) -> None:
+    """It is where undo sends them. One that was never read is not the last."""
+    never = {"last_synced_at": None, "created_at": MEASURED}
+    await world.change(BankAccount, FIRST, **never)
+    await world.apply()
+    created = await world.one(world.created(KIOSK))
+    assert created.original_account_id == SECOND
+
+
 async def test_the_list_shows_what_has_to_be_looked_at(world: World) -> None:
     await world.change(Transaction, numbered(7), description="Compra Bar L")
     html = (await world.run("preview")).html
@@ -234,6 +253,21 @@ async def test_the_list_must_still_be_the_same(world: World) -> None:
         assert await world.dump() == before
         seen.add((await world.run("preview")).code)
     assert len(seen) == 6
+
+
+async def test_the_list_must_have_the_same_later_movements(world: World) -> None:
+    """Another one with the same data is not the one that was looked at."""
+    codes = set()
+    for number in (30, 31):
+        later = stored(number, ACTIVE, ("2026-12-30", "Nuevo", "-1.11"))
+        later.created_at = MEASURED + timedelta(days=1)
+        later.entry_reference = None
+        await world.add(later)
+        codes.add((await world.run("preview")).code)
+        async with world.sessions() as db:
+            await db.delete(await db.get_one(Transaction, numbered(number)))
+            await db.commit()
+    assert len(codes) == 2 and None not in codes
 
 
 @pytest.mark.parametrize(
@@ -380,6 +414,7 @@ def connection_of(account_id: uuid.UUID) -> uuid.UUID:
     return uuid.UUID(int=100 + account_id.int)
 
 
+@pytest.mark.parametrize("action", ["preview", "undo"])
 @pytest.mark.parametrize(
     "change",
     [
@@ -394,13 +429,26 @@ def connection_of(account_id: uuid.UUID) -> uuid.UUID:
     ],
 )
 async def test_the_accounts_must_be_as_they_were(
-    world: World, change: tuple[Any, uuid.UUID, dict[str, Any]]
+    world: World, change: tuple[Any, uuid.UUID, dict[str, Any]], action: Any
 ) -> None:
+    if action == "undo":
+        await world.apply()
     model, id_, values = change
     await world.change(model, id_, **values)
     before = await world.dump()
-    assert (await world.run("preview")).stopped == "accounts"
+    assert (await world.run(action)).stopped == "accounts"
     assert await world.dump() == before
+
+
+async def test_another_user_cannot_have_it_too(world: World) -> None:
+    await world.apply()
+    other = uuid.UUID(int=77)
+    user = User(id=other, email="b@example.com", name="B", hashed_password="x")  # noqa: S106
+    await world.add(user)
+    for account in (ACTIVE, FIRST, SECOND, REVOLUT):
+        await world.change(BankAccount, account, user_id=other)
+    world.measured(user_id=other)
+    assert (await world.run("status")).stopped == "state"
 
 
 @pytest.mark.parametrize("reason", ["manual", "own_name", "series"])
@@ -430,12 +478,165 @@ async def test_what_could_not_be_given_back_stops_it(world: World, reason: str) 
 # ── Undo and status ───────────────────────────────────────────────────────────
 
 
+async def test_undo_gives_everything_back_and_it_can_be_applied_again(
+    world: World,
+) -> None:
+    before = {r.id: r for a in (FIRST, SECOND) for r in await world.rows(a)}
+    visible = [r.id for r in await world.rows(ACTIVE)]
+    assert (await world.run("status")).state == "absent"
+    assert (await world.run("undo")).state == "unchanged"
+
+    await world.apply()
+    assert (await world.run("status")).state == "applied"
+    applied = {r.id: (r.category_id, r.description) for r in await world.rows(ACTIVE)}
+    answer = await world.run("undo")
+    assert (answer.state, answer.counts) == (
+        "undone",
+        {"booked": 4, "pending": 1, "created": 6},
+    )
+    assert [r.id for r in await world.rows(ACTIVE)] == visible
+    for id_, old in before.items():
+        new = await world.one(id_)
+        assert (new.account_id, new.status) == (old.account_id, old.status)
+        assert new.original_account_id is None and new.original_status is None
+        if old.category_id:
+            assert (new.category_id, new.updated_at) == (
+                old.category_id,
+                old.updated_at,
+            )
+    created = await world.one(world.created(KIOSK))
+    assert created.account_id == created.original_account_id == SECOND
+
+    assert (await world.run("status")).state == "undone"
+    after = await world.dump()
+    assert (await world.run("undo")).state == "unchanged"
+    assert await world.dump() == after
+
+    # Downgrading and upgrading the schema loses the mark of the created ones.
+    async with world.sessions() as db:
+        await db.execute(update(Transaction).values(original_account_id=None))
+        await db.commit()
+    assert (await world.run("status")).state == "undone"
+    await world.apply()
+    assert {
+        r.id: (r.category_id, r.description) for r in await world.rows(ACTIVE)
+    } == applied
+    assert (await world.one(world.created(KIOSK))).original_account_id == SECOND
+
+
+async def test_only_what_is_saved_renews_the_stored_dashboard(world: World) -> None:
+    redis = FakeRedis()
+    code = (await world.run("preview", redis=redis)).code
+    await world.run("apply", code="0" * 64, redis=redis)
+    await world.run("undo", redis=redis)
+    assert redis.deleted == []
+    await world.run("apply", code=code, redis=redis)
+    assert redis.deleted == [f"dashboard:{USER}"]
+    await world.run("status", redis=redis)
+    await world.run("undo", redis=redis)
+    assert redis.deleted == [f"dashboard:{USER}"] * 2
+
+
+async def test_half_applied_is_never_taken_for_something_else(world: World) -> None:
+    await world.apply()
+    code = "0" * 64
+    for id_, values in (
+        (world.created(KIOSK), {"account_id": SECOND}),
+        (numbered(5), {"account_id": SECOND, "original_account_id": None}),
+        (world.created(KIOSK), {"account_id": REVOLUT}),
+    ):
+        old = await world.one(id_)
+        saved = {name: getattr(old, name) for name in values}
+        if id_ == numbered(5):
+            values |= {"original_status": None}
+            saved |= {"original_status": "BOOK"}
+        await world.change(Transaction, id_, **values)
+        for action in ("status", "preview", "undo"):
+            assert (await world.run(action)).stopped == "state"
+        assert (await world.run("apply", code=code)).stopped == "state"
+        await world.change(Transaction, id_, **saved)
+    assert (await world.run("status")).state == "applied"
+
+
+async def test_the_visible_half_of_a_transfer_counts_again(world: World) -> None:
+    received = Transaction.id == numbered(20)
+    assert await count(world, received, is_transfer()) == 0
+    await world.apply()
+    assert await count(world, received, is_transfer()) == 1
+    answer = await world.run("undo")
+    assert TO_MYSELF in section(answer.html, "Traspasos que cambian")
+    assert await count(world, received, is_transfer()) == 0
+
+
+async def test_undo_takes_the_refunds_back_at_once(committed: Sessions) -> None:
+    """Without waiting for a sync, which would also do it."""
+    world = await make_world(
+        committed,
+        ("2026-08-05", "Compra Zapateria Norte, Madrid, Tarjeta 5555", "-60.00"),
+        ("2026-08-12", "Devolucion Compra Zapateria Norte, Madrid", "60.00"),
+    )
+    answer = await world.apply()
+    assert "Zapateria" in section(answer.html, "Devoluciones que cambian")
+    async with world.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(Refund)) == 1
+    await world.run("undo")
+    async with world.sessions() as db:
+        assert await db.scalar(select(func.count()).select_from(Refund)) == 0
+
+
+async def test_a_transfer_made_by_hand_stays_and_is_listed(world: World) -> None:
+    await world.apply()
+    await world.add(
+        stored(40, REVOLUT, ("2026-09-26", "Recarga", "25.00")),
+    )
+    await world.add(
+        Transfer(
+            user_id=USER,
+            outflow_id=world.created(TOP_UP),
+            inflow_id=numbered(40),
+            reason="manual",
+        )
+    )
+    answer = await world.run("undo")
+    assert "Recarga" in section(answer.html, "Traspasos que marcaste tú")
+    assert await count(world, Transaction.id == numbered(40), is_transfer()) == 1
+    await world.apply()
+    assert await count(world, Transaction.id == world.created(TOP_UP), is_transfer())
+
+
 async def test_what_was_undone_in_the_categories_stays_undone(world: World) -> None:
     run_ = CategoryRun(undone_at=MEASURED)
     await world.add(run_)
     await world.add(CategoryRunChange(run_id=run_.id, transaction_id=numbered(5)))
     await world.apply()
     assert (await world.one(numbered(5))).category_id is None
+
+
+async def test_no_category_is_also_a_decision_of_the_user(world: World) -> None:
+    """Without that decision, this one gets a category."""
+    decided = {"is_manually_corrected": True, "categorization_method": "manual"}
+    await world.change(Transaction, numbered(5), **decided)
+    await world.apply()
+    row = await world.one(numbered(5))
+    assert (row.account_id, row.category_id) == (ACTIVE, None)
+    assert row.categorization_method == "manual" and row.is_manually_corrected
+
+
+async def test_status_looks_for_other_processes(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for action, expected in (("apply", True), ("undo", True), ("preview", False)):
+        with subprocess.Popen(  # noqa: S603, ASYNC220
+            [sys.executable, "-c", "input()", "app.banking.recovery", action],
+            stdin=subprocess.PIPE,
+        ) as process:
+            await asyncio.sleep(0.2)
+            assert recovery.is_another_running() is expected
+            process.communicate(b"\n")
+    assert not recovery.is_another_running()
+    assert not recovery.is_another_running(tmp_path)
+    monkeypatch.setattr(recovery, "is_another_running", lambda: True)
+    assert (await world.run("status")).state == "running"
 
 
 # ── What is asked ─────────────────────────────────────────────────────────────
@@ -463,6 +664,72 @@ async def test_the_announced_shops_are_the_ones_that_are_asked(
     )
     assert "REVOLUT" not in asked  # Its name cannot leave.
     assert "privacidad</td><td>1</td>" in shown
+
+
+async def test_shops_to_confirm_with_more_than_one_hundred(
+    committed: Sessions,
+) -> None:
+    world = await make_world(committed, *MANY)
+
+    async def waiting() -> set[str]:
+        async with world.sessions() as db:
+            return {each.name.upper() for each in await list_unconfirmed(db, USER)}
+
+    before = await waiting()
+    await world.apply()
+    assert len(await waiting()) == 100
+    # While the answer is on its way, and when it is not known what they sell.
+    while await run_round(world.sessions, FakeModel(None)):
+        pass
+    asked_once = await waiting()
+    assert not any(name.startswith("TALLER") for name in asked_once)
+    async with world.sessions() as db:
+        await db.execute(update(Merchant).values(status="unknown"))
+        await db.commit()
+    assert len(await waiting()) == 100
+    async with world.sessions() as db:
+        first = (await list_unconfirmed(db, USER))[0]
+        await correct_category(
+            db, USER, first.transaction_id, world.categories["Otros gastos"]
+        )
+        await db.commit()
+    assert first.name.upper() not in await waiting()
+    await world.run("undo")
+    assert await waiting() == before
+
+
+async def test_undo_stops_the_questions(committed: Sessions) -> None:
+    world = await make_world(committed, *MANY)
+    await world.apply()
+
+    async def undo() -> None:
+        if len(model.asked) == 1:
+            assert (await world.run("undo")).state == "undone"
+
+    model = FakeModel(meanwhile=undo)  # With a batch on its way
+    await run_round(world.sessions, model)
+    await run_round(world.sessions, model)
+    assert len(model.asked) == 1
+    async with world.sessions() as db:
+        assert await find_shops(db, None) == {}
+        known = await db.scalar(
+            select(func.count()).select_from(Merchant).where(Merchant.status == "done")
+        )
+    assert known == len(model.asked[0])
+    # What it answered is kept, so it is not asked again.
+    preview = await world.run("preview")
+    assert preview.counts["shops"] == len(MANY) + 4 - len(model.asked[0])
+
+
+async def test_a_model_is_never_built(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: Any, **__: Any) -> None:
+        raise AssertionError
+
+    monkeypatch.setattr("app.categories.merchant_model.MerchantModel.__init__", refuse)
+    await world.apply()
+    await world.run("undo")
 
 
 # ── With others at the same time ──────────────────────────────────────────────
@@ -518,6 +785,31 @@ async def test_two_at_once_apply_it_only_once(shared: World) -> None:
     assert len(await shared.rows(ACTIVE)) == len(PAYMENTS)
 
 
+async def test_status_waits_for_what_is_being_saved(
+    shared: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = (await shared.run("preview")).code
+    pause = Pause(monkeypatch)
+    async with asyncio.timeout(30):
+        apply = asyncio.create_task(shared.run("apply", code=code))
+        await pause.reached.wait()
+        status = asyncio.create_task(shared.run("status"))
+        assert await is_waiting(status)
+        pause.go_on.set()
+        assert (await apply).state == (await status).state == "applied"
+
+
+async def test_if_it_takes_too_long_it_gives_up(
+    shared: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(recovery, "_LOCK_TIMEOUT", "100ms")
+    async with shared.sessions() as db:
+        await db.execute(select(BankConnection).with_for_update())
+        assert (await shared.run("preview")).stopped == "busy"
+        assert (await shared.run("apply", code="0" * 64)).stopped == "busy"
+        assert (await shared.run("status")).state == "running"
+
+
 # ── Command ───────────────────────────────────────────────────────────────────
 
 
@@ -570,3 +862,17 @@ def test_an_error_does_not_say_what_it_had() -> None:
     )
     assert done.returncode == 1 and done.stdout == b""
     assert done.stderr == b"Failed: UnicodeDecodeError\n"
+
+
+async def test_the_script_knows_every_reason_and_state(world: World) -> None:
+    script = SCRIPT.read_text(encoding="utf-8")
+    known = set(re.findall(r'^    "(\w+)": "', script, re.M))
+
+    def codes(error: type[StatementError]) -> set[str]:
+        return {error.code}.union(*map(codes, error.__subclasses__()))
+
+    assert codes(StatementError) | {"unchanged", "running", *recovery._NOTICES} == known
+    answer = json.loads((await world.run("preview")).as_json())
+    assert answer.keys() == {"html", "counts", "code"}
+    allowed = re.search(r"allowed = \{(.*?)\}", script)
+    assert allowed and answer["counts"].keys() == set(re.findall(r"\w+", allowed[1]))
