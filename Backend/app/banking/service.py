@@ -424,6 +424,18 @@ async def _carry_attempts(
     ):
         by_connection.setdefault(attempt.connection_id, []).append(attempt)
     own = by_connection.pop(connection_id, [])
+    # What was known here was of the accounts that it had before, not of these: that one
+    # of them worked does not end the break of another. Only its own break goes on.
+    own_break = limit_reached(own)
+    await db.execute(
+        update(BankSyncAttempt)
+        .where(
+            BankSyncAttempt.connection_id == connection_id,
+            BankSyncAttempt.id.not_in([own_break.id] if own_break else []),
+        )
+        .values(finished_at=None)
+        .execution_options(synchronize_session=False)
+    )
     copies: list[BankSyncAttempt] = []
 
     # The break that the bank asked for goes on too.
