@@ -399,6 +399,37 @@ async def test_what_was_there_before_the_catalogue_waits_for_somebody(
     assert await look(db, after) == SOLVED
 
 
+async def test_only_imported_gaps_can_predate_the_catalogue(
+    db: AsyncSession, account: BankAccount
+) -> None:
+    origin = await add_account(db, account.user_id, "Anterior", status="disconnected")
+    recovered, ordinary, manual = await sync(
+        db, account, *(raw("Kiosk Inventado") for _ in range(3))
+    )
+    await db.execute(
+        update(Transaction).values(created_at=datetime(2025, 4, 8, tzinfo=timezone.utc))
+    )
+    await db.execute(
+        update(Transaction)
+        .where(Transaction.id.in_([recovered, manual]))
+        .values(original_account_id=origin.id, original_status="PDNG")
+    )
+    await db.execute(
+        update(Transaction)
+        .where(Transaction.id == manual)
+        .values(is_manually_corrected=True)
+    )
+    await db.commit()
+
+    model = FakeModel()
+    await run_round(TestSessionLocal, model)
+
+    assert model.asked == [["KIOSK INVENTADO"]]
+    assert await look(db, recovered) == SOLVED
+    assert await look(db, ordinary) == GAP
+    assert await look(db, manual) == GAP
+
+
 async def test_what_is_already_decided_is_not_looked_at_again(
     db: AsyncSession, account: BankAccount, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -566,6 +597,10 @@ async def test_many_shops_take_several_rounds(
     letters = "ABCDEFGHIJKLMNOPQRST"
     names = [f"Zz{a}{b} Inventado" for a in letters for b in letters[:6]]
     await sync(db, account, *(raw(name) for name in names))
+    all_shops = await merchant_profiles.find_shops(db, limit=None)
+    assert len(all_shops) == len(names)
+    assert len(await merchant_profiles.find_shops(db)) == ROUND_SIZE
+    assert list(await merchant_profiles.find_shops(db, limit=2)) == list(all_shops)[:2]
     model = FakeModel()
 
     assert await run_round(TestSessionLocal, model) is True

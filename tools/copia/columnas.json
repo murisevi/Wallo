@@ -308,7 +308,9 @@
     "suggested_category_id": "uuid",
     "suggested_categorization_method": "character varying",
     "merchant_category_code": "character varying",
-    "merchant_key": "character varying"
+    "merchant_key": "character varying",
+    "original_account_id": "uuid",
+    "original_status": "character varying"
   },
   "transfers": {
     "id": "uuid",

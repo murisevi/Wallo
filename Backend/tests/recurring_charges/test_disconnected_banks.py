@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.banking.models import BankConnection
+from app.banking.models import BankAccount, BankConnection
 from app.banking.service import BankingService
 from app.recurring_charges import service as svc
 from app.recurring_charges.models import RecurringCharge
@@ -136,6 +136,49 @@ async def test_a_charge_without_movements_is_not_deleted(
     await disconnect(db, banks)
 
     assert await shown(db, banks.user_id) == {SHARED, "SEGURO"}
+
+
+async def test_imported_payments_do_not_resume_a_suspended_series(
+    db: AsyncSession,
+) -> None:
+    user = await add_user(db)
+    await add_connection(
+        db, user, "old", bank_name="Santander", status="disconnected", payments=(GYM,)
+    )
+    await add_connection(db, user, "new", bank_name="Santander")
+    accounts = dict(
+        (await db.execute(select(BankAccount.external_uid, BankAccount.id))).all()
+    )
+    series = RecurringCharge(
+        user_id=user,
+        account_id=accounts["old"],
+        merchant_key=GYM,
+        display_name=GYM,
+        amount=Decimal("9.99"),
+        periodicity="MONTHLY",
+        status="suspended",
+        user_confirmed=True,
+        occurrence_count=4,
+        last_seen_date=FIRST_DAY + timedelta(days=90),
+        next_predicted_date=FIRST_DAY + timedelta(days=120),
+    )
+    db.add(series)
+    await db.flush()
+    await db.execute(
+        update(Transaction).values(
+            account_id=accounts["new"],
+            original_account_id=accounts["old"],
+            original_status="BOOK",
+        )
+    )
+    await db.commit()
+
+    assert await svc._paid_merchants(db, user, disconnected=False) == set()
+    await svc.detect_and_upsert(db, user)
+    await db.commit()
+    assert await statuses(db, GYM) == ["suspended"]
+    assert (await charges(db))[GYM].id == series.id
+    assert await shown(db, user) == set()
 
 
 async def test_the_charges_of_a_bank_leave_and_come_back_with_it(

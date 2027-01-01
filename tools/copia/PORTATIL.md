@@ -127,6 +127,12 @@ con un aviso y con `historial_cambiado` en su manifiesto. Que se complete un dat
 vacío no es un daño. Los pagos pendientes no cuentan, porque se liquidan con otro
 importe.
 
+`original_account_id` y `original_status` se vigilan: dicen de dónde salió un
+movimiento importado de un extracto, y sin ellas la importación no se puede deshacer.
+Aplicar y deshacer un extracto cambian de cuenta movimientos cerrados, así que la
+siguiente copia avisa las dos veces. Es legítimo: tras comprobar la operación, repetir
+la creación con `--aceptar-menos`.
+
 Cada copia se compara con la anterior. Si algo no coincide, la anterior pasa a ser
 referencia y su nombre queda en `referencias`, en el manifiesto. Mientras dure el
 aviso, las siguientes se comparan también con las referencias. De cada dato vale lo
