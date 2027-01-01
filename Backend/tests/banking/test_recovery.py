@@ -25,6 +25,7 @@ from app.banking.statement import StatementError
 from app.categories import merchant_profiles
 from app.categories.merchant_profiles import find_shops, run_round
 from app.categories.models import (
+    Category,
     CategoryCorrection,
     CategoryRun,
     CategoryRunChange,
@@ -41,6 +42,7 @@ from app.transfers.service import is_transfer, match_transfers
 from tests.banking.recovery_support import (
     ACTIVE,
     FIRST,
+    IBAN,
     KIOSK,
     LONG_AGO,
     MEASURED,
@@ -439,6 +441,95 @@ async def test_the_accounts_must_be_as_they_were(
     before = await world.dump()
     assert (await world.run(action)).stopped == "accounts"
     assert await world.dump() == before
+
+
+OTHER, THEIRS = uuid.UUID(int=77), uuid.UUID(int=(0xB << 124) + 1)
+
+
+@pytest.fixture
+async def shared_bank(world: World) -> World:
+    """Somebody else has the same account in the same Wallo."""
+    await world.add(
+        User(id=OTHER, email="b@example.com", name="B", hashed_password="x")  # noqa: S106
+    )
+    values = {"user_id": OTHER, "bank_name": "Banco ajeno", "bank_country": "ES"}
+    await world.add(BankConnection(id=THEIRS, status="active", **values))
+    account = {"external_uid": "b", "iban": IBAN, "name": "B", "currency": "EUR"}
+    await world.add(
+        BankAccount(id=THEIRS, user_id=OTHER, connection_id=THEIRS, **account),
+        Category(id=THEIRS, user_id=OTHER, name="Secreto ajeno", icon="x"),
+    )
+    payment = ("2026-04-16", "Secreto ajeno", "-5.00")
+    await world.add(stored(77, THEIRS, payment, user_id=OTHER))
+    return world
+
+
+async def test_the_data_of_somebody_else_is_never_looked_at(
+    shared_bank: World,
+) -> None:
+    for action in ("preview", "undo"):
+        answer = await shared_bank.run(action)
+        assert answer.stopped is None and "ajeno" not in answer.html
+        await shared_bank.apply()
+
+
+@pytest.mark.parametrize(
+    ("model", "id_", "values"),
+    [
+        (Transaction, numbered(9), {"user_id": OTHER}),  # Hidden
+        (Transaction, numbered(5), {"user_id": OTHER}),  # Recovered
+        (Transaction, numbered(12), {"user_id": OTHER}),  # Visible
+        (Transaction, numbered(21), {"user_id": OTHER}),  # In another bank
+        (Transaction, numbered(77), {"account_id": SECOND}),
+        (Transaction, numbered(77), {"user_id": USER}),
+        (Transaction, numbered(77), {"original_account_id": FIRST}),
+        (Transaction, numbered(12), {"category_id": THEIRS}),
+        (Transaction, numbered(12), {"suggested_category_id": THEIRS}),
+        (BankAccount, FIRST, {"connection_id": THEIRS}),
+        (BankAccount, REVOLUT, {"connection_id": THEIRS}),
+        (BankConnection, THEIRS, {"user_id": USER}),
+        (Transfer, THEIRS, {"outflow_id": numbered(77)}),
+        (Refund, THEIRS, {"charge_id": numbered(77)}),
+    ],
+)
+async def test_mixed_holders_stop_it_before_any_list(
+    shared_bank: World, model: Any, id_: uuid.UUID, values: dict[str, Any]
+) -> None:
+    world = shared_bank
+    if model is Transfer:
+        await world.add(Transfer(id=THEIRS, user_id=USER, reason="manual", **values))
+    elif model is Refund:
+        await world.add(
+            Refund(
+                id=THEIRS,
+                user_id=USER,
+                refund_id=numbered(20),
+                status="returned",
+                **values,
+            )
+        )
+    else:
+        if model is Transaction:
+            values = {**values, "description": "Secreto de otra persona"}
+        await world.change(model, id_, **values)
+    before = await world.dump()
+    answer = await world.run("preview")
+    assert answer.stopped == "holders"
+    assert answer.counts == {} and answer.code is None
+    for private in ("Secreto", "ajeno", "Kiosk", "Farmacia"):
+        assert private not in answer.html
+    assert await world.dump() == before
+
+
+@pytest.mark.parametrize("id_", [numbered(5), numbered(21)])
+async def test_mixed_holders_also_stop_the_undo(
+    shared_bank: World, id_: uuid.UUID
+) -> None:
+    await shared_bank.apply()
+    await shared_bank.change(Transaction, id_, user_id=OTHER)
+    before = await shared_bank.dump()
+    assert (await shared_bank.run("undo")).stopped == "holders"
+    assert await shared_bank.dump() == before
 
 
 async def test_another_user_cannot_have_it_too(world: World) -> None:

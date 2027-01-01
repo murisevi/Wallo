@@ -114,6 +114,12 @@ class AccountsError(StatementError):
     code = "accounts"
 
 
+class HoldersError(StatementError):
+    """Something of this user hangs from another one. No foreign key prevents it."""
+
+    code = "holders"
+
+
 class StateError(StatementError):
     """Neither applied nor undone. It never happens on its own."""
 
@@ -228,6 +234,39 @@ async def _lock(db: AsyncSession, m: Measurement) -> _Scope:
     )
     await lock_transfers(db, m.user_id)
     return _Scope(user, connections, scope_accounts)
+
+
+async def _check_holders(db: AsyncSession, m: Measurement) -> None:
+    """Before reading anything else: the lists must not have data of anybody else."""
+    halves = [
+        (link, column)
+        for link, columns in (
+            (Transfer, (Transfer.outflow_id, Transfer.inflow_id)),
+            (Refund, (Refund.charge_id, Refund.refund_id)),
+            (CategoryCorrection, (CategoryCorrection.transaction_id,)),
+        )
+        for column in columns
+    ]
+    owned: list[tuple[Any, Any, Any]] = [
+        (BankAccount, BankAccount.connection_id, BankConnection),
+        (Transaction, Transaction.account_id, BankAccount),
+        (Transaction, Transaction.original_account_id, BankAccount),
+        # Those of the system have no user, so they are never different.
+        (Transaction, Transaction.category_id, Category),
+        (Transaction, Transaction.suggested_category_id, Category),
+        *((link, column, Transaction) for link, column in halves),
+    ]
+    for child, column, parent in owned:
+        mixed = (
+            select(child.id)
+            .join(parent, parent.id == column)
+            .where(
+                child.user_id != parent.user_id,
+                or_(child.user_id == m.user_id, parent.user_id == m.user_id),
+            )
+        )
+        if await db.scalar(mixed.limit(1)):
+            raise HoldersError("Hay datos de otro usuario mezclados con estos.")
 
 
 def _is_recovered(m: Measurement) -> tuple[Any, ...]:
@@ -693,7 +732,12 @@ async def _recover(
     recovery.movements = after.movements
     recovery.banks = {id_: scope.bank_of(id_) for id_ in scope.accounts}
     recovery.categories = {
-        each.id: each.display_name for each in await db.scalars(select(Category))
+        each.id: each.display_name
+        for each in await db.scalars(
+            select(Category).where(
+                or_(Category.user_id.is_(None), Category.user_id == m.user_id)
+            )
+        )
     }
     recovery.transfers_added = after.transfers - before.transfers
     recovery.transfers_removed = before.transfers - after.transfers
@@ -832,6 +876,8 @@ async def _run(
     # Leaving the block rolls back whatever has not been committed.
     async with sessions(autoflush=False) as db:
         scope = await _lock(db, m)
+        if action != "status":
+            await _check_holders(db, m)
         state = await _read_state(db, m)
         if action == "status":
             if is_another_running():

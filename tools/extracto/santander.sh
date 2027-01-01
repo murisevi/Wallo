@@ -46,6 +46,7 @@ STOPPED = {
     "review": "Hay movimientos posteriores a la medición por revisar.",
     # From here on, those of recovery.py.
     "accounts": "Las cuentas no son las medidas, o no están como entonces.",
+    "holders": "Hay datos de otro usuario mezclados con los de estas cuentas.",
     "state": "El extracto está aplicado solo en parte.",
     "linked": "Un movimiento oculto ya está en un pago recurrente o en un traspaso.",
     "checks": "El resultado no supera una comprobación.",
