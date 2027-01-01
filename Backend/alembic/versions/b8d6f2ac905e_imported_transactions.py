@@ -23,8 +23,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Keep visibility stable from the check until the columns are gone. Undo leaves
-    # newly created rows on a disconnected account, with their origin still set.
+    # Undo leaves recovered rows without an origin, and newly created ones on theirs,
+    # which is disconnected. Anything else is still applied, even if the user has
+    # disconnected the bank since then: without the columns it could not be undone.
+    # Lock so that nothing changes from the check until the columns are gone.
     op.execute("LOCK TABLE bank_connections, bank_accounts IN SHARE MODE")
     op.execute("LOCK TABLE transactions IN ACCESS EXCLUSIVE MODE")
     op.execute("""
@@ -34,9 +36,10 @@ def downgrade() -> None:
                 SELECT 1 FROM transactions t
                 JOIN bank_accounts a ON a.id = t.account_id
                 JOIN bank_connections c ON c.id = a.connection_id
-                WHERE t.original_account_id IS NOT NULL AND c.status <> 'disconnected'
+                WHERE t.account_id <> t.original_account_id
+                OR (t.original_account_id IS NOT NULL AND c.status <> 'disconnected')
             ) THEN
-                RAISE EXCEPTION 'Undo visible imports before downgrading transactions';
+                RAISE EXCEPTION 'Undo the imports before downgrading transactions';
             END IF;
         END $$;
     """)

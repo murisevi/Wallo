@@ -1,4 +1,4 @@
-"""Upgrade with existing movements, protect visible imports and downgrade after undo."""
+"""Upgrade with existing movements, protect the imports and downgrade after undo."""
 
 import pytest
 from sqlalchemy import inspect, text
@@ -51,15 +51,29 @@ async def test_import_migration() -> None:
                 await conn.execute(
                     text("DELETE FROM bank_accounts WHERE id=:origin"), ids
                 )
-        with pytest.raises(DBAPIError, match="Undo visible imports"):
-            async with conn.begin_nested():
-                await conn.run_sync(_migrate, BEFORE)
 
-        # A newly created movement remains marked after undo, but is no longer visible.
+        async def cannot_downgrade() -> None:
+            with pytest.raises(DBAPIError, match="Undo the imports"):
+                async with conn.begin_nested():
+                    await conn.run_sync(_migrate, BEFORE)
+
+        # Disconnecting the bank hides the import, but it is not undoing it.
+        status = text(
+            "UPDATE bank_connections SET status=:status WHERE id="
+            "(SELECT connection_id FROM bank_accounts WHERE id=:id)"
+        )
+        await cannot_downgrade()
+        await conn.execute(status, {"status": "disconnected", "id": ids["account"]})
+        await cannot_downgrade()
+
+        # After undo, a newly created movement remains marked on its hidden account.
         await conn.execute(
             text("UPDATE transactions SET account_id=:origin, original_status=NULL"),
             ids,
         )
+        await conn.execute(status, {"status": "active", "id": ids["origin"]})
+        await cannot_downgrade()
+        await conn.execute(status, {"status": "disconnected", "id": ids["origin"]})
         await conn.run_sync(_migrate, BEFORE)
         columns = await conn.run_sync(lambda c: inspect(c).get_columns("transactions"))
         assert {"original_account_id", "original_status"}.isdisjoint(
