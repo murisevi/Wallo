@@ -201,7 +201,7 @@ def test_a_server_that_stopped_halfway_only_delays_a_reload() -> None:
     assert not is_due(RELOAD, [attempt(ago(hours=1)), unfinished], NOON)
 
 
-@pytest.mark.parametrize(("minutes", "due"), [(9, False), (11, True)])
+@pytest.mark.parametrize(("minutes", "due"), [(9, False), (10, True), (11, True)])
 async def test_the_daily_sync_waits_for_a_day_without_any(
     db: AsyncSession, bank: Any, clock: Any, minutes: int, due: bool
 ) -> None:

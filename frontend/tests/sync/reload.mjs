@@ -312,16 +312,20 @@ async function whatIsOnScreenMeanwhile(browser, url) {
   await page.context().close();
 }
 
-/** A finger that goes down by `dy`. Made by hand: no driver can touch in every browser. */
-function drag(page, { on = 'h1', dx = 0, dy = 120, fingers = 1 } = {}) {
-  return page.evaluate(([selector, x, y, count]) => {
+/**
+ * A finger that goes down by `dy`, through the points of `via`. Made by hand: no driver can
+ * touch in every browser.
+ */
+function drag(page, { on = 'h1', dx = 0, dy = 120, via = [], fingers = 1 } = {}) {
+  return page.evaluate(([selector, x, y, points, count]) => {
     const target = document.querySelector(selector);
-    const touch = (type, name, points) =>
-      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { [name]: points }));
+    const touch = (type, name, touches) =>
+      target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { [name]: touches }));
     const start = { clientX: 150, clientY: 200 };
     for (let finger = 1; finger <= count; finger++) touch('touchstart', 'touches', Array(finger).fill(start));
+    for (const [right, down] of points) touch('touchmove', 'touches', [{ clientX: 150 + right, clientY: 200 + down }]);
     touch('touchend', 'changedTouches', [{ clientX: 150 + x, clientY: 200 + y }]);
-  }, [on, dx, dy, fingers]);
+  }, [on, dx, dy, via, fingers]);
 }
 
 async function pullingDown(browser, url) {
@@ -336,11 +340,12 @@ async function pullingDown(browser, url) {
   await page.goto(`${url}/budgets?installed`);
   await page.getByRole('button', { name: 'Nuevo presupuesto' }).waitFor();
   await expectSyncs(app, AUTOMATIC, 'opening the installed app');
-  await drag(page);
+  await drag(page, { via: [[2, 30], [4, 90]] });
   await expectSyncs(app, RELOAD, 'pulling');
   await drag(page, { dy: 60 });
   await drag(page, { dy: -120 });
   await drag(page, { dx: 90 });
+  await drag(page, { dx: 8, dy: 80, via: [[190, 0]] });
   await drag(page, { fingers: 2 });
   await expectSyncs(app, [], 'other gestures');
 
@@ -358,11 +363,15 @@ async function pullingDown(browser, url) {
     list.id = 'own-scroll';
     list.style.cssText = 'height: 50px; overflow-y: auto';
     list.append(Object.assign(document.createElement('p'), { style: 'height: 500px' }));
+    const chart = document.querySelector('main').appendChild(document.createElement('div'));
+    chart.className = 'recharts-wrapper';
+    chart.append(document.createElement('svg'));
   });
   await drag(page, { on: '#own-scroll p' });
+  await drag(page, { on: '.recharts-wrapper svg' });
   await page.getByRole('button', { name: 'Nuevo presupuesto' }).click();
   await drag(page, { on: 'dialog h2' });
-  await expectSyncs(app, [], 'away from the top, in a list and in a dialog');
+  await expectSyncs(app, [], 'away from the top, in a list, in a chart and in a dialog');
   await page.context().close();
 }
 

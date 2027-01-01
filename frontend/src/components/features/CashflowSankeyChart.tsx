@@ -338,7 +338,7 @@ export default function CashflowSankeyChart({ data }: Props) {
   }
 
   return (
-    <div ref={containerRef} className="relative w-full" style={{ height: HEIGHT }}>
+    <div ref={containerRef} data-chart className="relative w-full" style={{ height: HEIGHT }}>
       {layout && (
         <svg width={svgWidth} height={HEIGHT} style={{ overflow: 'visible' }}>
           <defs>
