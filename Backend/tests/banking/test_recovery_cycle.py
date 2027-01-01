@@ -392,8 +392,8 @@ async def test_a_payment_that_the_bank_moves_out_of_the_statement_is_not_repeate
     await life.sync()
     assert await visible(life) == before
 
-    # Another one of the same price, with its own reference and its own day.
-    life.santander.append(sent("ref-31", ("2026-09-30", MARKET, "-7.77")))
+    # Another one of the same price, on a day that the statement cannot reach.
+    life.santander.append(sent("ref-31", ("2026-10-04", MARKET, "-7.77")))
     await life.sync()
     assert len(await visible(life)) == len(before) + 1
 

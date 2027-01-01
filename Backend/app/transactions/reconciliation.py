@@ -27,7 +27,7 @@ import unicodedata
 from collections import Counter, defaultdict, deque
 from collections.abc import Collection, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import Enum, auto
 from typing import Any, TypeGuard
@@ -713,7 +713,7 @@ def make_plan(
 # ── Against an imported statement ────────────────────────────────────────────
 
 # How far the bank can move a payment. The matching of the statement uses the same.
-_MOVED_DAYS = 5
+_MOVED = timedelta(days=5)
 
 
 def _letters(text: str | None) -> str:
@@ -727,59 +727,46 @@ def _has_reference_of(row: Transaction, new: BankMovement) -> bool:
 
 
 def _has_text_of(row: Transaction, new: BankMovement) -> bool:
-    """One of them can be cut, or missing."""
-    a, b = _letters(row.description), _letters(new.description)
-    return a in b or b in a
-
-
-def _could_be(row: Transaction, new: BankMovement) -> bool:
-    """Whether the bank could be sending this import again with another date.
-
-    The reference is not enough, because a bank can use it again. Without it in common,
-    only two things together tell that it is another payment: both have a reference, and
-    each one has its value date.
-    """
-    if new.date is None or new.amount is None or _changes_what_is_fixed(row, new):
-        return False
-    is_near = abs((new.date - row.date).days) <= _MOVED_DAYS
-    has_value_date = None not in (row.value_date, new.value_date)
-    same_value_date = has_value_date and row.value_date == new.value_date
-    same_amount = row.amount == new.amount
-    if _has_reference_of(row, new):
-        return same_value_date or (is_near and (same_amount or _has_text_of(row, new)))
-    # What was cancelled is not something that was charged.
-    if not (is_near and same_amount) or new.status in CANCELLED:
-        return False
-    is_another = (
-        row.entry_reference
-        and new.entry_reference
-        and has_value_date
-        and not same_value_date
+    return bool(_letters(new.description)) and (
+        _letters(row.description) == _letters(new.description)
     )
-    return not is_another and _has_text_of(row, new)
+
+
+def _has_part_of_the_text_of(row: Transaction, new: BankMovement) -> bool:
+    """One of them can be cut. Without any text, nothing tells what it is."""
+    a, b = _letters(row.description), _letters(new.description)
+    return bool(a and b) and (a in b or b in a)
 
 
 class Imports:
     """The rows that a statement brought into the account, next to an answer.
 
-    Each one is a payment that the bank can send again. Within their first and last
-    dates nothing is added. Out of them, only what cannot be one of them.
+    Each one is a payment that the bank can send again, perhaps with another date, text
+    or reference. Nothing tells that one from another equal payment, so Wallo does not
+    try: within the days of the statement, and next to them, it adds nothing by itself.
+    The bank almost never sends such old days again, so this costs little.
     """
 
     def __init__(self, rows: Collection[Transaction]) -> None:
-        # Those that are not known to be in the answer.
-        self._free = {row.id: row for row in rows}
-        self._dates = [row.date for row in rows]
+        self._rows = rows
         self.unchanged = 0
         self.conflicts = 0
+        # Whether nothing that was charged is left out.
+        self.complete = True
+
+    def _doubt(self, new: BankMovement) -> None:
+        self.conflicts += 1
+        if new.status not in CANCELLED:
+            self.complete = False
 
     def set_aside(self, answer: Answer) -> Answer:
         """Take out of the answer what is of the period of the statement.
 
         A reference already represents all its versions. Each payment uses an import of
-        its settled day and signed amount: first its own, if something tells it.
+        its settled day and signed amount, if its reference or its text say that it is
+        that one. Any other is a conflict.
         """
-        if not self._free:
+        if not self._rows:
             return answer
         outside = Answer({}, [], answer.invalid)
         inside: list[BankMovement] = []
@@ -795,22 +782,22 @@ class Imports:
                 outside.loose.append((movement, fingerprint))
 
         by_day: dict[tuple[date, Decimal], list[Transaction]] = defaultdict(list)
-        for row in self._free.values():
+        for row in self._rows:
             by_day[row.date, row.amount].append(row)
-        for is_its_own in (_has_reference_of, _has_text_of, lambda *_: True):
+        for is_its_own in (_has_reference_of, _has_text_of, _has_part_of_the_text_of):
             remaining: list[BankMovement] = []
             for new in inside:
                 day = by_day.get((new.date, new.amount), [])  # type: ignore[arg-type]
-                if own := [row for row in day if is_its_own(row, new)]:
-                    day.remove(own[0])
-                    del self._free[own[0].id]
-                else:
+                own = next((row for row in day if is_its_own(row, new)), None)
+                # What was cancelled is not something that was charged.
+                if own is None or new.status in CANCELLED:
                     remaining.append(new)
+                else:
+                    day.remove(own)
+                    self.unchanged += 1
             inside = remaining
-        self.unchanged = len(self._dates) - len(self._free)
-        self.conflicts = len(inside)
         for new in inside:
-            self._use(new)
+            self._doubt(new)
         return outside
 
     def _is_covered(self, new: BankMovement | None) -> TypeGuard[BankMovement]:
@@ -820,30 +807,32 @@ class Imports:
         # loose row without an amount can only count as incomplete.
         if new.amount is None and new.entry_reference is None:
             return False
-        return min(self._dates) <= new.date <= max(self._dates)
+        days = [row.date for row in self._rows]
+        return min(days) <= new.date <= max(days)
 
-    def _use(self, new: BankMovement) -> bool:
-        """Whether its reference is of an import. If it is only one, it is that one."""
-        same = [
-            row
-            for row in self._free.values()
-            if _has_reference_of(row, new) and _could_be(row, new)
-        ]
-        if len(same) == 1:
-            del self._free[same[0].id]
-        return bool(same)
+    def _could_have(self, new: BankMovement) -> bool:
+        """Whether it could be one of them, whatever else the answer has."""
+        if any(_has_reference_of(row, new) for row in self._rows):
+            return True
+        days = [row.date for row in self._rows]
+        if new.date and min(days) - _MOVED <= new.date <= max(days) + _MOVED:
+            return True
+        settled = [row.value_date for row in self._rows if row.value_date]
+        return (
+            bool(settled)
+            and new.value_date is not None
+            and min(settled) <= new.value_date <= max(settled)
+        )
 
     def hold_back(self, plan: Plan) -> None:
-        """Do not add what could be an import with another date: it is a conflict.
+        """Do not add what could be an import. Neither is it joined to it.
 
-        Neither is it joined to it. If the bank sends the import too, in this answer or
-        in a later one, it is clear that there are two payments.
+        It looks at nothing else of the answer: another payment like it does not prove
+        which one is the import.
         """
-        others = [new for new in plan.inserts if not self._use(new)]
-        kept = [
-            new
-            for new in others
-            if not any(_could_be(row, new) for row in self._free.values())
-        ]
-        plan.conflicts += len(plan.inserts) - len(kept)
+        if not self._rows:
+            return
+        kept: list[BankMovement] = []
+        for new in plan.inserts:
+            (self._doubt if self._could_have(new) else kept.append)(new)
         plan.inserts = kept

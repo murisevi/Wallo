@@ -35,6 +35,7 @@ async def add_import(
     world: World, reference: str | None = None, day: str = BOOKED_DAY
 ) -> None:
     row = movement(world.main, "-18.00", date.fromisoformat(day))
+    row.description = SHOP
     row.original_account_id = world.second.id
     row.entry_reference = reference
     if reference:
@@ -62,11 +63,12 @@ async def test_distinct_equal_purchases_each_use_one_import(world: World) -> Non
     await add_import(world, "first")
     await add_import(world)
     before = everything(await world.rows())
-    lot = [booked("first"), booked("second", text="Otro comercio")]
+    lot = [booked("first", text="Otro texto"), booked("second", text=SHOP[:9])]
     assert await world.store(lot) == StorageResult(0, complete=True, unchanged=2)
-    assert await world.store([*lot, booked(None)]) == StorageResult(
-        0, complete=True, unchanged=2, conflicts=1
-    )
+    for more in (booked(None), booked("third", text="Otro comercio")):
+        assert await world.store([*lot, more]) == StorageResult(
+            0, complete=False, unchanged=2, conflicts=1
+        )
     assert everything(await world.rows()) == before
 
 
@@ -80,18 +82,19 @@ async def test_only_the_imported_dates_of_this_account_are_covered(
         booked(None, day="2026-04-03"),  # Inside the interval, but no imports that day.
         booked("income", indicator="CRDT"),
         booked("last", day="2026-04-04"),
-        booked("later", day="2026-04-05"),
+        booked("later", day="2026-04-10"),
+        booked("earlier", day="2025-12-02"),
     ]
     assert await world.store(lot) == StorageResult(
-        2, complete=True, unchanged=1, conflicts=2
+        2, complete=False, unchanged=1, conflicts=3
     )
     assert [row.date.isoformat() for row in await world.rows()] == [
-        "2025-12-01",
+        "2025-12-02",
         BOOKED_DAY,
         "2026-04-04",
-        "2026-04-05",
+        "2026-04-10",
     ]
-    assert await world.store(lot, world.second) == StorageResult(5, complete=True)
+    assert await world.store(lot, world.second) == StorageResult(6, complete=True)
 
 
 async def test_old_cancellation_cannot_change_a_pending_row(world: World) -> None:
@@ -119,10 +122,10 @@ async def test_a_bare_cancellation_takes_the_day_of_its_pending_version(
     await add_import(world)
     before = everything(await world.rows())
     bare = answer(status="CNCL", day=None, amount=None, indicator=None)
-    # Same day and amount as the import, which it uses, and another amount.
-    for amount, counted in (("18.00", "unchanged"), ("5.00", "conflicts")):
+    # It was not charged, so it is never the import, nor is anything missing.
+    for amount in ("18.00", "5.00"):
         lot = [pending(day=BOOKED_DAY, amount=amount), bare]
-        assert await world.store(lot) == StorageResult(0, complete=True, **{counted: 1})
+        assert await world.store(lot) == StorageResult(0, complete=True, conflicts=1)
     assert everything(await world.rows()) == before
 
 
@@ -161,7 +164,7 @@ async def test_imports_do_not_challenge_a_corrected_pending_row(
 # ── Sent again with another date, out of the imported days ────────────────────
 
 FIRST_DAY, LAST_DAY = "2026-04-02", "2026-04-20"
-# Each end of the statement, and a day just out of it.
+# Each end of the statement, and the day just out of it.
 ENDS = [(FIRST_DAY, "2026-04-01"), (LAST_DAY, "2026-04-21")]
 
 
@@ -193,83 +196,47 @@ def decide_about(rows: list[Transaction], *lot: dict[str, Any]) -> tuple[int, ..
     plan = make_plan(answer, Stored({}, []))
     imports.hold_back(plan)
     result = count_result(plan, imports)
-    assert result.complete
+    charged = [each for each in lot if each["status"] != "CNCL"]
+    assert result.complete == (not result.conflicts or not charged)
     return result.inserted, result.unchanged, result.conflicts
 
 
 @pytest.mark.parametrize(("day", "moved"), ENDS)
-@pytest.mark.parametrize(
-    ("stored", "sent", "keeps_value_date"),
-    [
-        ("same", "same", True),
-        ("same", "same", False),
-        ("same", "other", True),
-        ("same", None, True),
-        ("same", None, False),
-        (None, "same", True),
-        (None, "same", False),
-        (None, None, True),
-        (None, None, False),
-    ],
-)
-def test_an_import_sent_with_another_date_is_not_added(
-    day: str,
-    moved: str,
-    stored: str | None,
-    sent: str | None,
-    keeps_value_date: bool,
-) -> None:
-    rows = statement(day, entry_reference=stored)
-    value_date = day if keeps_value_date else moved
-    lot = booked(sent, day=moved, value_date=value_date)
-    assert decide_about(rows, lot) == (0, 0, 1)
-
-
-@pytest.mark.parametrize(("day", "moved"), ENDS)
+@pytest.mark.parametrize("reference", ["same", "other", None])
 @pytest.mark.parametrize(
     "changes",
     [
-        {"text": "Otro texto"},
+        {},
+        {"value_date": None},
+        {"text": "Otro comercio mas"},
+        {"text": None},
         {"amount": "17.00"},
-        {"amount": "17.00", "text": "Otro texto"},
-        {"text": " kiosk INVENTADO, Madrid", "value_date": None},
-        {"text": None, "amount": "17.00", "value_date": None},
+        {"indicator": "CRDT"},
+        {"currency": "DKK"},
         {"status": "PDNG"},
         {"status": "CNCL"},
-        {"day": "2026-08-01"},
     ],
 )
-def test_with_its_reference_it_can_also_change_in_something_else(
-    day: str, moved: str, changes: dict[str, Any]
-) -> None:
-    fields = {"day": moved, "value_date": day, "status": "BOOK", "amount": "18.00"}
-    lot = answer("same", **{**fields, **changes})
-    assert decide_about(statement(day, entry_reference="same"), lot) == (0, 0, 1)
-
-
-@pytest.mark.parametrize(("day", "moved"), ENDS)
-@pytest.mark.parametrize(
-    ("reference", "changes"),
-    [
-        ("new", {}),  # Another reference and another value date
-        (None, {"text": "Otro comercio mas"}),
-        (None, {"amount": "17.00"}),
-        (None, {"indicator": "CRDT"}),
-        (None, {"currency": "DKK"}),
-        (None, {"status": "CNCL"}),
-        (None, {"day": "2026-05-20"}),
-        # The bank uses the reference again, but it is something else.
-        ("same", {"indicator": "CRDT"}),
-        ("same", {"amount": "17.00", "text": "Otro comercio mas"}),
-        ("same", {"day": "2026-05-20"}),
-    ],
-)
-def test_another_payment_near_the_end_is_added(
+def test_nothing_next_to_the_statement_is_added(
     day: str, moved: str, reference: str | None, changes: dict[str, Any]
 ) -> None:
     fields = {"day": moved, "value_date": moved, "status": "BOOK", "amount": "18.00"}
     lot = answer(reference, **{**fields, **changes})
-    assert decide_about(statement(day, entry_reference="same"), lot) == (1, 0, 0)
+    for stored in ("same", None):
+        assert decide_about(statement(day, entry_reference=stored), lot) == (0, 0, 1)
+
+
+@pytest.mark.parametrize("day", [FIRST_DAY, LAST_DAY])
+def test_further_away_it_still_can_be_one_of_them(day: str) -> None:
+    """Because of its reference, or because it was settled in those days."""
+    rows = statement(day, entry_reference="same")
+    far = {"day": "2026-08-01", "value_date": "2026-08-01"}
+    for lot in (booked("same", **far), booked("new", **{**far, "value_date": day})):
+        assert decide_about(rows, lot) == (0, 0, 1)
+    for reference in ("new", None):
+        assert decide_about(rows, booked(reference, **far)) == (1, 0, 0)
+    no_value_dates = [imported(day, value_date=None)]
+    assert decide_about(no_value_dates, booked("new", **far)) == (1, 0, 0)
 
 
 @pytest.mark.parametrize("days", [5, 6])
@@ -280,53 +247,49 @@ def test_how_far_it_can_move(days: int) -> None:
         assert decide_about(statement(end), lot) == ((0, 0, 1), (1, 0, 0))[days > 5]
 
 
-def test_it_is_known_which_of_the_equal_ones_the_bank_sends() -> None:
-    """The one that it does not send at its day is the one that can have moved."""
-    for reference, text in (("stays", "Otro"), ("changed", "Un texto distinto")):
-        for order in (1, -1):
-            rows = [
-                imported(FIRST_DAY),
-                imported(LAST_DAY, entry_reference="moved"),
-                imported(LAST_DAY, "Un texto distinto", entry_reference="stays"),
-            ][::order]
-            lot = (
-                booked(reference, day=LAST_DAY, text=text),
-                booked(None, day="2026-04-21", value_date=LAST_DAY),
-            )
-            assert decide_about(rows, *lot) == (0, 1, 1)
+@pytest.mark.parametrize("order", [1, -1])
+def test_each_one_uses_its_own_import(order: int) -> None:
+    """First by reference, then by the whole text and then by a part of it."""
+    rows = [
+        imported(LAST_DAY, "Cafe"),
+        imported(LAST_DAY, "Cafe Prado"),
+        imported(LAST_DAY, "Cafe", entry_reference="known"),
+    ][::order]
+    lot = [
+        booked("known", day=LAST_DAY, text="Algo que no se parece"),
+        booked("a", day=LAST_DAY, text="CAFE PRADO"),
+        booked("b", day=LAST_DAY, text="Cafeteria"),
+    ]
+    assert decide_about(rows, *lot[::order]) == (0, 3, 0)
+    assert decide_about(rows, *lot, booked(None, day=LAST_DAY, text="Cafe")) == (
+        0,
+        3,
+        1,
+    )
 
 
-def test_an_import_found_by_its_reference_does_not_hold_another_back() -> None:
-    """Also when it only moves to another day of the statement."""
-    near = booked("new", day="2026-04-21", value_date=LAST_DAY)
-    for moved in ("2026-04-19", "2026-04-22"):
-        own = booked("same", day=moved, value_date=LAST_DAY)
-        rows = statement(LAST_DAY, entry_reference="same")
-        assert decide_about(rows, own, near) == (1, 0, 1)
-        assert decide_about(rows, near) == (0, 0, 1)
-    # Two imports can have that reference: nobody knows which one moved.
-    rows.append(imported(LAST_DAY, entry_reference="same"))
-    assert decide_about(rows, own, near) == (0, 0, 2)
+@pytest.mark.parametrize("text", [None, "Otra tienda"])
+def test_the_same_price_is_not_enough_to_be_an_import(text: str | None) -> None:
+    rows = statement(LAST_DAY, entry_reference="same")
+    assert decide_about(rows, booked("new", day=LAST_DAY, text=text)) == (0, 0, 1)
 
 
 @pytest.mark.parametrize(("day", "moved"), ENDS)
-async def test_it_is_never_stored_twice_and_the_simulation_says_it(
+async def test_the_simulation_says_what_is_stored(
     world: World, day: str, moved: str
 ) -> None:
     for each in (FIRST_DAY, LAST_DAY):
         await add_import(world, each, each)
-    text = "Movimiento inventado"
-    own = booked(day, day=moved, text=text)
-    near = booked("new", day=moved, text=text)
     before = everything(await world.rows())
+    own, near = booked(day, day=moved), booked("new", day=moved)
     for lot, expected in (
-        ([own], StorageResult(0, complete=True, conflicts=1)),
-        ([near], StorageResult(0, complete=True, conflicts=1)),
-        # The bank also sends the imported one, so there are two payments.
-        ([booked(day, day=day), near], StorageResult(1, complete=True, unchanged=1)),
-        # Once it is stored, it is known without the other.
-        ([near], StorageResult(0, complete=True, unchanged=1)),
-        ([near, own], StorageResult(0, complete=True, unchanged=1, conflicts=1)),
+        ([own], StorageResult(0, complete=False, conflicts=1)),
+        ([near, own], StorageResult(0, complete=False, conflicts=2)),
+        (
+            [booked(day, day=day), near],
+            StorageResult(0, complete=False, unchanged=1, conflicts=1),
+        ),
+        ([booked(day, day=day)], StorageResult(0, complete=True, unchanged=1)),
     ):
         async with world.sessions() as db:
             found = await diagnose(
@@ -336,9 +299,7 @@ async def test_it_is_never_stored_twice_and_the_simulation_says_it(
         simulated = {n: getattr(found.simulation, n) for n in asdict(expected)}
         assert simulated == asdict(expected)
         assert await world.store(lot) == expected
-        if not expected.inserted and lot[0] is own:
-            assert everything(await world.rows()) == before
-    assert len(await world.rows()) == 3
+        assert everything(await world.rows()) == before
 
 
 async def test_find_stored_never_offers_an_import_by_fingerprint(world: World) -> None:

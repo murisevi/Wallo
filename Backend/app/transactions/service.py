@@ -343,8 +343,9 @@ class StorageResult:
     """What came of an answer. Each of its movements is counted once."""
 
     inserted: int
-    # Whether Wallo has everything that the bank sent. A conflict does not change it:
-    # downloading the same again would not solve it.
+    # Whether Wallo has everything that the bank sent. A conflict does not change it,
+    # because downloading the same again would not solve it. Except next to an imported
+    # statement, where it can be a payment that is not anywhere.
     complete: bool
     updated: int = 0
     unchanged: int = 0
@@ -379,7 +380,7 @@ def count_result(plan: Plan, imports: Imports) -> StorageResult:
     """The counts of a plan, and of what ``separate_imports`` set aside before it."""
     return StorageResult(
         inserted=len(plan.inserts),
-        complete=plan.complete,
+        complete=plan.complete and imports.complete,
         updated=len(plan.updates),
         unchanged=plan.unchanged + imports.unchanged,
         incomplete=plan.incomplete,
