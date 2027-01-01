@@ -319,22 +319,27 @@ async def test_large_sync_uses_few_bounded_queries(db: AsyncSession) -> None:
 
     # References, fingerprints, what points to those rows and two about the account:
     # before and after locking them. The second time, only the first two.
-    assert len(statements) == 2 * (3 + 3 + 3 + 2) + 3 + (3 + 3)
-    assert sum(" IN (" not in sql for sql in statements) == 2 * 2
+    # One extra grouped lookup per answer, independent of the number of imports.
+    assert sum("original_account_id IS NOT NULL" in sql for sql in statements) == 3
+    assert len(statements) == 2 * (3 + 3 + 3 + 2) + 3 + (3 + 3) + 3
+    assert sum(" IN (" not in sql for sql in statements) == 2 * 2 + 3
     movements = [sql for sql in statements if "FROM transactions" in sql]
     assert len(movements) == len(statements) - 2 * 3
     assert all("account_id = ?" in sql for sql in movements)
     assert len(set(await stored_refs(db, account))) == 1200
 
 
-async def test_empty_response_runs_no_lookups(db: AsyncSession) -> None:
+async def test_empty_response_only_looks_for_what_waits(db: AsyncSession) -> None:
+    """What could be of a statement still waits, whatever the bank sends."""
     account = make_account()
     no_amount = {**raw_txn(None), "amount": None}
 
-    with patch.object(db, "execute", new=AsyncMock()) as execute:
-        assert await sync(db, account, []) == 0
-        assert await sync(db, account, [no_amount]) == 0
-    execute.assert_not_awaited()
+    with patch.object(db, "execute", wraps=db.execute) as execute:
+        for lot in ([], [no_amount]):
+            execute.reset_mock()
+            assert await sync(db, account, lot) == 0
+            [call] = execute.await_args_list
+            assert "original_account_id IS NOT NULL" in str(call.args[0])
 
 
 async def test_failures_leave_stored_rows_unchanged(db: AsyncSession) -> None:

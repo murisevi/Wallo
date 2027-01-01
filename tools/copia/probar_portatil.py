@@ -270,7 +270,14 @@ class Backup(unittest.TestCase):
                 ]
         self.assertLessEqual(p.EDITABLE, set(columns))
         watched = set(columns) - p.EDITABLE
-        for column in ("user_id", "value_date", "entry_reference"):
+        for column in (
+            "user_id",
+            "value_date",
+            "entry_reference",
+            # Sin ellas no se puede deshacer una importación.
+            "original_account_id",
+            "original_status",
+        ):
             self.assertIn(column, watched)
         # Una columna futura se vigila sin tocar la herramienta.
         add = "ALTER TABLE transactions ADD COLUMN futura TEXT;"

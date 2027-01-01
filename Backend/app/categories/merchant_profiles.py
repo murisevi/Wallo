@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
@@ -92,7 +93,7 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _needs_a_profile() -> ColumnElement[bool]:
+def needs_a_profile() -> ColumnElement[bool]:
     """Movements that Wallo decides, not the user, and that count somewhere."""
     # Whatever their category says: a sync could store it before knowing.
     is_taught = exists().where(
@@ -133,8 +134,43 @@ def question_about(
     return Question(name=name, payment_type=shop.type) if can_ask else None
 
 
-async def find_shops(db: AsyncSession) -> dict[str, Question]:
-    """What can be asked now, by the key of the shop: ROUND_SIZE of them at most."""
+async def find_questions(
+    db: AsyncSession, *whose: ColumnElement[bool]
+) -> dict[uuid.UUID, tuple[str, Question | None]]:
+    """Every one of these movements that can be asked about, now or in another try.
+
+    With the key of its shop, and None if its name cannot leave. ``find_shops`` looks at
+    the last movement of each shop and at those that are due, but both things change on
+    their own: these are all the names that they can give.
+    """
+    rows = (
+        await db.execute(
+            select(Transaction, User.name, BankAccount.name)
+            .join(User, User.id == Transaction.user_id)
+            .join(BankAccount, BankAccount.id == Transaction.account_id)
+            .outerjoin(Merchant, _ITS_PROFILE)
+            .where(
+                *whose,
+                needs_a_profile(),
+                or_(Merchant.key.is_(None), Merchant.status == "pending"),
+            )
+            .order_by(Transaction.id)
+        )
+    ).all()
+    parties = await read_merchants([transaction for transaction, _, _ in rows])
+    return {
+        transaction.id: (
+            transaction.merchant_key or "",
+            question_about(transaction, party, holder),
+        )
+        for (transaction, *holder), party in zip(rows, parties, strict=True)
+    }
+
+
+async def find_shops(
+    db: AsyncSession, limit: int | None = ROUND_SIZE
+) -> dict[str, Question]:
+    """Shops that can be asked about now, by key. Use limit=None for all of them."""
     latest = (
         select(
             Transaction.id,
@@ -147,7 +183,7 @@ async def find_shops(db: AsyncSession) -> dict[str, Question]:
         )
         .outerjoin(Merchant, _ITS_PROFILE)
         .where(
-            _needs_a_profile(),
+            needs_a_profile(),
             or_(
                 Merchant.key.is_(None),
                 and_(Merchant.status == "pending", Merchant.next_try_at <= _now()),
@@ -168,8 +204,10 @@ async def find_shops(db: AsyncSession) -> dict[str, Question]:
     shops: dict[str, Question] = {}
     parties = await read_merchants([transaction for transaction, _, _ in rows])
     for (transaction, *holder), party in zip(rows, parties, strict=True):
+        if limit is not None and len(shops) >= limit:
+            break
         question = question_about(transaction, party, holder)
-        if question and transaction.merchant_key and len(shops) < ROUND_SIZE:
+        if question and transaction.merchant_key:
             shops[transaction.merchant_key] = question
     return shops
 
@@ -289,7 +327,7 @@ async def ask_pending(sessions: Sessions, model: Model, find: Find) -> int:
     return asked
 
 
-def _was_undone() -> ColumnElement[bool]:
+def was_undone() -> ColumnElement[bool]:
     """It got its former category back, and keeps it."""
     return exists().where(
         CategoryRunChange.transaction_id == Transaction.id,
@@ -301,8 +339,8 @@ def _was_undone() -> ColumnElement[bool]:
 def _is_after_the_catalogue() -> ColumnElement[bool]:
     """It was stored when all the categories of the system were already there.
 
-    New categories bring new rules. What there was before them only changes with
-    app.categories.lot, where somebody looks at it first and it can be undone.
+    New categories bring new rules. Older movements require review via
+    app.categories.lot unless they are part of a reviewed import.
     """
     installed = (
         select(func.max(Category.created_at))
@@ -322,8 +360,9 @@ def _is_waiting() -> ColumnElement[bool]:
     return and_(
         Transaction.category_id.is_(None),
         Transaction.is_manually_corrected.is_(False),
-        ~_was_undone(),
-        _is_after_the_catalogue(),
+        ~was_undone(),
+        # A recovered movement retains the date it was first stored.
+        or_(Transaction.original_account_id.is_not(None), _is_after_the_catalogue()),
         Merchant.status == "done",
         Merchant.category_id.is_not(None),
         or_(
@@ -360,7 +399,7 @@ async def follow_corrections(sessions: Sessions, redis: Any | None) -> None:
                     Transaction.user_id == user_id,
                     Transaction.created_at >= since,
                     not_by_hand(),
-                    ~_was_undone(),
+                    ~was_undone(),
                 )
             )
             if await follow_what_was_taught(db, user_id, recent.all()):
@@ -412,7 +451,7 @@ async def delete_unused(db: AsyncSession) -> None:
         delete(Merchant).where(
             Merchant.status == "pending",
             Merchant.next_try_at <= now,
-            ~exists().where(_ITS_PROFILE, _needs_a_profile()),
+            ~exists().where(_ITS_PROFILE, needs_a_profile()),
         ),
     ):
         await db.execute(statement, execution_options={"synchronize_session": False})
