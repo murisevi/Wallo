@@ -25,11 +25,12 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.banking.client import EnableBankingClient
-from app.banking.models import BankConnection, BankSyncAttempt
+from app.banking.models import BankAccount, BankConnection, BankSyncAttempt
 from app.banking.schemas import SyncError
 from app.banking.service import (
     LIMIT_WINDOW,
     BankingService,
+    accounts_to_ask,
     as_aware,
     cleanup_abandoned_authorizations,
     has_expired,
@@ -139,11 +140,12 @@ def is_due(
 
 async def _claim(
     db: AsyncSession, user_id: uuid.UUID, trigger: Trigger, requested_at: datetime
-) -> tuple[dict[uuid.UUID, uuid.UUID], bool]:
+) -> tuple[dict[uuid.UUID, uuid.UUID], list[BankAccount], bool]:
     """Log an attempt for each connection to sync, before sending any request.
 
-    Returns the attempt of each connection, and whether another sync has finished since
-    this one was requested.
+    Returns the attempt of each connection, the accounts that it is for, and whether
+    another sync has finished since this one was requested. Only those accounts can be
+    asked for: whatever a renewal adds afterwards has not been counted here.
     """
     now = _now()
     # Locked, so that two servers cannot both take the last attempt of the day.
@@ -152,6 +154,7 @@ async def _claim(
         .where(BankConnection.user_id == user_id, BankConnection.status == "active")
         .order_by(BankConnection.id)
         .with_for_update()
+        .execution_options(populate_existing=True)
     )
     usable = [conn.id for conn in connections if not has_expired(conn, now)]
     attempts: dict[uuid.UUID, list[BankSyncAttempt]] = {id_: [] for id_ in usable}
@@ -185,8 +188,9 @@ async def _claim(
         )
         for connection_id, attempt_id in claimed.items()
     )
+    accounts = await accounts_to_ask(db, user_id, claimed) if claimed else []
     await db.commit()
-    return claimed, already_updated
+    return claimed, accounts, already_updated
 
 
 async def _finish(
@@ -229,7 +233,9 @@ async def sync_user(
     requested_at = _now()
     await db.commit()  # No transaction stays open while it waits for its turn
     async with _locks.setdefault(user_id, asyncio.Lock()):
-        claimed, already_updated = await _claim(db, user_id, trigger, requested_at)
+        claimed, accounts, already_updated = await _claim(
+            db, user_id, trigger, requested_at
+        )
         if not claimed:
             return already_updated
         _downloading.add(user_id)
@@ -239,7 +245,7 @@ async def sync_user(
                     user_id,
                     psu_ip=psu_ip,
                     psu_user_agent=psu_user_agent,
-                    connection_ids=claimed,
+                    accounts=accounts,
                 )
             except Exception:
                 await db.rollback()

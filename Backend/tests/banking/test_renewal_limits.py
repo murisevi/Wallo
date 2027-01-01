@@ -42,12 +42,15 @@ class Wallo:
         async with self.sessions() as db:
             return await sync_user(db, self.bank, self.user_id, trigger, **PSU)
 
-    async def renew(self, *uids: str, accounts: str = "BBVA") -> None:
-        """The bank gives a new session, with these accounts in this order."""
-        name = uuid.uuid4().hex
-        self.bank.create_session.return_value = bank_session(
-            name, *uids, same_accounts_as=accounts
-        )
+    async def renew(
+        self, *uids: str, accounts: str = "BBVA", session_id: str | None = None
+    ) -> None:
+        """The bank gives a session, new by default, with these accounts in order."""
+        name = session_id or uuid.uuid4().hex
+        await self.renew_with(bank_session(name, *uids, same_accounts_as=accounts))
+
+    async def renew_with(self, session: dict[str, Any]) -> None:
+        self.bank.create_session.return_value = session
         async with self.sessions() as db:
             service = BankingService(db, self.bank)
             started = await service.initiate_connection(
@@ -145,20 +148,27 @@ async def attempts_at(
             )
 
 
-async def test_two_consents_that_become_one_do_not_add_up(wallo: Wallo) -> None:
-    """Each account has spent two, at different times. So has the new connection."""
+async def two_consents(wallo: Wallo) -> tuple[uuid.UUID, uuid.UUID]:
+    """Of the same bank, which will know both accounts in the next session."""
     async with wallo.sessions() as db:
-        first = await add_connection(db, wallo.user_id, "one")
-        second = await add_connection(db, wallo.user_id, "two", bank_name="Other")
-    await attempts_at(wallo, first, 9, 5)
-    await attempts_at(wallo, second, 7, 3)
+        first = await add_connection(db, wallo.user_id, "one", session_id="first")
+        second = await add_connection(
+            db, wallo.user_id, "two", session_id="second", bank_name="Other"
+        )
     async with wallo.sessions.begin() as db:
-        # The bank knows them as the first and the second account of the same session.
         account = await db.scalar(
             select(BankAccount).where(BankAccount.external_uid == "two")
         )
         assert account is not None
         account.identification_hash = "hash-BBVA-1"
+    return first, second
+
+
+async def test_two_consents_that_become_one_do_not_add_up(wallo: Wallo) -> None:
+    """Each account has spent two, at different times. So has the new connection."""
+    first, second = await two_consents(wallo)
+    await attempts_at(wallo, first, 9, 5)
+    await attempts_at(wallo, second, 7, 3)
 
     await wallo.renew("one again", "two again")
 
@@ -198,3 +208,24 @@ async def test_a_renewal_that_works_ends_the_break(wallo: Wallo) -> None:
     await attempts_at(wallo, old, 1, error="rate_limited")
     await wallo.renew("new")
     assert await wallo.ask(Trigger.RELOAD, 1)
+
+
+async def test_a_visit_only_asks_for_the_accounts_that_it_claimed(
+    wallo: Wallo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The renewal ends between the claim and the download, and adds an account."""
+    first, _ = await two_consents(wallo)
+    await attempts_at(wallo, first, 10, 8, 6, 4)
+    claim = sync._claim
+
+    async def claim_and_renew(*args: Any) -> Any:
+        claimed = await claim(*args)
+        monkeypatch.setattr(sync, "_claim", claim)
+        await wallo.renew("one again", "two again", session_id="second")
+        return claimed
+
+    monkeypatch.setattr(sync, "_claim", claim_and_renew)
+    await wallo.ask(Trigger.VISIT, -2)
+
+    assert wallo.asked_as_automatic() == ["two"]
+    assert not await wallo.ask(Trigger.VISIT, 3)

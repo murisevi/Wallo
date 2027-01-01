@@ -144,6 +144,31 @@ class _Download:
     errors: list[Exception] = field(default_factory=list)
 
 
+async def accounts_to_ask(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    connection_ids: Collection[uuid.UUID] | None = None,
+) -> list[BankAccount]:
+    """The accounts of the active connections, or only of some of them.
+
+    Whoever counts the requests needs them from before letting go of the connections:
+    a renewal can add to one of them accounts that have already spent theirs.
+    """
+    query = (
+        select(BankAccount)
+        .join(BankConnection, BankAccount.connection_id == BankConnection.id)
+        .where(
+            BankAccount.user_id == user_id,
+            BankConnection.user_id == user_id,
+            BankConnection.status == "active",
+        )
+        .execution_options(populate_existing=True)
+    )
+    if connection_ids is not None:
+        query = query.where(BankConnection.id.in_(connection_ids))
+    return list(await db.scalars(query))
+
+
 def as_aware(value: datetime) -> datetime:
     """SQLite, used in tests, returns datetimes without their time zone."""
     return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
@@ -1520,16 +1545,7 @@ class BankingService:
         Kept for backwards compatibility — prefer ``sync_all`` which also
         refreshes transactions.
         """
-        result = await self._db.execute(
-            select(BankAccount)
-            .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-            .where(
-                BankAccount.user_id == user_id,
-                BankConnection.user_id == user_id,
-                BankConnection.status == "active",
-            )
-        )
-        accounts = result.scalars().all()
+        accounts = await accounts_to_ask(self._db, user_id)
         asked_for = {a.id: (a.connection_id, a.external_uid) for a in accounts}
         await self._db.commit()
 
@@ -1564,31 +1580,21 @@ class BankingService:
         user_id: uuid.UUID,
         psu_ip: str | None = None,
         psu_user_agent: str | None = None,
-        connection_ids: Collection[uuid.UUID] | None = None,
+        accounts: Sequence[BankAccount] | None = None,
     ) -> dict[uuid.UUID, SyncError | None]:
         """Refresh balances AND transactions for all active accounts.
 
-        ``connection_ids`` limits it to some of the connections. Returns what went
-        wrong with each one, or None if everything was downloaded and stored. The ones
-        whose answer was discarded are not there: nothing is known about them.
+        ``accounts`` are those of ``accounts_to_ask``, to ask only for some of them or
+        to have chosen them before. Returns what went wrong with each connection, or
+        None if everything was downloaded and stored. The ones whose answer was
+        discarded are not there: nothing is known about them.
 
         Pass ``psu_ip`` and ``psu_user_agent`` when the sync is triggered
         explicitly by the user — Enable Banking lifts the 4/day background
         fetch rate limit when PSU headers are present.
         """
-        query = (
-            select(BankAccount)
-            .join(BankConnection, BankAccount.connection_id == BankConnection.id)
-            .where(
-                BankAccount.user_id == user_id,
-                BankConnection.user_id == user_id,
-                BankConnection.status == "active",
-            )
-        )
-        if connection_ids is not None:
-            query = query.where(BankConnection.id.in_(connection_ids))
-        accounts = (await self._db.execute(query)).scalars().all()
-
+        if accounts is None:
+            accounts = await accounts_to_ask(self._db, user_id)
         errors = await self._refresh_accounts(
             user_id, accounts, psu_ip=psu_ip, psu_user_agent=psu_user_agent
         )
