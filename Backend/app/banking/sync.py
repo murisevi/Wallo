@@ -139,10 +139,11 @@ def is_due(
 
 async def _claim(
     db: AsyncSession, user_id: uuid.UUID, trigger: Trigger, requested_at: datetime
-) -> tuple[list[uuid.UUID], bool]:
+) -> tuple[dict[uuid.UUID, uuid.UUID], bool]:
     """Log an attempt for each connection to sync, before sending any request.
 
-    Also returns whether another sync has finished since this one was requested.
+    Returns the attempt of each connection, and whether another sync has finished since
+    this one was requested.
     """
     now = _now()
     # Locked, so that two servers cannot both take the last attempt of the day.
@@ -165,7 +166,7 @@ async def _claim(
     ):
         attempts[attempt.connection_id].append(attempt)
 
-    claimed = []
+    claimed = {}
     already_updated = False
     for connection_id, previous in attempts.items():
         if any(
@@ -174,30 +175,35 @@ async def _claim(
         ):
             already_updated = True
         elif is_due(trigger, previous, now):
-            claimed.append(connection_id)
+            claimed[connection_id] = uuid.uuid4()
     db.add_all(
         BankSyncAttempt(
+            id=attempt_id,
             connection_id=connection_id,
             is_attended=_is_attended(trigger),
             started_at=now,
         )
-        for connection_id in claimed
+        for connection_id, attempt_id in claimed.items()
     )
     await db.commit()
     return claimed, already_updated
 
 
 async def _finish(
-    db: AsyncSession, errors: dict[uuid.UUID, SyncError | None], started_after: datetime
+    db: AsyncSession,
+    claimed: dict[uuid.UUID, uuid.UUID],
+    errors: dict[uuid.UUID, SyncError | None],
 ) -> None:
+    """Note how each attempt ended.
+
+    Those without a result stay unfinished. They count as requests, but say neither that
+    the data is recent nor that the bank works: the user has renewed or disconnected it
+    meanwhile, or it has no accounts.
+    """
     for connection_id, error in errors.items():
         await db.execute(
             update(BankSyncAttempt)
-            .where(
-                BankSyncAttempt.connection_id == connection_id,
-                BankSyncAttempt.started_at >= started_after,
-                BankSyncAttempt.finished_at.is_(None),
-            )
+            .where(BankSyncAttempt.id == claimed[connection_id])
             .values(finished_at=_now(), error=error)
             .execution_options(synchronize_session=False)
         )
@@ -237,11 +243,10 @@ async def sync_user(
                 )
             except Exception:
                 await db.rollback()
-                await _finish(db, dict.fromkeys(claimed, "failed"), requested_at)
+                await _finish(db, claimed, dict.fromkeys(claimed, "failed"))
                 await db.commit()
                 raise
-            # A connection without accounts has nothing to go wrong.
-            await _finish(db, dict.fromkeys(claimed) | errors, requested_at)
+            await _finish(db, claimed, errors)
             await commit_and_invalidate_dashboard(db, redis, user_id)
         finally:
             _downloading.discard(user_id)

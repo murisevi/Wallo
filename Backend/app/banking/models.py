@@ -111,7 +111,7 @@ class BankSyncAttempt(Base):
     is_attended: Mapped[bool] = mapped_column(Boolean, nullable=False)
     started_at: Mapped[datetime] = mapped_column(_TZ, nullable=False)
     # Empty while it runs, and for good if it says nothing about this connection: the
-    # server stopped meanwhile, or it was spent with another consent.
+    # server stopped meanwhile, its answer was discarded, or it was of another consent.
     finished_at: Mapped[datetime | None] = mapped_column(_TZ, nullable=True)
     # A SyncError, or empty if everything was downloaded and stored.
     error: Mapped[str | None] = mapped_column(String(20), nullable=True)

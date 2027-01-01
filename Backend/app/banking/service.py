@@ -1198,16 +1198,16 @@ class BankingService:
                 psu_ip=psu_ip,
                 psu_user_agent=psu_user_agent,
             )
-            if active_id in errors:
-                self._db.add(
-                    BankSyncAttempt(
-                        connection_id=active_id,
-                        is_attended=True,
-                        started_at=started_at,
-                        finished_at=datetime.now(timezone.utc),
-                        error=errors[active_id],
-                    )
+            has_result = active_id in errors  # Not if it changed again meanwhile
+            self._db.add(
+                BankSyncAttempt(
+                    connection_id=active_id,
+                    is_attended=True,
+                    started_at=started_at,
+                    finished_at=datetime.now(timezone.utc) if has_result else None,
+                    error=errors.get(active_id),
                 )
+            )
             await self._db.commit()
             merchant_profiles.wake()
         response = [BankAccountResponse.model_validate(a) for a in accounts]
@@ -1569,7 +1569,8 @@ class BankingService:
         """Refresh balances AND transactions for all active accounts.
 
         ``connection_ids`` limits it to some of the connections. Returns what went
-        wrong with each one, or None if nothing did.
+        wrong with each one, or None if everything was downloaded and stored. The ones
+        whose answer was discarded are not there: nothing is known about them.
 
         Pass ``psu_ip`` and ``psu_user_agent`` when the sync is triggered
         explicitly by the user — Enable Banking lifts the 4/day background
@@ -1612,7 +1613,8 @@ class BankingService:
         The downloads run at the same time. What is slow is the bank, so no database
         transaction is left open meanwhile: anything pending is committed first.
         Before writing, ``_lock_unchanged`` checks that each account is still the one
-        that was asked for, so what arrives late is discarded (T3.5).
+        that was asked for, so what arrives late is discarded (T3.5). See ``sync_all``
+        for what it returns.
         """
         from app.recurring_charges.service import detect_and_upsert
         from app.refunds.service import match_refunds
@@ -1732,8 +1734,28 @@ class BankingService:
             if account.id not in unchanged:
                 continue
             found.setdefault(account.connection_id, []).extend(data.errors)
-        errors = {id_: _worst_error(list_) for id_, list_ in found.items()}
-        ended = [id_ for id_, error in errors.items() if error == "session_expired"]
+        # The user may have renewed the consent meanwhile. If the connection is the same
+        # and not all of its accounts are in this answer, it is not up to date.
+        missing = (
+            await self._db.execute(
+                select(BankAccount.connection_id, BankAccount.id).where(
+                    BankAccount.connection_id.in_(list(found)),
+                    BankAccount.id.not_in(list(unchanged)),
+                )
+            )
+        ).all()
+        incomplete = {connection_id for connection_id, _ in missing}
+        renewed = {connection_id for connection_id, id_ in missing if id_ in asked_for}
+        errors = {
+            id_: _worst_error(list_)
+            for id_, list_ in found.items()
+            if list_ or id_ not in incomplete
+        }
+        ended = [
+            id_
+            for id_, error in errors.items()
+            if error == "session_expired" and id_ not in renewed
+        ]
         if ended:
             await self._db.execute(
                 update(BankConnection)
