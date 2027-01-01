@@ -7,7 +7,9 @@ import {
   Sun, Umbrella, Anchor, Target, Trophy, X, type LucideIcon,
 } from 'lucide-react';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useHasChanged } from '@/hooks/useHasChanged';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import type { GoalUpdate, SavingsGoal } from '@/types/goals';
 
@@ -64,7 +66,7 @@ export function EditGoalModal({
   onCancel,
   isLoading,
 }: EditGoalModalProps) {
-  const { dialogRef, titleId, close } = useModalDialog();
+  const { dialogRef, titleId } = useModalDialog();
   const { name: shownName, coverField } = useAmountText();
   const fieldId = useId();
   const completeTriggerRef = useRef<HTMLButtonElement>(null);
@@ -79,6 +81,7 @@ export function EditGoalModal({
   const [deadline, setDeadline] = useState(goal.deadline ?? '');
   const [icon, setIcon] = useState(goal.icon);
   const [color, setColor] = useState(goal.color);
+  const hasChanges = useHasChanged(name, targetAmount, monthlyContribution, deadline, icon, color);
   const [confirmComplete, setConfirmComplete] = useState(false);
 
   useEffect(() => {
@@ -104,29 +107,28 @@ export function EditGoalModal({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onCancel}
-      onCancel={(event) => {
-        if (!confirmComplete) return;
-        event.preventDefault();
-        hasToggledConfirm.current = true;
-        setConfirmComplete(false);
-      }}
+      hasChanges={hasChanges}
+      busy={isLoading && 'Guardando el objetivo…'}
+      onEscape={
+        confirmComplete
+          ? () => {
+              hasToggledConfirm.current = true;
+              setConfirmComplete(false);
+            }
+          : undefined
+      }
       className="sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div>
         <div className="sheet-head flex items-center justify-between border-b border-[#f3f4f3] px-5 py-4">
           <h2 id={titleId} className="font-semibold text-[#303333]">Editar objetivo</h2>
-          <button
-            type="button"
-            aria-label="Cerrar"
-            onClick={close}
-            className="text-[#5d605f] hover:text-[#303333]"
-          >
+          <CloseButton aria-label="Cerrar" className="text-[#5d605f] hover:text-[#303333]">
             <X size={20} aria-hidden="true" />
-          </button>
+          </CloseButton>
         </div>
 
         <form onSubmit={handleSubmit} className="sheet-body max-h-[70vh] overflow-y-auto p-5 space-y-4">
@@ -272,13 +274,9 @@ export function EditGoalModal({
           )}
 
           <div className="sheet-actions flex gap-3 pt-2">
-            <button
-              type="button"
-              onClick={close}
-              className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
-            >
+            <CloseButton className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors">
               Cancelar
-            </button>
+            </CloseButton>
             <button
               type="submit"
               disabled={isLoading}
@@ -289,6 +287,6 @@ export function EditGoalModal({
           </div>
         </form>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

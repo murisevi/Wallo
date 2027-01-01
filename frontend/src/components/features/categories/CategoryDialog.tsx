@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useState } from 'react';
 import { X } from 'lucide-react';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useHasChanged } from '@/hooks/useHasChanged';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { useSetTransactionCategory } from '@/hooks/useTransactions';
 import { selectableCategories } from '@/lib/categories';
 import { followsByDefault, onlyThisReason } from '@/lib/category-scope';
@@ -34,8 +37,7 @@ interface CategoryDialogProps {
 
 export function CategoryDialog({ target, categories, onClose, onSaved }: CategoryDialogProps) {
   const { sentence, name } = useAmountText();
-  const titleId = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { dialogRef, titleId, close } = useModalDialog();
   const { categoryId, suggestedId, isIncome, isShop = false } = target;
   const current = categoryId ?? undefined;
   // Undefined until there is something to save: null is choosing to leave the gap.
@@ -46,12 +48,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
   const [saidFollow, setSaidFollow] = useState<boolean | null>(null);
   const mutation = useSetTransactionCategory();
 
-  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  const close = () => dialogRef.current?.close();
+  const hasChanges = useHasChanged(selected, saidFollow);
 
   const offered = selectableCategories(categories, categoryId);
   const chosen = offered.find((each) => each.id === selected) ?? null;
@@ -105,13 +102,12 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
   );
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) close();
-      }}
+      hasChanges={hasChanges}
+      busy={mutation.isPending && 'Guardando la categoría…'}
       className="sheet m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <div className="p-4 sm:p-6">
@@ -138,14 +134,12 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
               </p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={close}
+          <CloseButton
             aria-label="Cerrar"
             className="rounded-lg p-1 text-[#5d605f] transition-colors hover:bg-[#f3f4f3] hover:text-[#303333]"
           >
             <X size={16} />
-          </button>
+          </CloseButton>
         </div>
 
         <CategoryPicker
@@ -185,13 +179,9 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
 
         <div className="sheet-actions mt-4">
           <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={close}
-              className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
-            >
+            <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]">
               Cancelar
-            </button>
+            </CloseButton>
             <button
               type="button"
               onClick={handleSave}
@@ -208,7 +198,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
           )}
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
 

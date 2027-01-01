@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   Check,
   CreditCard,
@@ -15,9 +15,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { Amount, AmountInput, ConvertedAmount } from '@/components/features/amounts';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import {
   useRecurringChargeActions,
   useRecurringDetail,
@@ -70,6 +72,14 @@ const ANCHOR_LABELS: Record<RecurringAnchorType, string> = {
   FIXED_MONTH_DAY: 'Fecha anual',
 };
 
+/** What the form of the installments starts with. */
+function installmentValues(charge: RecurringCharge) {
+  return {
+    total: String(charge.installment_total ?? ''),
+    start: charge.installment_start_date ?? charge.first_seen_date ?? charge.last_seen_date,
+  };
+}
+
 export function RecurringDetailDrawer({
   chargeId,
   mainCurrency,
@@ -78,17 +88,9 @@ export function RecurringDetailDrawer({
   onActionMessage,
   children,
 }: RecurringDetailDrawerProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
+  const { dialogRef, titleId, close } = useModalDialog();
   const fieldId = useId();
   const { hidden, amount: formatAmountText, sentence, name, coverField } = useAmountText();
-
-  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  const close = () => dialogRef.current?.close();
 
   const { data: detail, isLoading, isError } = useRecurringDetail(chargeId);
   const { data: categories } = useCategories();
@@ -110,6 +112,17 @@ export function RecurringDetailDrawer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const isBusy = Object.values(actions).some((action) => action.isPending);
+  const hasEdits =
+    editing &&
+    form !== null &&
+    initialForm !== null &&
+    Object.keys(buildRecurringUpdate(initialForm, form)).length > 0;
+  const installment = detail && installmentValues(detail);
+  const hasInstallment =
+    showInstallment &&
+    !!installment &&
+    (installmentTotal !== installment.total || installmentStart !== installment.start);
+  const hasMerge = showMerge && mergeTargetId !== '';
 
   /** Callbacks of an action: say that it is done, or why it could not be. */
   function outcome<T>(failure: string, onSuccess: (result: T) => void) {
@@ -189,19 +202,18 @@ export function RecurringDetailDrawer({
   const candidates = detail ? mergeCandidates(detail, allSeries) : [];
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      onCancel={(event) => {
-        // The first Escape leaves the form, not the panel.
-        if (!editing) return;
-        event.preventDefault();
-        setEditing(false);
-      }}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) close();
-      }}
+      hasChanges={hasEdits || hasInstallment || hasMerge}
+      busy={
+        (actions.merge.isPending && 'Fusionando las series…') ||
+        (actions.remove.isPending && 'Eliminando la serie…') ||
+        (isBusy && 'Guardando los cambios…')
+      }
+      // The first Escape leaves the form, not the panel.
+      onEscape={editing && !hasEdits ? () => setEditing(false) : undefined}
       className="sheet m-0 ml-auto h-dvh max-h-none w-full max-w-lg flex-col bg-white p-0 shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm open:flex"
     >
       {/* Header */}
@@ -225,14 +237,12 @@ export function RecurringDetailDrawer({
               Editar
             </button>
           )}
-          <button
-            type="button"
-            onClick={close}
+          <CloseButton
             aria-label="Cerrar panel"
             className="rounded-xl p-1.5 text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333]"
           >
             <X size={18} />
-          </button>
+          </CloseButton>
         </div>
       </div>
 
@@ -532,13 +542,12 @@ export function RecurringDetailDrawer({
                 </div>
 
                 <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setEditing(false)}
+                  <CloseButton
+                    onLeave={() => setEditing(false)}
                     className="rounded-xl bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333]"
                   >
                     Cancelar
-                  </button>
+                  </CloseButton>
                   <button
                     type="submit"
                     disabled={isBusy}
@@ -642,12 +651,9 @@ export function RecurringDetailDrawer({
                 <button
                   type="button"
                   onClick={() => {
-                    setInstallmentTotal(String(detail.installment_total ?? ''));
-                    setInstallmentStart(
-                      detail.installment_start_date ??
-                        detail.first_seen_date ??
-                        detail.last_seen_date,
-                    );
+                    const { total, start } = installmentValues(detail);
+                    setInstallmentTotal(total);
+                    setInstallmentStart(start);
                     setShowInstallment((v) => !v);
                   }}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#e8f0f8] px-3.5 py-2 text-xs font-semibold text-[#0060ad] hover:bg-[#d9e6f3]"
@@ -937,6 +943,6 @@ export function RecurringDetailDrawer({
         )}
       </div>
       {children}
-    </dialog>
+    </ModalDialog>
   );
 }

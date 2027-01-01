@@ -7,7 +7,9 @@ import {
   Sun, Umbrella, Anchor, Target, Trophy, PlusCircle, X,
   type LucideIcon,
 } from 'lucide-react';
+import { useHasChanged } from '@/hooks/useHasChanged';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import type { GoalCreate } from '@/types/goals';
 
@@ -67,7 +69,7 @@ interface NewGoalModalProps {
 }
 
 export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProps) {
-  const { dialogRef, titleId, close } = useModalDialog();
+  const { dialogRef, titleId } = useModalDialog();
   const fieldId = useId();
   const nameInputRef = useRef<HTMLInputElement>(null);
   const firstPresetRef = useRef<HTMLButtonElement>(null);
@@ -80,6 +82,7 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
   const [deadline, setDeadline] = useState('');
   const [icon, setIcon] = useState('piggy-bank');
   const [color, setColor] = useState('#3B82F6');
+  const hasChanges = useHasChanged(name, targetAmount, monthlyContribution, deadline, icon, color);
 
   useEffect(() => {
     if (!hasChangedStep.current) return;
@@ -115,10 +118,12 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onCancel}
+      hasChanges={hasChanges}
+      busy={isLoading && 'Creando el objetivo…'}
       className="sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div>
@@ -126,14 +131,9 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
           <h2 id={titleId} className="font-semibold text-[#303333]">
             {step === 'preset' ? 'Nuevo objetivo' : 'Configurar objetivo'}
           </h2>
-          <button
-            type="button"
-            aria-label="Cerrar"
-            onClick={close}
-            className="text-[#5d605f] hover:text-[#303333]"
-          >
+          <CloseButton aria-label="Cerrar" className="text-[#5d605f] hover:text-[#303333]">
             <X size={20} aria-hidden="true" />
-          </button>
+          </CloseButton>
         </div>
 
         {step === 'preset' ? (
@@ -282,6 +282,6 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading }: NewGoalModalProp
           </form>
         )}
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

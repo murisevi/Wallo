@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { useModalDialog } from '@/hooks/useModalDialog';
 
 interface PhoneSheetProps {
@@ -12,23 +13,22 @@ interface PhoneSheetProps {
   children: ReactNode;
   /** Its buttons, always in sight at the bottom. */
   actions?: ReactNode;
+  /** What its contents are doing: see ModalDialog. */
+  busy?: string | false;
   /** A <Toast isInSheet>: the page cannot show it, because the sheet covers it. */
   notice?: ReactNode;
 }
 
 /** What comes up from the bottom of a phone, for what a computer shows in the page. */
-export function PhoneSheet({ title, titleId, onClose, children, actions, notice }: PhoneSheetProps) {
-  const { dialogRef, titleId: ownId, close, backdropProps } = useModalDialog();
+export function PhoneSheet({ title, titleId, onClose, children, actions, busy, notice }: PhoneSheetProps) {
+  const { dialogRef, titleId: ownId } = useModalDialog();
   const headingId = titleId ?? ownId;
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={headingId}
-      onClose={(event) => {
-        // In React it also comes from a dialog opened inside, such as a new recurring charge.
-        if (event.target === event.currentTarget) onClose();
-      }}
-      {...backdropProps}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={headingId}
+      onClose={onClose}
+      busy={busy}
       className="sheet m-auto w-full max-w-md rounded-2xl bg-[#faf9f8] p-0 text-left shadow-xl [--sheet-color:#faf9f8] backdrop:bg-black/40"
     >
       <div className="sheet-head flex items-center justify-between">
@@ -39,9 +39,9 @@ export function PhoneSheet({ title, titleId, onClose, children, actions, notice 
         >
           {title}
         </h2>
-        <button type="button" onClick={close} aria-label="Cerrar" className="text-[#5d605f]">
+        <CloseButton aria-label="Cerrar" className="text-[#5d605f]">
           <X size={22} aria-hidden="true" />
-        </button>
+        </CloseButton>
       </div>
       <div
         className={`px-(--sheet-x) ${actions ? '' : 'pb-[calc(1.25rem+var(--sheet-bottom))]'}`}
@@ -54,6 +54,6 @@ export function PhoneSheet({ title, titleId, onClose, children, actions, notice 
           </div>
         )}
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

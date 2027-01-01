@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import type { SavingsSummary } from '@/types';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { useHiddenAmounts } from '@/hooks/useHiddenAmounts';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { useCorrectSavings } from '@/hooks/useTransfers';
 import { areAmountsHidden } from '@/lib/hidden-amounts';
 import { parseBalance, SAVINGS_NAMES } from '@/lib/savings';
@@ -16,42 +18,37 @@ interface CorrectSavingsDialogProps {
 /** Type the balance that Revolut shows, to include the interests. */
 export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogProps) {
   const hidden = useHiddenAmounts();
-  const [typed, setTyped] = useState(savings.balance.replace('.', ','));
+  const saved = savings.balance.replace('.', ',');
+  const [typed, setTyped] = useState(saved);
   const correct = useCorrectSavings(savings);
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { dialogRef, titleId, close } = useModalDialog();
   const inputRef = useRef<HTMLInputElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const balance = parseBalance(typed);
 
-  // The browser keeps the focus inside and closes it with Escape.
   // When amounts are hidden, focus Cancel so the balance stays covered until touched.
   useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) {
-      dialog.showModal();
-      if (areAmountsHidden()) cancelRef.current?.focus();
-      else inputRef.current?.focus();
-    }
+    if (areAmountsHidden()) cancelRef.current?.focus();
+    else inputRef.current?.focus();
   }, []);
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby="correct-savings-title"
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) onClose();
-      }}
+      hasChanges={typed !== saved}
+      busy={correct.isPending && 'Guardando el saldo…'}
       className="sheet m-auto w-[calc(100vw-2rem)] max-w-sm rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (balance !== null) correct.mutate(balance, { onSuccess: onClose });
+          if (balance !== null) correct.mutate(balance, { onSuccess: close });
         }}
         className="p-5 sm:p-6"
       >
-        <h2 id="correct-savings-title" className="sheet-head text-base font-bold text-[#303333]">
+        <h2 id={titleId} className="sheet-head text-base font-bold text-[#303333]">
           Corregir saldo
         </h2>
         <p className="mt-1 text-xs text-[#5d605f]">
@@ -92,15 +89,13 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
         </p>
 
         <div className="sheet-actions mt-4 flex gap-2">
-          <button
+          <CloseButton
             ref={cancelRef}
-            type="button"
             autoFocus={hidden}
-            onClick={onClose}
             className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
           >
             Cancelar
-          </button>
+          </CloseButton>
           <button
             type="submit"
             disabled={balance === null || correct.isPending}
@@ -110,6 +105,6 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
           </button>
         </div>
       </form>
-    </dialog>
+    </ModalDialog>
   );
 }

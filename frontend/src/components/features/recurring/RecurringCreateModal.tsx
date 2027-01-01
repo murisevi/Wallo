@@ -1,11 +1,14 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { X } from 'lucide-react';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryOptions } from '@/components/features/categories/CategoryOptions';
 import { useCategories } from '@/hooks/useCategories';
+import { useHasChanged } from '@/hooks/useHasChanged';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { useRecurringChargeActions } from '@/hooks/useRecurringCharges';
 import { selectableCategories } from '@/lib/categories';
 import { periodicityLabel, toIsoDate } from '@/lib/recurring';
@@ -52,16 +55,8 @@ export function RecurringCreateModal({
   onClose,
   onCreated,
 }: RecurringCreateModalProps) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
+  const { dialogRef, titleId, close } = useModalDialog();
   const fieldId = useId();
-
-  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  const close = () => dialogRef.current?.close();
 
   const { data: categories } = useCategories();
   const { create } = useRecurringChargeActions();
@@ -88,6 +83,19 @@ export function RecurringCreateModal({
   const [contractEndDate, setContractEndDate] = useState('');
   const [notes, setNotes] = useState(initialValues?.notes ?? '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const hasChanges = useHasChanged(
+    displayName,
+    direction,
+    amount,
+    currency,
+    periodicity,
+    nextDate,
+    chosenId,
+    isInstallment,
+    installmentTotal,
+    contractEndDate,
+    notes,
+  );
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -130,15 +138,12 @@ export function RecurringCreateModal({
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      onClick={(event) => {
-        // From a movement, it is inside a row that also reacts to clicks.
-        event.stopPropagation();
-        if (event.target === dialogRef.current) close();
-      }}
+      hasChanges={hasChanges}
+      busy={create.isPending && 'Guardando el recurrente…'}
       className="sheet m-auto max-h-[92vh] w-[calc(100vw-2rem)] max-w-md overflow-y-auto whitespace-normal rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <div className="p-6">
@@ -153,14 +158,12 @@ export function RecurringCreateModal({
               Nuevo pago o cobro recurrente
             </h2>
           </div>
-          <button
-            type="button"
-            onClick={close}
+          <CloseButton
             aria-label="Cerrar modal"
             className="rounded-lg p-1 text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333]"
           >
             <X size={18} />
-          </button>
+          </CloseButton>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -378,13 +381,9 @@ export function RecurringCreateModal({
           )}
 
           <div className="sheet-actions flex gap-2 pt-2">
-            <button
-              type="button"
-              onClick={close}
-              className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] hover:bg-[#edeeed]"
-            >
+            <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] hover:bg-[#edeeed]">
               Cancelar
-            </button>
+            </CloseButton>
             <button
               type="submit"
               disabled={create.isPending}
@@ -395,6 +394,6 @@ export function RecurringCreateModal({
           </div>
         </form>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ArrowLeftRight } from 'lucide-react';
 import type { Transaction } from '@/types';
+import { useDialogOperation } from '@/components/features/ModalDialog';
 import { useRejectTransfer } from '@/hooks/useTransfers';
 import { activeRefund } from '@/lib/refunds';
 import { SAVINGS_NAMES } from '@/lib/savings';
@@ -20,6 +21,7 @@ interface TransferDetailsProps {
 export function TransferDetails({ transaction, onDone }: TransferDetailsProps) {
   const [linking, setLinking] = useState(false);
   const reject = useRejectTransfer();
+  useDialogOperation(reject.isPending && 'Guardando el cambio…');
   const transfer = activeTransfer(transaction);
   const kind = Number(transaction.amount) < 0 ? 'gasto' : 'ingreso';
 

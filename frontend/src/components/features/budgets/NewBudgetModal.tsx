@@ -3,7 +3,9 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useBudgetCategories, useCreateBudget } from '@/hooks/useBudgets';
+import { useHasChanged } from '@/hooks/useHasChanged';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryPicker } from '@/components/features/categories/CategoryPicker';
 import { budgetableCategories } from '@/lib/categories';
@@ -16,13 +18,14 @@ interface NewBudgetModalProps {
 }
 
 export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBudgetModalProps) {
-  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
+  const { dialogRef, titleId, close } = useModalDialog();
   const { data: categories = [] } = useBudgetCategories();
   const createMutation = useCreateBudget();
 
   const [categoryId, setCategoryId] = useState<string | null>();
   const [limit, setLimit] = useState('');
   const [error, setError] = useState('');
+  const hasChanges = useHasChanged(categoryId, limit);
 
   const availableCategories = budgetableCategories(categories).filter(
     (c) => !usedCategoryIds.has(c.id),
@@ -49,11 +52,12 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
   }
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      {...backdropProps}
+      hasChanges={hasChanges}
+      busy={createMutation.isPending && 'Creando el presupuesto…'}
       className="sheet m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div className="p-4 sm:p-6">
@@ -61,14 +65,12 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
           <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">
             Nuevo Presupuesto
           </h2>
-          <button
-            type="button"
-            onClick={close}
+          <CloseButton
             aria-label="Cerrar"
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </CloseButton>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -112,13 +114,9 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
           {error && <p role="alert" className="text-xs font-medium text-red-600">{error}</p>}
 
           <div className="sheet-actions flex gap-3 pt-1">
-            <button
-              type="button"
-              onClick={close}
-              className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors"
-            >
+            <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors">
               Cancelar
-            </button>
+            </CloseButton>
             <button
               type="submit"
               disabled={createMutation.isPending || availableCategories.length === 0}
@@ -129,6 +127,6 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
           </div>
         </form>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

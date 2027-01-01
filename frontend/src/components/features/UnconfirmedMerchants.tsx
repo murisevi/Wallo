@@ -216,6 +216,7 @@ export function UnconfirmedMerchants({
             title="Por confirmar"
             titleId="unconfirmed-title"
             onClose={sheet.onClose}
+            busy={confirm.isPending && 'Guardando las categorías…'}
             notice={sheet.notice}
           >
             {merchants.length > 0 ? (

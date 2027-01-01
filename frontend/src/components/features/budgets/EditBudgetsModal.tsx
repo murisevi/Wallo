@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import type { Budget } from '@/types/budget';
@@ -13,13 +14,15 @@ interface EditBudgetsModalProps {
   onClose: () => void;
 }
 
+const savedLimit = (budget: Budget) => parseFloat(budget.amount_limit).toFixed(2);
+
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
   const updateMutation = useUpdateBudgets();
   const deleteMutation = useDeleteBudget();
 
   const [limits, setLimits] = useState<Record<string, string>>(
-    Object.fromEntries(budgets.map((b) => [b.id, parseFloat(b.amount_limit).toFixed(2)])),
+    Object.fromEntries(budgets.map((b) => [b.id, savedLimit(b)])),
   );
   const [error, setError] = useState('');
 
@@ -50,12 +53,20 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   }
 
   const isPending = updateMutation.isPending || deleteMutation.isPending;
+  const hasChanges = budgets.some(
+    (b) => (limits[b.id] ?? savedLimit(b)) !== savedLimit(b),
+  );
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
+      hasChanges={hasChanges}
+      busy={
+        (updateMutation.isPending && 'Guardando los cambios…') ||
+        (deleteMutation.isPending && 'Eliminando el presupuesto…')
+      }
       className="sheet mx-auto mt-auto mb-4 sm:my-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <form
@@ -67,14 +78,12 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
       >
         <div className="sheet-head mb-5 flex items-center justify-between">
           <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">Editar Presupuestos</h2>
-          <button
-            type="button"
+          <CloseButton
             aria-label="Cerrar"
-            onClick={close}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </CloseButton>
         </div>
 
         <div className="sheet-body max-h-[60vh] space-y-3 overflow-y-auto pr-1">
@@ -124,13 +133,9 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
         {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{error}</p>}
 
         <div className="sheet-actions mt-5 flex gap-3">
-          <button
-            type="button"
-            onClick={close}
-            className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors"
-          >
+          <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors">
             Cancelar
-          </button>
+          </CloseButton>
           <button
             type="submit"
             disabled={isPending || budgets.length === 0}
@@ -140,6 +145,6 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
           </button>
         </div>
       </form>
-    </dialog>
+    </ModalDialog>
   );
 }

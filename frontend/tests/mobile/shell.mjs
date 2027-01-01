@@ -189,8 +189,6 @@ const SHEETS = [
   ['settings', 'Desvincular', 'Desvincular Demo', 'Desvincular'],
   ['settings', 'Más', 'Más', null],
 ];
-/** They hold what the user has written, so a touch outside does not close them. */
-const KEPT = ['Editar Presupuestos', 'Nuevo objetivo'];
 const KEYBOARD = 300;
 
 async function sheets(browser, url) {
@@ -248,8 +246,8 @@ async function sheets(browser, url) {
       assert.ok(await opener.evaluate((it) => it === document.activeElement), `focus back: ${what}`);
       await open();
       await page.touchscreen.tap(width / 2, Math.max(2, box.y - 8));
-      if (KEPT.includes(name)) assert.ok(await sheet.isVisible(), what);
-      else await sheet.waitFor({ state: 'detached' });
+      // With nothing written; closing.mjs has the rest.
+      await sheet.waitFor({ state: 'detached' });
     }
     await page.context().close();
   }));

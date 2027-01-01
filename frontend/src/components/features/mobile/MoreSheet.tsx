@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
 import { Amount } from '@/components/features/amounts';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { useDashboard } from '@/hooks/useDashboard';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
@@ -12,7 +13,7 @@ import { isInSection, MORE } from '@/lib/navigation';
 
 /** What is behind "Más" in the menu of a phone. */
 export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: () => void }) {
-  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
+  const { dialogRef, titleId, close } = useModalDialog();
   const { data } = useDashboard();
   const { name } = useAmountText();
   const next = data?.upcoming_charges[0];
@@ -36,11 +37,10 @@ export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: ()
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      {...backdropProps}
       className="sheet m-auto w-full max-w-md rounded-2xl bg-[#faf9f8] p-0 shadow-xl [--sheet-color:#faf9f8] backdrop:bg-black/40"
     >
       <div>
@@ -48,9 +48,9 @@ export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: ()
           <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">
             Más
           </h2>
-          <button type="button" onClick={close} aria-label="Cerrar" className="text-[#5d605f]">
+          <CloseButton aria-label="Cerrar" className="text-[#5d605f]">
             <X size={22} aria-hidden="true" />
-          </button>
+          </CloseButton>
         </div>
         <ul className="divide-y divide-[#f0f1f0] rounded-2xl bg-white shadow-card">
           {MORE.map((section) => {
@@ -79,6 +79,6 @@ export function MoreSheet({ pathname, onClose }: { pathname: string; onClose: ()
           })}
         </ul>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

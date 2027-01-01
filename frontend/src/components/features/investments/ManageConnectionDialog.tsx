@@ -2,11 +2,9 @@
 
 import { useState, type FormEvent } from 'react';
 import { AlertCircle, Trash2, X } from 'lucide-react';
-import {
-  useDisconnectBroker,
-  useSyncInvestments,
-  useUpdateConnection,
-} from '@/hooks/useInvestments';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
+import { useHasChanged } from '@/hooks/useHasChanged';
+import { useDisconnectBroker, useUpdateConnection } from '@/hooks/useInvestments';
 import { useModalDialog } from '@/hooks/useModalDialog';
 import type { InvestmentConnectionResponse } from '@/types/investments';
 import { BrokerDisconnectNotice } from './BrokerDisconnectNotice';
@@ -21,7 +19,7 @@ export function ManageConnectionDialog({
   connection,
   onClose,
 }: ManageConnectionDialogProps) {
-  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
+  const { dialogRef, titleId, close } = useModalDialog();
   const [token, setToken] = useState('');
   const [queryId, setQueryId] = useState(connection.query_id);
   const [expiresAt, setExpiresAt] = useState(connection.token_expires_at ?? '');
@@ -30,7 +28,7 @@ export function ManageConnectionDialog({
 
   const updateConnection = useUpdateConnection();
   const disconnectBroker = useDisconnectBroker();
-  const syncInvestments = useSyncInvestments();
+  const hasChanges = useHasChanged(token, queryId, expiresAt);
 
   function handleSave(e: FormEvent) {
     e.preventDefault();
@@ -77,14 +75,7 @@ export function ManageConnectionDialog({
 
     const shouldResync = Boolean(trimmedToken && connection.status === 'error') || queryChanged;
 
-    updateConnection.mutate(payload, {
-      onSuccess: () => {
-        if (shouldResync) {
-          syncInvestments.mutate();
-        }
-        close();
-      },
-    });
+    updateConnection.mutate({ data: payload, resync: shouldResync }, { onSuccess: close });
   }
 
   function handleDisconnect() {
@@ -106,11 +97,15 @@ export function ManageConnectionDialog({
         : null);
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      {...backdropProps}
+      hasChanges={hasChanges}
+      busy={
+        (updateConnection.isPending && 'Guardando los cambios…') ||
+        (disconnectBroker.isPending && 'Desconectando Interactive Brokers…')
+      }
       className="sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-3xl bg-white p-0 shadow-card-lg backdrop:bg-[#303333]/35 backdrop:backdrop-blur-sm"
     >
       <div className="p-6">
@@ -128,14 +123,12 @@ export function ManageConnectionDialog({
                 ` · Caduca el ${formatFullDate(connection.token_expires_at)}`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={close}
+          <CloseButton
             aria-label="Cerrar"
             className="rounded-full p-1.5 text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] transition-colors"
           >
             <X size={18} />
-          </button>
+          </CloseButton>
         </div>
 
         {errorMessage && (
@@ -210,13 +203,9 @@ export function ManageConnectionDialog({
           </div>
 
           <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={close}
-              className="rounded-full bg-[#f3f4f3] px-5 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors"
-            >
+            <CloseButton className="rounded-full bg-[#f3f4f3] px-5 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors">
               Cancelar
-            </button>
+            </CloseButton>
             <button
               type="submit"
               disabled={updateConnection.isPending}
@@ -262,6 +251,6 @@ export function ManageConnectionDialog({
           )}
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

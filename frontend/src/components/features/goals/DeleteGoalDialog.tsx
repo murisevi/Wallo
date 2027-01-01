@@ -3,6 +3,7 @@
 import { useId } from 'react';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
 import type { SavingsGoal } from '@/types/goals';
 
@@ -19,17 +20,18 @@ export function DeleteGoalDialog({
   onCancel,
   isLoading,
 }: DeleteGoalDialogProps) {
-  const { dialogRef, titleId, close } = useModalDialog();
+  const { dialogRef, titleId } = useModalDialog();
   const { name } = useAmountText();
   const descId = useId();
   const hasSavings = parseFloat(goal.current_amount) > 0;
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      aria-describedby={descId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onCancel}
+      busy={isLoading && 'Eliminando el objetivo…'}
+      aria-describedby={descId}
       className="sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-sm overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <div className="p-6">
@@ -46,13 +48,9 @@ export function DeleteGoalDialog({
           )}
         </p>
         <div className="sheet-actions mt-5 flex gap-3">
-          <button
-            type="button"
-            onClick={close}
-            className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
-          >
+          <CloseButton className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors">
             Cancelar
-          </button>
+          </CloseButton>
           <button
             type="button"
             onClick={onConfirm}
@@ -63,6 +61,6 @@ export function DeleteGoalDialog({
           </button>
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }

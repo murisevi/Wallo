@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import { PhoneSheet } from '@/components/features/mobile/PhoneSheet';
+import { useDialogOperation } from '@/components/features/ModalDialog';
 import { MovementAmount } from '@/components/features/MovementAmount';
 import { TransactionRecurringAction } from '@/components/features/recurring/TransactionRecurringAction';
 import { RefundDetails } from '@/components/features/refunds/RefundDetails';
@@ -136,6 +137,7 @@ interface ConfirmSuggestionProps {
 /** The same as opening the categories and saving what is already chosen there. */
 function ConfirmSuggestion({ transaction, category, onSaved }: ConfirmSuggestionProps) {
   const mutation = useSetTransactionCategory();
+  useDialogOperation(mutation.isPending && 'Guardando la categoría…');
   const target = targetOf(transaction);
   const follows = !onlyThisReason(target, category) && followsByDefault(target, category);
   return (

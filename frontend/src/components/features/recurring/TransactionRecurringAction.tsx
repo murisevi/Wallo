@@ -7,6 +7,7 @@ import {
   useRecurringChargeActions,
   useRecurringList,
 } from '@/hooks/useRecurringCharges';
+import { useDialogOperation } from '@/components/features/ModalDialog';
 import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { buildSeedCreateValues, periodicityLabel, recurringLinkLabel } from '@/lib/recurring';
@@ -35,6 +36,10 @@ export function TransactionRecurringAction({
   const isTransfer = Boolean(activeTransfer(transaction));
   const isZero = Number(transaction.amount) === 0;
   const actions = useRecurringChargeActions();
+  useDialogOperation(
+    (actions.linkOccurrence.isPending && 'Vinculando el movimiento…') ||
+      (actions.unlinkOccurrence.isPending && 'Desvinculando el movimiento…'),
+  );
 
   // Only fetch series list when the user opens the "Link to existing" picker
   const { data: recurringData, isLoading: loadingSeries } = useRecurringList(

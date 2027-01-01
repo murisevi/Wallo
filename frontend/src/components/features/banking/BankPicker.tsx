@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ExternalLink, Globe, Loader2, Search } from 'lucide-react';
 import { BankLogo } from '@/components/features/banking/BankLogo';
 import { useInstitutions } from '@/hooks/useConnections';
+import { useDialogOperation } from '@/components/features/ModalDialog';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { bankingApi } from '@/lib/api';
 import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
@@ -30,7 +31,12 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
   const [search, setSearch] = useState('');
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
   const { sentence } = useAmountText();
+  const [isAsking, setIsAsking] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+
+  // Until its page is known. Then the bank takes over, and on an iPhone with the app installed
+  // it opens on top: when the user closes it, this window has to let them go.
+  useDialogOperation(isAsking && 'Abriendo la página del banco…');
 
   const {
     data: institutions,
@@ -58,11 +64,14 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
     const key = institutionKey(bank);
     setConnectingKey(key);
     setConnectError(null);
+    setIsAsking(true);
     try {
       leaveForBank(await bankingApi.connect(bank.name, bank.country), returnTo);
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : 'Error al conectar con el banco.');
       setConnectingKey(null);
+    } finally {
+      setIsAsking(false);
     }
   }
 

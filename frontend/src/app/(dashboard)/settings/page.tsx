@@ -22,6 +22,7 @@ import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankClosures } from '@/components/features/banking/BankClosures';
 import { BankPicker } from '@/components/features/banking/BankPicker';
 import { DisconnectedBanks } from '@/components/features/banking/DisconnectedBanks';
+import { CloseButton, ModalDialog } from '@/components/features/ModalDialog';
 import { Toast } from '@/components/features/Toast';
 import { authApi, bankingApi } from '@/lib/api';
 import { normalizeBankSearch } from '@/lib/countries';
@@ -59,33 +60,27 @@ const MODAL =
   'sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-black/40';
 
 function AddBankModal({ onClose }: { onClose: () => void }) {
-  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
+  const { dialogRef, titleId, close } = useModalDialog();
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      {...backdropProps}
       className={MODAL}
     >
       <div>
         <div className="sheet-head flex items-center justify-between border-b border-gray-100 px-6 py-4">
           <h3 id={titleId} className="text-base font-bold text-[#1a1a1a]">Añadir banco</h3>
-          <button
-            type="button"
-            onClick={close}
-            aria-label="Cerrar"
-            className="text-gray-400 hover:text-gray-600"
-          >
+          <CloseButton aria-label="Cerrar" className="text-gray-400 hover:text-gray-600">
             <X size={18} />
-          </button>
+          </CloseButton>
         </div>
 
         <div className="sheet-body px-6 py-4">
           <BankPicker variant="list" returnTo="/settings" />
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -98,6 +93,7 @@ function DisconnectModal({
   onCancel,
   isPending,
   isExporting,
+  error,
 }: {
   connection: BankConnection;
   onConfirm: () => void;
@@ -105,14 +101,19 @@ function DisconnectModal({
   onCancel: () => void;
   isPending: boolean;
   isExporting: boolean;
+  error: string | null;
 }) {
-  const { dialogRef, titleId, close, backdropProps } = useModalDialog();
+  const { sentence } = useAmountText();
+  const { dialogRef, titleId, close } = useModalDialog();
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onCancel}
-      {...backdropProps}
+      busy={
+        (isPending && `Desvinculando ${connection.bank_name}…`) ||
+        (isExporting && 'Descargando el historial…')
+      }
       className={MODAL}
     >
       <div className="p-6">
@@ -153,25 +154,27 @@ function DisconnectModal({
           Descargar copia privada del historial (CSV)
         </button>
 
+        {error && (
+          <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+            {sentence(error)}
+          </p>
+        )}
+
         <div className="sheet-actions mt-4 flex gap-3">
-          <button
-            type="button"
-            onClick={close}
-            className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors"
-          >
+          <CloseButton className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">
             Cancelar
-          </button>
+          </CloseButton>
           <button
             type="button"
             onClick={onConfirm}
             disabled={isPending}
             className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60 transition-colors"
           >
-            {isPending ? <Loader2 size={15} className="mx-auto animate-spin" /> : 'Desvincular'}
+            {isPending ? 'Desvinculando…' : 'Desvincular'}
           </button>
         </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
 
@@ -294,8 +297,11 @@ export default function SettingsPage() {
 
   async function handleDisconnect() {
     if (!disconnectTarget) return;
+    const { id } = disconnectTarget;
     try {
-      const result = await disconnectBank.mutateAsync(disconnectTarget.id);
+      const result = await disconnectBank.mutateAsync(id);
+      // Only its own window: by now there may be another one.
+      setDisconnectTarget((current) => (current?.id === id ? null : current));
       setLastDisconnectNotice(result.bank_consent_notice);
       const suffix =
         result.external_closure_status === 'pending'
@@ -304,10 +310,8 @@ export default function SettingsPage() {
             ? ' (sesión cerrada en proveedor)'
             : '';
       showToast(`Banco desvinculado localmente${suffix}`, 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al desvincular el banco', 'error');
-    } finally {
-      setDisconnectTarget(null);
+    } catch {
+      // The window stays, and says it: a notice of the page would be under it.
     }
   }
 
@@ -562,7 +566,10 @@ export default function SettingsPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDisconnectTarget(conn)}
+                          onClick={() => {
+                            disconnectBank.reset();
+                            setDisconnectTarget(conn);
+                          }}
                           className="text-xs font-semibold text-red-600 hover:underline"
                         >
                           Desvincular
@@ -726,6 +733,11 @@ export default function SettingsPage() {
           onCancel={() => setDisconnectTarget(null)}
           isPending={disconnectBank.isPending}
           isExporting={exportingId === disconnectTarget.id}
+          error={
+            disconnectBank.isError
+              ? disconnectBank.error.message || 'No se pudo desvincular el banco.'
+              : null
+          }
         />
       )}
 

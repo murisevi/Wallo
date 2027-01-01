@@ -73,7 +73,6 @@ function ErrorWithoutDataView({
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const updateConnection = useUpdateConnection();
-  const syncInvestments = useSyncInvestments();
   const disconnectBroker = useDisconnectBroker();
 
   function handleSubmit(e: FormEvent) {
@@ -109,11 +108,7 @@ function ErrorWithoutDataView({
     };
     if (trimmedToken) payload.token = trimmedToken;
 
-    updateConnection.mutate(payload, {
-      onSuccess: () => {
-        syncInvestments.mutate();
-      },
-    });
+    updateConnection.mutate({ data: payload, resync: true });
   }
 
   const formError =
@@ -265,7 +260,7 @@ function ErrorWithoutDataView({
 
           <button
             type="submit"
-            disabled={updateConnection.isPending || syncInvestments.isPending}
+            disabled={updateConnection.isPending}
             className="inline-flex items-center gap-2 rounded-full bg-gradient-to-br from-[#0060ad] to-[#68abff] px-6 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60 transition-opacity"
           >
             <ShieldCheck size={16} />
