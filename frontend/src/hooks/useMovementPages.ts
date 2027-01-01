@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { joinPages, type JoinedPages } from '@/lib/movements';
 import { queries } from '@/lib/queries';
@@ -16,7 +16,11 @@ export interface MovementPages {
   isUpdating: boolean;
   /** All of it is there, but a part could not be asked for again. */
   isOutOfDate: boolean;
+  /** Read twice, and it still does not add up: something may be missing. */
+  isIncomplete: boolean;
   retry: () => void;
+  /** Reads again all that is loaded. */
+  reload: () => void;
 }
 
 /** The first pages of the movements, as one list. */
@@ -44,10 +48,35 @@ export function useMovementPages(filters: TransactionFilters, count: number): Mo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outdated]);
 
+  const reload = () =>
+    Promise.all(
+      pagesOf(filters, count).map(({ queryKey }) =>
+        queryClient.refetchQueries({ queryKey, exact: true }),
+      ),
+    );
+
+  // If it does not add up, all of it is read again, and only once.
+  const isSettled = !wanted.isFetching && !wanted.hasFailed && outdated.length === 0;
+  const readAgain = useRef<string | null>(null);
+  const [checked, setChecked] = useState<string | null>(null);
+  if (isSettled && !wanted.isUneven && checked !== null) setChecked(null);
+  useEffect(() => {
+    if (!isSettled) return;
+    if (!wanted.isUneven) readAgain.current = null;
+    else if (readAgain.current !== key) {
+      readAgain.current = key;
+      void reload().then(() => setChecked(key));
+    }
+    // Only when it settles: `reload` is another one each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSettled, wanted.isUneven, key]);
+
   return {
     list: isUpdating ? before : wanted,
     isUpdating,
     isOutOfDate: wanted.hasFailed && wanted.loaded === count,
+    isIncomplete: wanted.isUneven && checked === key,
+    reload: () => void reload(),
     retry: () =>
       void queryClient.refetchQueries({
         queryKey: ['transactions'],

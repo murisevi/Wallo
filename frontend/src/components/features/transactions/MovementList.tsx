@@ -194,7 +194,7 @@ export function MovementList({
   onOpenedGone,
 }: MovementListProps) {
   useMinuteTick(); // What was "Hoy" may be "Ayer" when the phone is unlocked.
-  const { list, isUpdating, isOutOfDate, retry } = useMovementPages(
+  const { list, isUpdating, isOutOfDate, isIncomplete, retry, reload } = useMovementPages(
     filters,
     Math.min(filters.page, MAX_PAGES),
   );
@@ -249,7 +249,23 @@ export function MovementList({
             {hasMore && list.loaded >= MAX_PAGES && (
               <p>Para ver los anteriores, elige unas fechas en los filtros.</p>
             )}
-            <p>{hasMore ? `${shown} de ${list.total} movimientos` : movementsLabel(list.total)}</p>
+            {isIncomplete ? (
+              <div role="status" className="space-y-2">
+                <p>La lista ha cambiado mientras se cargaba y puede faltar algún movimiento.</p>
+                <button
+                  type="button"
+                  onClick={reload}
+                  disabled={list.isFetching}
+                  className="min-h-11 rounded-xl px-4 text-[15px] font-bold text-[#0060ad] active:bg-white disabled:opacity-60"
+                >
+                  {list.isFetching ? 'Actualizando…' : 'Actualizar'}
+                </button>
+              </div>
+            ) : list.isUneven ? (
+              <p>Actualizando la lista…</p>
+            ) : (
+              <p>{hasMore ? `${shown} de ${list.total} movimientos` : movementsLabel(list.total)}</p>
+            )}
           </div>
         )}
       </div>

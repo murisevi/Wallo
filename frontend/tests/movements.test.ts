@@ -72,4 +72,18 @@ describe('the pages as one list', () => {
     assert.deepEqual(joinPages([{ ...old, isError: true }, recent]).outdated, []);
     assert.deepEqual(joinPages([page(['a']), page(['b'])]).outdated, []);
   });
+
+  it('knows when a movement is missing although the total is the same', () => {
+    const ids = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => `m${from + index}`);
+    const first = page(ids(0, 20), { total: 40, total_pages: 2 });
+    const isUneven = (...pages: MovementPage[]) => joinPages(pages).isUneven;
+    assert.equal(isUneven(first, page(ids(20, 40), { total: 40, total_pages: 2 })), false);
+    // One left and another arrived: the last of the first page is the first of the second.
+    assert.equal(isUneven(first, page(ids(19, 39), { total: 40, total_pages: 2 })), true);
+    // The last page is shorter, and the ones that are not loaded are not missing.
+    assert.equal(isUneven(first, page(ids(20, 23), { total: 23, total_pages: 2, dataUpdatedAt: 2 })), false);
+    assert.equal(isUneven(first, waiting), false);
+    assert.equal(isUneven(page([], { total: 0, total_pages: 1 })), false);
+    assert.equal(isUneven(waiting), false);
+  });
 });

@@ -71,6 +71,18 @@ export interface JoinedPages {
   hasFailed: boolean;
   /** Those from before something arrived or left: with them a movement could be missing. */
   outdated: number[];
+  /** There are not as many as there should be: something changed between two pages. */
+  isUneven: boolean;
+}
+
+/**
+ * Whether the pages have as many different movements as the server says. If one left and another
+ * arrived between two of them, the total is the same, and one is twice and another in none.
+ */
+function areUneven(pages: TransactionList[], total: number): boolean {
+  if (pages.length === 0) return false;
+  const ids = new Set(pages.flatMap(({ transactions }) => transactions.map(({ id }) => id)));
+  return ids.size !== Math.min(total, pages.length * pages[0].page_size);
 }
 
 /** The first pages as one list. It ends at the first one that is missing, without gaps. */
@@ -88,6 +100,7 @@ export function joinPages(pages: MovementPage[]): JoinedPages {
   return {
     movements: loaded.flatMap(({ data }) => data.transactions),
     total: newest?.data.total ?? 0,
+    isUneven: areUneven(loaded.map(({ data }) => data), newest?.data.total ?? 0),
     loaded: loaded.length,
     totalPages: newest?.data.total_pages ?? 1,
     isPending: loaded.length === 0,

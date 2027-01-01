@@ -240,6 +240,52 @@ async function pages(browser, url) {
   await close();
 }
 
+/** One leaves and another arrives between two pages: the total is the same, and one is missing. */
+async function uneven(browser, url) {
+  const shown = (page) => page.locator('[data-movement]').evaluateAll((all) => all.map((one) => one.dataset.movement));
+  const swap = (bank, id) => {
+    bank.movements.pop();
+    bank.add(id, 0, { description: 'Recién llegado' });
+  };
+  const { page, row, bank, asked, close } = await openPhone(browser, url, { count: 40 });
+  const lists = () => asked.filter((path) => path === '/transactions/').length;
+  swap(bank, 'new');
+  await page.getByRole('button', { name: 'Ver más' }).tap();
+  await row('new').waitFor();
+  assert.deepEqual(await shown(page), bank.movements.map(({ id }) => id));
+  await page.getByText('40 movimientos', { exact: true }).waitFor();
+  assert.equal(lists(), 4, 'the two pages, twice');
+  await close();
+
+  // It changes each time that it is read: it stops, and does not say that all of it is there.
+  const other = await openPhone(browser, url, { count: 40 });
+  let changes = 0;
+  const server = { isMoving: true };
+  await other.page.route('**/transactions/?*page=2*', async (route) => {
+    if (server.isMoving) swap(other.bank, `new${(changes += 1)}`);
+    await route.fallback();
+  });
+  // The first page is always from before the change.
+  const first = { json: other.bank.list({ page: 1 }) };
+  await other.page.route('**/transactions/?*', async (route) => {
+    const isFirst = !route.request().url().includes('page=2');
+    if (!server.isMoving || !isFirst || route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill({ ...first, headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  await other.page.getByRole('button', { name: 'Ver más' }).tap();
+  const warning = other.page.getByText('puede faltar algún movimiento');
+  await warning.waitFor();
+  await other.page.waitForTimeout(600);
+  assert.equal(changes, 2, 'only once more');
+  assert.equal(await other.page.getByText('40 movimientos', { exact: true }).count(), 0);
+  server.isMoving = false;
+  await other.page.getByRole('button', { name: 'Actualizar', exact: true }).tap();
+  await warning.waitFor({ state: 'detached' });
+  await other.page.getByText('40 movimientos', { exact: true }).waitFor();
+  assert.deepEqual(await shown(other.page), other.bank.movements.map(({ id }) => id));
+  await other.close();
+}
+
 /** The filters take the place of their sheet: one step back leaves the list as it was. */
 async function filters(browser, url) {
   const { page, row, asked, bank, close } = await openPhone(browser, url);
@@ -509,7 +555,7 @@ async function many(browser, url) {
 }
 
 const TESTS = {
-  list, sheetAndBack, elsewhereAndBack, reloadWithSheet, changes, pages, filters, toConfirm, pulling, eyeClosed, sizes,
+  list, sheetAndBack, elsewhereAndBack, reloadWithSheet, changes, pages, uneven, filters, toConfirm, pulling, eyeClosed, sizes,
 };
 
 const only = process.env.ONLY?.split(',');
