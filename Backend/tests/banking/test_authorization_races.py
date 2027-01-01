@@ -714,6 +714,44 @@ async def test_the_second_of_two_renewals_stays(committed: Sessions) -> None:
     assert connection.last_success_at is not None
 
 
+@pytest.mark.parametrize("is_cleaned", [False, True])
+async def test_a_renewal_that_is_never_finished_changes_nothing(
+    committed: Sessions, is_cleaned: bool
+) -> None:
+    """The user leaves before going to the bank, while a reload is downloading."""
+    async with committed() as db:
+        user_id = await add_user(db)
+        connection_id = await add_connection(db, user_id, "same", session_id="known")
+    scene = LateAnswer(committed, user_id)
+
+    await scene.arrives_after(
+        lambda: _start(committed, scene.bank, user_id, renews=connection_id)
+    )
+
+    # The previous consent is still the good one: its answer was stored.
+    (bank,) = (await scene.banks()).values()
+    assert (bank.id, bank.status, bank.sync_error) == (connection_id, "active", None)
+    assert bank.last_success_at is not None
+    async with committed() as db:
+        account = (await db.scalars(select(BankAccount))).one()
+        assert account.balance_amount == Decimal("5.00")
+        if is_cleaned:
+            later = _now() + timedelta(hours=1)
+            assert await cleanup_abandoned_authorizations(db, now=later) == 1
+            await db.commit()
+        # And it is asked as always, with the other one unfinished or forgotten.
+        assert await sync_user(db, scene.bank, user_id, Trigger.USER)
+    (bank,) = (await scene.banks()).values()
+    assert (bank.id, bank.sync_error) == (connection_id, None)
+
+    await scene.renew("another", "new")
+
+    (renewed,) = (await scene.banks()).values()
+    assert renewed.id != connection_id
+    assert (renewed.status, renewed.sync_error) == ("active", None)
+    assert renewed.last_success_at is not None
+
+
 async def test_the_accounts_that_stay_are_up_to_date(committed: Sessions) -> None:
     """Only one of the two is renewed, and its new consent does not work."""
     async with committed() as db:
