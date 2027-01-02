@@ -122,7 +122,8 @@ function DisconnectModal({
         <h3 id={titleId} className="sheet-head text-base font-bold text-[#1a1a1a]">
           Desvincular {connection.bank_name}
         </h3>
-        <p className="mt-1.5 text-xs text-gray-500">
+        <div className="sheet-body">
+          <p className="mt-1.5 text-xs text-gray-500">
           Esta acción separa tres efectos para que sepas exactamente qué cambia:
         </p>
 
@@ -156,11 +157,12 @@ function DisconnectModal({
           Descargar copia privada del historial (CSV)
         </button>
 
-        {error && (
-          <p role="alert" className="mt-3 text-xs font-medium text-red-600">
-            {problem(error)}
-          </p>
-        )}
+          {error && (
+            <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+              {problem(error)}
+            </p>
+          )}
+        </div>
 
         <div className="sheet-actions mt-4 flex gap-3">
           <CloseButton className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">

@@ -277,8 +277,8 @@ export function RecurringDetailDrawer({
         </p>
       )}
 
-      {/* Scrollable body: on a phone it is the whole sheet that scrolls */}
-      <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6 movil:flex-none movil:overflow-visible movil:px-5 movil:pb-[calc(1.25rem+var(--safe-bottom))]">
+      {/* Scrollable body */}
+      <div className="sheet-body flex-1 overflow-y-auto px-6 py-5 space-y-6 movil:px-5">
         {isLoading && (
           <div className="space-y-3">
             <div className="h-20 animate-pulse rounded-2xl bg-[#f3f4f3]" />

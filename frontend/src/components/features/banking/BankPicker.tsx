@@ -149,7 +149,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
       )}
 
       {/* Results */}
-      <div className={isGrid ? undefined : 'max-h-72 overflow-y-auto pr-0.5'}>
+      <div className={isGrid ? undefined : 'max-h-72 overflow-y-auto pr-0.5 movil:max-h-none movil:overflow-visible'}>
         {isLoading ? (
           <div className={`flex flex-col items-center justify-center gap-2 ${isGrid ? 'py-16' : 'py-10'}`}>
             <Loader2 size={isGrid ? 28 : 22} className="animate-spin text-[#0060ad]" />

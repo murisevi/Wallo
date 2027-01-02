@@ -80,49 +80,51 @@ export function NewBudgetModal({ month, year, usedCategoryIds, onClose }: NewBud
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <DialogFields className="space-y-4">
-            <div>
-              <p className="mb-1.5 text-xs font-bold uppercase tracking-widest text-[#5d605f]">
-                Categoría
-              </p>
-              {availableCategories.length === 0 ? (
-                <p className="rounded-xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#5d605f]">
-                  Ya tienes presupuesto en todas las categorías para este mes.
+          <div className="sheet-body">
+            <DialogFields className="space-y-4">
+              <div>
+                <p className="mb-1.5 text-xs font-bold uppercase tracking-widest text-[#5d605f]">
+                  Categoría
                 </p>
-              ) : (
-                <CategoryPicker
-                  categories={availableCategories}
-                  value={categoryId}
-                  onChange={setCategoryId}
-                  isOpen={isListOpen}
-                  onOpenChange={setIsListOpen}
-                  used={budgetable.filter((c) => usedCategoryIds.has(c.id))}
+                {availableCategories.length === 0 ? (
+                  <p className="rounded-xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#5d605f]">
+                    Ya tienes presupuesto en todas las categorías para este mes.
+                  </p>
+                ) : (
+                  <CategoryPicker
+                    categories={availableCategories}
+                    value={categoryId}
+                    onChange={setCategoryId}
+                    isOpen={isListOpen}
+                    onOpenChange={setIsListOpen}
+                    used={budgetable.filter((c) => usedCategoryIds.has(c.id))}
+                  />
+                )}
+              </div>
+
+              <div className={isChoosing ? 'hidden' : undefined}>
+                <label
+                  htmlFor="new-budget-limit"
+                  className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[#5d605f]"
+                >
+                  Límite mensual (€)
+                </label>
+                <AmountInput
+                  id="new-budget-limit"
+                  type="number"
+                  inputMode="decimal"
+                  min="0.01"
+                  step="0.01"
+                  placeholder="0,00"
+                  wrapperClassName="w-full text-sm"
+                  value={limit}
+                  onChange={(e) => setLimit(e.target.value)}
+                  className="w-full rounded-xl border border-[#e8e9e8] bg-[#f3f4f3] px-4 py-2.5 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
                 />
-              )}
-            </div>
+              </div>
 
-            <div className={isChoosing ? 'hidden' : undefined}>
-              <label
-                htmlFor="new-budget-limit"
-                className="mb-1.5 block text-xs font-bold uppercase tracking-widest text-[#5d605f]"
-              >
-                Límite mensual (€)
-              </label>
-              <AmountInput
-                id="new-budget-limit"
-                type="number"
-                inputMode="decimal"
-                min="0.01"
-                step="0.01"
-                placeholder="0,00"
-                wrapperClassName="w-full text-sm"
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-                className="w-full rounded-xl border border-[#e8e9e8] bg-[#f3f4f3] px-4 py-2.5 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
-              />
-            </div>
-
-          </DialogFields>
+            </DialogFields>
+          </div>
 
           {error && <p role="alert" className="text-xs font-medium text-red-600">{problem(error)}</p>}
 

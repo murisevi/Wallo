@@ -169,7 +169,8 @@ export function RecurringCreateModal({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          <DialogFields className="space-y-4">
+          <div className="sheet-body">
+            <DialogFields className="space-y-4">
             {/* Direction toggle */}
             <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f3f4f3] p-1">
               {(
@@ -377,7 +378,8 @@ export function RecurringCreateModal({
               />
             </div>
 
-          </DialogFields>
+            </DialogFields>
+          </div>
 
           {errorMsg && (
             <p role="alert" className="text-xs font-medium text-red-600">

@@ -165,8 +165,9 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalMo
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="sheet-body max-h-[70vh] overflow-y-auto p-5 space-y-4">
-            <DialogFields className="space-y-4">
+          <form onSubmit={handleSubmit} className="max-h-[70vh] overflow-y-auto p-5 space-y-4">
+            <div className="sheet-body">
+              <DialogFields className="space-y-4">
               <div>
                 <label htmlFor={`${fieldId}-name`} className="mb-1 block text-xs font-medium text-[#5d605f]">
                   Nombre del objetivo *
@@ -265,7 +266,8 @@ export function NewGoalModal({ onSubmit, onCancel, isLoading, error }: NewGoalMo
                   ))}
                 </div>
               </fieldset>
-            </DialogFields>
+              </DialogFields>
+            </div>
             {error && (
               <p role="alert" className="text-xs font-medium text-red-600">
                 {problem(error)}

@@ -150,44 +150,46 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
           </CloseButton>
         </div>
 
-        <DialogFields>
-          <CategoryPicker
-            key={String(showsOther)}
-            categories={listed}
-            value={selected}
-            onChange={setSelected}
-            suggestedId={suggestedId}
-            allowNone={!isShop}
-            isOpen={isListOpen}
-            onOpenChange={setIsListOpen}
-          />
-          {!isShop && (!isPhone || isChoosing) && (
-            <button
-              type="button"
-              onClick={handleOther}
-              className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline movil:min-h-11"
-            >
-              {isIncome
-                ? showsOther
-                  ? 'No es una devolución'
-                  : 'Me devuelven un gasto'
-                : showsOther
-                  ? 'Ver las categorías de gastos'
-                  : 'Ver las categorías de ingresos'}
-            </button>
-          )}
+        <div className="sheet-body">
+          <DialogFields>
+            <CategoryPicker
+              key={String(showsOther)}
+              categories={listed}
+              value={selected}
+              onChange={setSelected}
+              suggestedId={suggestedId}
+              allowNone={!isShop}
+              isOpen={isListOpen}
+              onOpenChange={setIsListOpen}
+            />
+            {!isShop && (!isPhone || isChoosing) && (
+              <button
+                type="button"
+                onClick={handleOther}
+                className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline movil:min-h-11"
+              >
+                {isIncome
+                  ? showsOther
+                    ? 'No es una devolución'
+                    : 'Me devuelven un gasto'
+                  : showsOther
+                    ? 'Ver las categorías de gastos'
+                    : 'Ver las categorías de ingresos'}
+              </button>
+            )}
 
-          {selected === undefined || isChoosing ? null : onlyThisBecause ? (
-            <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
-          ) : (
-            <fieldset className="mt-3 space-y-0.5">
-              <legend className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-                Aplicar a
-              </legend>
-              {target.scope === 'merchant_default' ? [forAll, forThis] : [forThis, forAll]}
-            </fieldset>
-          )}
-        </DialogFields>
+            {selected === undefined || isChoosing ? null : onlyThisBecause ? (
+              <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
+            ) : (
+              <fieldset className="mt-3 space-y-0.5">
+                <legend className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                  Aplicar a
+                </legend>
+                {target.scope === 'merchant_default' ? [forAll, forThis] : [forThis, forAll]}
+              </fieldset>
+            )}
+          </DialogFields>
+        </div>
 
         <div className="sheet-actions mt-4">
           <div className="flex gap-2">

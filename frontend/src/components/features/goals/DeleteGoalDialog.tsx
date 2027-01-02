@@ -39,22 +39,24 @@ export function DeleteGoalDialog({
     >
       <div className="p-6">
         <h2 id={titleId} className="sheet-head text-lg font-semibold text-[#303333]">Eliminar objetivo</h2>
-        <p id={descId} className="mt-2 text-sm text-[#5d605f]">
-          {hasSavings ? (
-            <>
-              ¿Eliminar &quot;{name(goal.name)}&quot;? Tienes{' '}
-              <Amount value={goal.current_amount} currency="EUR" /> acumulados en este objetivo.
-              Esta acción no se puede deshacer.
-            </>
-          ) : (
-            `¿Eliminar "${name(goal.name)}"? Esta acción no se puede deshacer.`
-          )}
-        </p>
-        {error && (
-          <p role="alert" className="mt-3 text-xs font-medium text-red-600">
-            {problem(error)}
+        <div className="sheet-body">
+          <p id={descId} className="mt-2 text-sm text-[#5d605f]">
+            {hasSavings ? (
+              <>
+                ¿Eliminar &quot;{name(goal.name)}&quot;? Tienes{' '}
+                <Amount value={goal.current_amount} currency="EUR" /> acumulados en este objetivo.
+                Esta acción no se puede deshacer.
+              </>
+            ) : (
+              `¿Eliminar "${name(goal.name)}"? Esta acción no se puede deshacer.`
+            )}
           </p>
-        )}
+          {error && (
+            <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+              {problem(error)}
+            </p>
+          )}
+        </div>
         <div className="sheet-actions mt-5 flex gap-3">
           <CloseButton className="flex-1 rounded-xl border border-[#edeeed] py-2.5 text-sm font-medium text-[#5d605f] hover:bg-[#f3f4f3] transition-colors">
             Cancelar

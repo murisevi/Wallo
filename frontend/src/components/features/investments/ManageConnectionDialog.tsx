@@ -130,7 +130,8 @@ export function ManageConnectionDialog({
           </CloseButton>
         </div>
 
-        {errorMessage && (
+        <div className="sheet-body">
+          {errorMessage && (
           <div
             role="alert"
             className="mt-4 flex items-start gap-2 rounded-2xl bg-red-50 px-4 py-3 text-xs text-red-700"
@@ -252,6 +253,7 @@ export function ManageConnectionDialog({
             </div>
           )}
         </DialogFields>
+        </div>
       </div>
     </ModalDialog>
   );

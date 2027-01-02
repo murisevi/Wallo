@@ -51,44 +51,46 @@ export function CorrectSavingsDialog({ savings, onClose }: CorrectSavingsDialogP
         <h2 id={titleId} className="sheet-head text-base font-bold text-[#303333]">
           Corregir saldo
         </h2>
-        <p className="mt-1 text-xs text-[#5d605f]">
-          Escribe el saldo que ves hoy en Revolut. Wallo le sumará lo que muevas a partir de ahora,
-          y no lo contará como ingreso. Con 0, la tarjeta no se muestra hasta que vuelvas a mover
-          dinero.
-        </p>
+        <div className="sheet-body">
+          <p className="mt-1 text-xs text-[#5d605f]">
+            Escribe el saldo que ves hoy en Revolut. Wallo le sumará lo que muevas a partir de ahora,
+            y no lo contará como ingreso. Con 0, la tarjeta no se muestra hasta que vuelvas a mover
+            dinero.
+          </p>
 
-        <label
-          htmlFor="savings-balance"
-          className="mt-4 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]"
-        >
-          {SAVINGS_NAMES[savings.product]} ({savings.currency})
-        </label>
-        <DialogFields>
-          <AmountInput
-            ref={inputRef}
-            id="savings-balance"
-            inputMode="decimal"
-            autoComplete="off"
-            autoFocus={!hidden}
-            wrapperClassName="mt-1.5 w-full text-lg"
-            value={typed}
-            onChange={(event) => {
-              if (correct.isError) correct.reset();
-              setTyped(event.target.value);
-            }}
-            onFocus={(event) => event.target.select()}
-            aria-invalid={balance === null}
-            aria-describedby="savings-balance-error"
-            className="w-full rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-lg font-bold tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/40"
-          />
-        </DialogFields>
-        <p id="savings-balance-error" role="alert" className="mt-1.5 text-xs text-red-600">
-          {correct.isError
-            ? problem(correct.error.message)
-            : balance === null && typed.trim() !== ''
-              ? 'Escribe un importe, por ejemplo 2.010,50.'
-              : null}
-        </p>
+          <label
+            htmlFor="savings-balance"
+            className="mt-4 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]"
+          >
+            {SAVINGS_NAMES[savings.product]} ({savings.currency})
+          </label>
+          <DialogFields>
+            <AmountInput
+              ref={inputRef}
+              id="savings-balance"
+              inputMode="decimal"
+              autoComplete="off"
+              autoFocus={!hidden}
+              wrapperClassName="mt-1.5 w-full text-lg"
+              value={typed}
+              onChange={(event) => {
+                if (correct.isError) correct.reset();
+                setTyped(event.target.value);
+              }}
+              onFocus={(event) => event.target.select()}
+              aria-invalid={balance === null}
+              aria-describedby="savings-balance-error"
+              className="w-full rounded-xl bg-[#f3f4f3] px-4 py-2.5 text-lg font-bold tabular-nums text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/40"
+            />
+          </DialogFields>
+          <p id="savings-balance-error" role="alert" className="mt-1.5 text-xs text-red-600">
+            {correct.isError
+              ? problem(correct.error.message)
+              : balance === null && typed.trim() !== ''
+                ? 'Escribe un importe, por ejemplo 2.010,50.'
+                : null}
+          </p>
+        </div>
 
         <div className="sheet-actions mt-4 flex gap-2">
           <CloseButton
