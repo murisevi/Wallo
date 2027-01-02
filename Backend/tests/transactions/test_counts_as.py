@@ -13,6 +13,7 @@ from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.auth.service import create_user_session
@@ -257,12 +258,12 @@ async def _seed_november_scenario(
     await match_refunds(db, user_id)
     # Link uncat_refund explicitly to uncat_charge (a charge without category)
     # and bill_return to bill_charge if not already linked.
-    existing = await db.execute(
-        Refund.__table__.select().where(Refund.refund_id == uncat_refund.id)
+    existing = await db.scalar(
+        select(Refund.id).where(Refund.refund_id == uncat_refund.id)
     )
-    if existing.first() is not None:
+    if existing is not None:
         await db.execute(
-            Refund.__table__.update()
+            update(Refund)
             .where(Refund.refund_id == uncat_refund.id)
             .values(charge_id=uncat_charge.id, status="refund")
         )
