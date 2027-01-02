@@ -23,6 +23,22 @@ export function reportParams(
   return { period: viewPeriod, date: `${year}-${month}-01` };
 }
 
+/**
+ * Move the reference date one period backward or forward, anchored on day 1 so
+ * shorter months or leap days never overflow and skip or repeat a period.
+ */
+export function movePeriod(
+  period: ViewPeriod,
+  refDate: Date,
+  direction: -1 | 1,
+): Date {
+  const year = refDate.getFullYear();
+  const month = refDate.getMonth();
+  if (period === 'month') return new Date(year, month + direction, 1);
+  if (period === 'quarter') return new Date(year, month + direction * 3, 1);
+  return new Date(year + direction, month, 1);
+}
+
 export function currentReportParams(): ReportParams {
   return reportParams(DEFAULT_VIEW_PERIOD, new Date(), null);
 }

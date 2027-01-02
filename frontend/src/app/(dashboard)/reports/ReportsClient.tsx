@@ -23,7 +23,7 @@ import { useAccounts } from '@/hooks/useAccounts';
 import { useNearViewport } from '@/hooks/useNearViewport';
 import { useCashflow, useReportsOverview } from '@/hooks/useReports';
 import { UNCATEGORIZED } from '@/lib/categories';
-import { DEFAULT_VIEW_PERIOD, reportParams } from '@/lib/report-period';
+import { DEFAULT_VIEW_PERIOD, movePeriod, reportParams } from '@/lib/report-period';
 import { refundsNotDrawn } from '@/lib/refunds';
 import { transactionsHref } from '@/lib/transaction-filters';
 import { TRANSFERS_FILTER } from '@/lib/transfers';
@@ -163,13 +163,7 @@ export default function ReportsClient() {
 
   // ── Navigation handlers ───────────────────────────────────────────────────
   function navigate(direction: -1 | 1) {
-    setRefDate((prev) => {
-      const d = new Date(prev);
-      if (viewPeriod === 'month') d.setMonth(d.getMonth() + direction);
-      else if (viewPeriod === 'quarter') d.setMonth(d.getMonth() + direction * 3);
-      else d.setFullYear(d.getFullYear() + direction);
-      return d;
-    });
+    setRefDate((prev) => movePeriod(viewPeriod, prev, direction));
     setWeekFilter(null);
   }
 
