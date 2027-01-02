@@ -31,7 +31,7 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
     return (
       <div className="space-y-6">
         <div className="h-96 animate-pulse rounded-3xl bg-white p-6 shadow-card" />
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
             <div key={i} className="h-24 animate-pulse rounded-2xl bg-white shadow-card" />
           ))}
@@ -137,7 +137,7 @@ export function OverviewTab({ period, onPeriodChange }: OverviewTabProps) {
 
       <UpdatingArea updating={isPlaceholderData}>
         {/* 4 key figures */}
-        <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <section className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
           <MetricCard
             label="Aportado"
             value={<Money value={data.net_contributions} currency={data.base_currency} />}

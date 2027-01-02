@@ -424,7 +424,7 @@ it('opens a shop, focuses its heading, expands the second purchase, shows its da
   await h.unmount();
 });
 
-it('masks shop names in the shop bar and block in privacy mode, including title-cased Dkk fallback (P1 #2)', async () => {
+it('masks shop names in the shop bar and block in privacy mode, including a title-cased Dkk (P1 #2)', async () => {
   const mEur = makeTxn({ id: 'm-eur', description: 'Kiosk Zurbax 123.45 €', creditor_name: 'Kiosk Zurbax 123.45 €' });
   const mDkk = makeTxn({ id: 'm-dkk', description: 'Kiosk Zurbax 123.45 Dkk', creditor_name: 'Kiosk Zurbax 123.45 Dkk', currency: 'DKK' });
   const shops: UnconfirmedMerchant[] = [
@@ -457,7 +457,7 @@ it('masks shop names in the shop bar and block in privacy mode, including title-
   assert.ok(!barTitleEur.includes('123.45'), `123.45 leaked in shop bar: ${barTitleEur}`);
   assert.ok(barTitleEur.includes('Kiosk Zurbax •••• €'), `Unexpected EUR bar title: ${barTitleEur}`);
 
-  // Return and open the Dkk shop -> bar falls back to generic "este comercio", never "123.45".
+  // Return and open the Dkk shop -> its amount is covered too, although the currency is not in capitals.
   await act(async () => {
     findButton(h.document as unknown as ParentNode, 'Volver a todos').click();
   });
@@ -468,7 +468,7 @@ it('masks shop names in the shop bar and block in privacy mode, including title-
   await h.flush();
   const barTitleDkk = h.document.querySelector('#opened-shop-title')?.textContent ?? '';
   assert.ok(!barTitleDkk.includes('123.45'), `123.45 leaked in Dkk shop bar: ${barTitleDkk}`);
-  assert.ok(barTitleDkk.includes('este comercio'), `Expected generic fallback in bar: ${barTitleDkk}`);
+  assert.ok(barTitleDkk.includes('Kiosk Zurbax •••• Dkk'), `Unexpected Dkk bar title: ${barTitleDkk}`);
 
   await h.unmount();
 });
@@ -694,10 +694,10 @@ it('keeps cancelled and returned movements read-only and stops refund edits whil
       assert.ok(text.includes(label));
       assert.doesNotMatch(text, /Elegir categoría|Cambiar categoría/);
       if (label === 'Cancelado') {
-        const mobileAmount = detail?.querySelector('.md\\:hidden.tabular-nums');
-        assert.ok(mobileAmount?.className.includes('text-[#5d605f]'));
-        assert.ok(mobileAmount?.className.includes('line-through'));
-        assert.ok(!mobileAmount?.className.includes('text-red-500'));
+        const amount = row.querySelector('td.tabular-nums');
+        assert.ok(amount?.className.includes('text-[#5d605f]'));
+        assert.ok(amount?.className.includes('line-through'));
+        assert.ok(!amount?.className.includes('text-red-500'));
       }
     }
 

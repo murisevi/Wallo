@@ -26,7 +26,12 @@ export interface BankConnection {
    */
   status: 'active' | 'expired' | 'disconnected';
   accounts_count: number;
+  /** The newest balance. The movements may be older: to date the data, `last_success_at`. */
   last_synced_at: string | null;
+  /** When everything was last downloaded, or null if it never was. */
+  last_success_at: string | null;
+  /** Whether the server is downloading data of the user, from this tab or not. */
+  is_syncing: boolean;
   /** When the user's consent ends. */
   session_valid_until: string | null;
   /** Why the last sync could not bring everything, or null if it did. */

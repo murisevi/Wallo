@@ -60,14 +60,14 @@ export function accountLabel(account: {
   return [iban ? `·· ${iban.slice(-4)}` : name, currency].filter(Boolean).join(' · ');
 }
 
-/** How long ago something happened, e.g. "Hace 2h". */
-export function relativeTime(iso: string | null): string {
+/** How long ago something happened, e.g. "Hace 2 h". */
+export function relativeTime(iso: string | null, now = Date.now()): string {
   if (!iso) return 'Nunca';
-  const diff = Date.now() - new Date(iso).getTime();
+  const diff = now - new Date(iso).getTime();
   const mins = Math.floor(diff / 60_000);
   if (mins < 60) return mins <= 1 ? 'Hace un momento' : `Hace ${mins} min`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return hours === 1 ? 'Hace 1 hora' : `Hace ${hours}h`;
+  if (hours < 24) return hours === 1 ? 'Hace 1 hora' : `Hace ${hours} h`;
   const days = Math.floor(hours / 24);
   return days === 1 ? 'Hace 1 día' : `Hace ${days} días`;
 }

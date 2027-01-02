@@ -3,12 +3,12 @@ export default function InvestmentsLoading() {
     <div className="space-y-6 pb-16">
       <div className="flex items-center justify-between">
         <div className="space-y-2">
-          <div className="h-8 w-44 animate-pulse rounded-full bg-[#f3f4f3]" />
+          <div className="movil:hidden h-8 w-44 animate-pulse rounded-full bg-[#f3f4f3]" />
           <div className="h-4 w-36 animate-pulse rounded-full bg-[#edeeed]" />
         </div>
         <div className="flex gap-2">
           <div className="h-9 w-28 animate-pulse rounded-full bg-[#f3f4f3]" />
-          <div className="h-9 w-24 animate-pulse rounded-full bg-[#f3f4f3]" />
+          <div className="h-9 w-24 animate-pulse rounded-full bg-[#f3f4f3] movil:hidden" />
         </div>
       </div>
 

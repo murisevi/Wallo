@@ -75,7 +75,7 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
             />
           ) : categoryName ? (
             <span className="rounded-full bg-[#f3f4f3] px-2 py-0.5 text-xs font-medium text-[#5d605f]">
-              {categoryName}
+              {sentence(categoryName)}
             </span>
           ) : transaction.suggested_category ? (
             <CategoryBadge
@@ -85,7 +85,7 @@ export function TransactionRow({ transaction }: TransactionRowProps) {
             />
           ) : suggestedName ? (
             <span className="rounded-full border border-dashed border-[#0060ad]/40 bg-[#e8f0f8] px-2 py-0.5 text-xs font-medium text-[#0060ad]">
-              Sugerida: {suggestedName}
+              Sugerida: {sentence(suggestedName)}
             </span>
           ) : null}
           <span className="shrink-0 text-xs text-[#5d605f]">{formattedDate}</span>

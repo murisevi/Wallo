@@ -12,7 +12,9 @@
  *                              every visited screen so runs can be diffed before/after
  *   --hidden                   enable privacy mode and fail if any monetary amount, share
  *                              quantity or full IBAN remains visible in text, SVG, title,
- *                              aria-label, [data-amount] DOM or blurred amount inputs
+ *                              aria-label, [data-amount] DOM or blurred amount inputs.
+ *                              The names that the server sends get an amount and an IBAN
+ *                              on their way here, as if the user had written them
  */
 import { writeFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -44,9 +46,9 @@ if (!contextOptions) {
 }
 
 const AMOUNT_LEAK =
-  /\d[\d.,]*[\s\u00a0\u202f]?(?:€|US\$|£|\$|(?:EUR|DKK|USD|GBP|CHF|SEK|NOK)\b)/g;
+  /\d[\d.,]*\s?(?:€|US\$|£|\$|(?:EUR|DKK|USD|GBP|CHF|SEK|NOK)\b)|[€£$]\s?\d[\d.,]*/gi;
 const IBAN_LEAK =
-  /\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}\b|(?: \d{4}){2,7}(?: \d{1,3}(?![\d.,]))?)/g;
+  /(?<![a-z0-9])[a-z]{2}\d{2}(?:(?=[a-z]*\d)[a-z0-9]{11,30}\b|(?: \d{4}){2,7}(?: \d{1,3}(?![\d.,]))?)/gi;
 const QUANTITY_TIMES_LEAK = /\d[\d.,]*\s*×/g;
 
 const snapshots = {};
@@ -66,8 +68,70 @@ async function waitQuiet(page, timeoutMs = 15_000) {
   await page.waitForTimeout(350);
 }
 
+/** In capitals and not, before and after its currency, and with digits of another writing. */
+const SAID = '49,90 € 125 DKK €79,90 １２３,４５ € DK0000000000000000 de Es0000000000000000004567';
+
+/** Free texts as somebody could write them, in the answers of the server and not in its data. */
+function withPrivateNames(value) {
+  if (Array.isArray(value)) return value.map(withPrivateNames);
+  if (value === null || typeof value !== 'object') return value;
+  const result = Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, withPrivateNames(item)]),
+  );
+  const add = (key) => {
+    if (typeof result[key] === 'string') result[key] += ` ${SAID}`;
+  };
+  if ('periodicity' in result) add('display_name'); // A recurring charge
+  if ('target_amount' in result || 'iban' in result) add('name'); // A goal and an account
+  if ('label' in result && 'amount' in result) add('label'); // Who pays, in a report
+  if ('color' in result || 'percentage' in result) add('display_name'); // A category
+  for (const key of ['category_display_name', 'suggested_category_display_name']) add(key);
+  if ('entry_reference' in result || 'other' in result || 'outflow' in result) add('description');
+  for (const key of ['creditor_name', 'debtor_name', 'entry_reference', 'comparison_message']) add(key);
+  add('recurring_display_name');
+  add('note');
+  add('notes');
+  return result;
+}
+
+async function writePrivateNames(page) {
+  const paths = /\/api\/v1\/(dashboard|recurring-charges|goals|transactions|categories|budgets|reports|banking\/accounts)\b/;
+  await page.route(paths, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    if (!response.headers()['content-type']?.includes('json')) return route.fulfill({ response });
+    return route.fulfill({ response, json: withPrivateNames(await response.json()) });
+  });
+}
+
+/** A notice with what the server says when it fails, which is not Wallo's own text. */
+async function sweepNotice(page) {
+  const failing = '**/api/v1/banking/**';
+  await page.route(failing, (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({ status: 502, json: { detail: 'Ejemplo 79,00 € de DK0000000000000000' } })
+      : route.fallback(),
+  );
+  const renew = page.getByRole('button', { name: 'Renovar', exact: true }).first();
+  if ((await renew.count()) === 0) {
+    errors.push('there is no bank to renew, and no notice to look at');
+    return;
+  }
+  await renew.click();
+  await page.getByText('No se pudo abrir la página del banco').waitFor();
+  await capture(page, 'settings:notice');
+  await page.unroute(failing);
+}
+
 async function navTo(page, path) {
-  const link = page.locator(`header a[href="${path}"]:visible`).first();
+  const inMenu = page.locator(`:is(header, nav, dialog) a[href="${path}"]:visible`);
+  // On a phone, some sections are in "Más".
+  if ((await inMenu.count()) === 0) {
+    await page.getByRole('button', { name: 'Más', exact: true }).click();
+    await page.waitForTimeout(350);
+    await capture(page, `more:before${path}`);
+  }
+  const link = inMenu.first();
   await link.scrollIntoViewIfNeeded();
   await link.click();
   await page.waitForURL(`**${path}**`, { timeout: 15_000 });
@@ -178,7 +242,7 @@ async function collectScreen(page) {
 
 function scanLeaks(screenName, data) {
   const checkMatches = (source, texts) => {
-    for (const text of texts) {
+    for (const text of texts.map((each) => each.normalize('NFKC'))) {
       for (const match of text.matchAll(AMOUNT_LEAK)) {
         leaks.push(`${screenName} [${source}] amount: "${match[0]}" in "${text.slice(0, 140)}"`);
       }
@@ -297,6 +361,87 @@ async function closeModal(page) {
   await page.waitForTimeout(200);
 }
 
+/** The table of movements of a computer. */
+async function sweepTable(page) {
+  // Expand first two rows (covers EUR and DKK details including full IBAN & converted EUR)
+  const detailButtons = page.locator('button[title="Ver detalles"]:visible');
+  const detailCount = await detailButtons.count();
+  if (detailCount > 0) {
+    await detailButtons.first().scrollIntoViewIfNeeded();
+    await detailButtons.first().click();
+    await page.waitForTimeout(250);
+    await capture(page, 'transactions:detail-first');
+  }
+  // Also expand the DKK row ("SUPERMERCADO NORDICO DEMO") if present
+  const dkkRow = page.locator('tr', { hasText: 'SUPERMERCADO NORDICO DEMO' }).first();
+  if ((await dkkRow.count()) > 0) {
+    const dkkDetailBtn = dkkRow.locator('button[title="Ver detalles"]');
+    if ((await dkkDetailBtn.count()) > 0) {
+      await dkkDetailBtn.scrollIntoViewIfNeeded();
+      await dkkDetailBtn.click();
+      await page.waitForTimeout(250);
+      await capture(page, 'transactions:detail-dkk');
+    }
+  }
+
+  // Open "Vincular a serie existente" dropdown inside expanded transaction details if available
+  const linkSeriesBtn = page.getByRole('button', { name: 'Vincular a serie existente' }).first();
+  if ((await linkSeriesBtn.count()) > 0) {
+    await linkSeriesBtn.scrollIntoViewIfNeeded();
+    await linkSeriesBtn.click();
+    await page.waitForTimeout(350);
+    await capture(page, 'transactions:link-recurring-picker');
+  }
+
+  // Open Edit category modal on the first editable transaction
+  const editTxnBtn = page.locator('button[title="Editar categoría"]').first();
+  if ((await editTxnBtn.count()) > 0) {
+    await editTxnBtn.click({ force: true });
+    await page.waitForTimeout(250);
+    await capture(page, 'transactions:edit-category-modal');
+    await closeModal(page);
+  }
+}
+
+/** The list of a phone: a movement of each kind in its sheet, the filters and the shops. */
+async function sweepSheets(page) {
+  const sheet = page.locator('dialog[open]');
+  const leave = async () => {
+    await page.goBack();
+    await sheet.waitFor({ state: 'detached' });
+  };
+  const rows = page.locator('[data-movement]');
+  const count = await rows.count();
+  if (count === 0) errors.push('there are no movements to open');
+  for (let index = 0; index < count; index += 1) {
+    await rows.nth(index).click();
+    await sheet.locator('summary').click();
+    await capture(page, `transactions:sheet-${index + 1}`);
+    const series = sheet.getByRole('button', { name: 'Vincular a serie existente' });
+    if (index === 0 && (await series.count()) > 0) {
+      await series.click();
+      await page.waitForTimeout(350);
+      await capture(page, 'transactions:link-recurring-picker');
+    }
+    await leave();
+  }
+  await rows.first().click();
+  await sheet.getByRole('button', { name: /^(Cambiar|Elegir) categoría$/ }).click();
+  await page.waitForTimeout(250);
+  await capture(page, 'transactions:edit-category-modal');
+  await leave();
+
+  await page.locator('header').getByRole('button', { name: 'Filtros' }).click();
+  await capture(page, 'transactions:filters');
+  await leave();
+  const shops = page.getByRole('button', { name: /por confirmar$/ });
+  if ((await shops.count()) > 0) {
+    await shops.click();
+    await capture(page, 'transactions:unconfirmed');
+    await leave();
+  }
+}
+
 const launchOptions = process.env.SWEEP_CHANNEL
   ? { channel: process.env.SWEEP_CHANNEL }
   : {};
@@ -311,13 +456,16 @@ try {
 
   page.on('response', (response) => {
     const { pathname } = new URL(response.url());
-    if (pathname.startsWith('/api/') && response.status() >= 400) {
+    // 502: the failure that sweepNotice makes up.
+    if (pathname.startsWith('/api/') && response.status() >= 400 && response.status() !== 502) {
       errors.push(`${response.request().method()} ${pathname} -> ${response.status()}`);
     }
   });
   page.on('pageerror', (err) => {
     errors.push(`pageerror: ${err.message}`);
   });
+
+  if (options.hidden) await writePrivateNames(page);
 
   // ── Login ──────────────────────────────────────────────────────────────────
   await page.goto(`${base}/login`, { waitUntil: 'networkidle' });
@@ -358,44 +506,8 @@ try {
   await navTo(page, '/transactions');
   await capture(page, 'transactions:all');
 
-  // Expand first two rows (covers EUR and DKK details including full IBAN & converted EUR)
-  const detailButtons = page.locator('button[title="Ver detalles"]:visible');
-  const detailCount = await detailButtons.count();
-  if (detailCount > 0) {
-    await detailButtons.first().scrollIntoViewIfNeeded();
-    await detailButtons.first().click();
-    await page.waitForTimeout(250);
-    await capture(page, 'transactions:detail-first');
-  }
-  // Also expand the DKK row ("SUPERMERCADO NORDICO DEMO") if present
-  const dkkRow = page.locator('tr', { hasText: 'SUPERMERCADO NORDICO DEMO' }).first();
-  if ((await dkkRow.count()) > 0) {
-    const dkkDetailBtn = dkkRow.locator('button[title="Ver detalles"]');
-    if ((await dkkDetailBtn.count()) > 0) {
-      await dkkDetailBtn.scrollIntoViewIfNeeded();
-      await dkkDetailBtn.click();
-      await page.waitForTimeout(250);
-      await capture(page, 'transactions:detail-dkk');
-    }
-  }
-
-  // Open "Vincular a serie existente" dropdown inside expanded transaction details if available
-  const linkSeriesBtn = page.getByRole('button', { name: 'Vincular a serie existente' }).first();
-  if ((await linkSeriesBtn.count()) > 0) {
-    await linkSeriesBtn.scrollIntoViewIfNeeded();
-    await linkSeriesBtn.click();
-    await page.waitForTimeout(350);
-    await capture(page, 'transactions:link-recurring-picker');
-  }
-
-  // Open Edit category modal on the first editable transaction
-  const editTxnBtn = page.locator('button[title="Editar categoría"]').first();
-  if ((await editTxnBtn.count()) > 0) {
-    await editTxnBtn.click({ force: true });
-    await page.waitForTimeout(250);
-    await capture(page, 'transactions:edit-category-modal');
-    await closeModal(page);
-  }
+  if (options.profile === 'mobile') await sweepSheets(page);
+  else await sweepTable(page);
 
   // Click into the DKK account tab to cover AccountHeader (with converted balance)
   const dkkAccountTab = page.locator('main a, main button', { hasText: /DKK|Divisa/ }).first();
@@ -482,6 +594,11 @@ try {
   await capture(page, 'budgets');
 
   const editBudgetsBtn = page.getByRole('button', { name: 'Editar Presupuestos' });
+  // The budgets of the demo may be those of the month before.
+  if ((await editBudgetsBtn.count()) === 0) {
+    await page.locator('main div.rounded-full button').first().click();
+    await waitQuiet(page);
+  }
   if ((await editBudgetsBtn.count()) > 0) {
     await editBudgetsBtn.click();
     await page.waitForTimeout(250);
@@ -598,6 +715,7 @@ try {
   // ── 7. Settings ────────────────────────────────────────────────────────────
   await navTo(page, '/settings');
   await capture(page, 'settings');
+  if (options.hidden) await sweepNotice(page);
 
   await context.close();
 } finally {

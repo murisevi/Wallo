@@ -1,6 +1,8 @@
 'use client';
 
-import { AlertTriangle, Clock, RefreshCw, Settings2 } from 'lucide-react';
+import { AlertTriangle, Clock, RefreshCw, Settings, Settings2 } from 'lucide-react';
+import { HeaderAction } from '@/components/features/mobile/MobileHeader';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { InvestmentConnectionResponse } from '@/types/investments';
 import { formatDayMonth } from './format';
 
@@ -19,15 +21,17 @@ export function ConnectionStatus({
   isSyncing: running,
   syncError,
 }: ConnectionStatusProps) {
+  const { problem } = useAmountText();
   const hasBlockingError = connection.status === 'error';
 
   return (
     <div className="space-y-4">
       {/* Title + actions row */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <HeaderAction label="Gestionar conexión" icon={Settings} onClick={onManage} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between movil:flex-row movil:items-center movil:justify-between">
         <div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl">
+            <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl movil:sr-only">
               Inversiones
             </h1>
             {connection.is_demo && (
@@ -57,7 +61,7 @@ export function ConnectionStatus({
           <button
             type="button"
             onClick={onManage}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#f3f4f3] px-4 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#f3f4f3] px-4 py-2 text-sm font-medium text-[#303333] hover:bg-[#edeeed] transition-colors movil:hidden"
             title="Gestionar conexión"
           >
             <Settings2 size={15} />
@@ -77,8 +81,10 @@ export function ConnectionStatus({
             <div>
               <p className="font-semibold">No se ha podido actualizar la conexión</p>
               <p className="mt-0.5 text-amber-800">
-                {connection.last_error_message ??
-                  'Revisa el token y el ID de consulta en Interactive Brokers.'}
+                {problem(
+                  connection.last_error_message ??
+                    'Revisa el token y el ID de consulta en Interactive Brokers.',
+                )}
               </p>
             </div>
           </div>
@@ -99,7 +105,7 @@ export function ConnectionStatus({
           className="flex items-start gap-2.5 rounded-2xl bg-[#f3f4f3] px-4 py-3 text-sm text-[#5d605f]"
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
-          <span>{syncError ?? connection.last_error_message}</span>
+          <span>{problem(syncError ?? connection.last_error_message ?? '')}</span>
         </div>
       )}
 

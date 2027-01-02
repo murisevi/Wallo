@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { QueryObserver } from '@tanstack/react-query';
-import { ApiError, NetworkError, SessionChangedError } from '@/lib/api';
+import { MutationObserver, onlineManager, QueryObserver } from '@tanstack/react-query';
+import { api, ApiError, mayHaveHappened, NetworkError, OfflineError, SessionChangedError } from '@/lib/api';
 import {
   forgetBankData,
   invalidateAfter,
@@ -23,6 +23,27 @@ it('retries once what may work the second time, and nothing else', () => {
     assert.equal(shouldRetry(0, new ApiError(status, '')), false);
   }
   assert.equal(shouldRetry(0, new SessionChangedError()), false);
+});
+
+it('never keeps a change for when the connection is back', async (t) => {
+  installBrowser();
+  const setOnline = (value: boolean) => {
+    Object.defineProperty(navigator, 'onLine', { value, configurable: true });
+    onlineManager.setOnline(value);
+  };
+  t.after(() => setOnline(true));
+  setOnline(false);
+  const client = createQueryClient();
+  const save = new MutationObserver(client, { mutationFn: () => api.patch('/budgets/b0', {}) });
+  // It is known that nothing has happened: what is on screen must not be forgotten.
+  await assert.rejects(save.mutate(), (error) => error instanceof OfflineError && !mayHaveHappened(error));
+  await assert.rejects(api.post('/auth/login'), OfflineError);
+
+  setOnline(true);
+  await client.resumePausedMutations();
+  await settle();
+  assert.equal(requests.length, 0);
+  client.clear();
 });
 
 it('refreshes budgets, reports and dashboard after a new category', async () => {
@@ -143,7 +164,8 @@ it('asks again for a section that was loading for the first time during a change
 
 const bank = (id: string): BankConnection => ({
   id, bank_name: `Banco ${id}`, bank_country: 'ES', bank_logo: null, status: 'active',
-  accounts_count: 1, last_synced_at: null, session_valid_until: null, sync_error: null,
+  accounts_count: 1, last_synced_at: null, last_success_at: null, is_syncing: false,
+  session_valid_until: null, sync_error: null,
   created_at: '2026-01-01T00:00:00Z',
 });
 

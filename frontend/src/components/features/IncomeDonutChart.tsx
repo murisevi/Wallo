@@ -16,12 +16,12 @@ export default function IncomeDonutChart({
   categories,
   periodLabel,
 }: IncomeDonutChartProps) {
-  const { amount } = useAmountText();
+  const { amount, sentence } = useAmountText();
   const total = parseFloat(totalIncome);
 
   const data = categories.map((c) => ({
     id: c.category_id,
-    name: c.display_name,
+    name: sentence(c.display_name),
     value: parseFloat(c.amount),
     percentage: c.percentage,
     color: c.color,
@@ -89,14 +89,14 @@ export default function IncomeDonutChart({
         {categories.map((c) => (
           <div
             key={c.category_id ?? 'none'}
-            title={c.display_name}
+            title={sentence(c.display_name)}
             className="flex min-w-0 items-center gap-2"
           >
             <span
               className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
               style={{ backgroundColor: c.color }}
             />
-            <span className="truncate text-sm text-gray-600">{c.display_name}</span>
+            <span className="truncate text-sm text-gray-600">{sentence(c.display_name)}</span>
             <span className="ml-auto text-sm font-semibold text-gray-900">{c.percentage}%</span>
           </div>
         ))}

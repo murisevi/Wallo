@@ -6,7 +6,13 @@ import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
 import { endSession, rotateSession, signOut, startSession, watchSession } from '@/lib/session';
-import { readTransactionFilters, transactionsHref, unconfirmedOf } from '@/lib/transaction-filters';
+import {
+  quickRanges,
+  rangeLabel,
+  readTransactionFilters,
+  transactionsHref,
+  unconfirmedOf,
+} from '@/lib/transaction-filters';
 import {
   applyTransactionFilters,
   createViewHistory,
@@ -514,4 +520,27 @@ it('never collides history keys across page reloads (N2)', () => {
   assert.equal(backOnTiendex.shopName, undefined);
   assert.equal(backOnTiendex.search, '');
   assert.equal(backOnTiendex.expandedTxnId, 'm-tiendex');
+});
+
+it('offers whole months, also around the end of a year and on the 31st', () => {
+  const ranges = (now: Date) => quickRanges(now).map(({ dateFrom, dateTo }) => [dateFrom, dateTo]);
+  assert.deepEqual(ranges(new Date(2026, 11, 31, 23, 59)), [
+    ['2026-12-01', '2026-12-31'],
+    ['2026-11-01', '2026-11-30'],
+    ['2026-09-30', '2026-12-31'],
+  ]);
+  assert.deepEqual(ranges(new Date(2027, 0, 1)), [
+    ['2027-01-01', '2027-01-31'],
+    ['2026-12-01', '2026-12-31'],
+    ['2026-10-01', '2027-01-01'],
+  ]);
+  assert.deepEqual(ranges(new Date(2028, 4, 31))[2], ['2028-02-29', '2028-05-31']);
+});
+
+it('says the dates of the filters, with the year only when it is another one', () => {
+  const now = new Date(2026, 11, 31);
+  assert.equal(rangeLabel({}, now), null);
+  assert.equal(rangeLabel({ dateFrom: '2026-12-01', dateTo: '2026-12-31' }, now), '1 dic – 31 dic');
+  assert.equal(rangeLabel({ dateFrom: '2025-12-01' }, now), 'Desde 1 dic 2025');
+  assert.equal(rangeLabel({ dateTo: '2026-01-05' }, now), 'Hasta 5 ene');
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MOVEMENT_CHANGE } from '@/hooks/useMovementChange';
 import { api, categoryApi } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
@@ -22,6 +23,7 @@ export function useUnconfirmedMerchants(enabled: boolean) {
 export function useSetTransactionCategory() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: MOVEMENT_CHANGE,
     mutationFn: async ({
       transactionId,
       categoryId,
@@ -49,6 +51,7 @@ export function useSetTransactionCategory() {
 export function useAcceptSuggestions() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: MOVEMENT_CHANGE,
     mutationFn: categoryApi.acceptSuggestions,
     onSuccess: () => {
       void invalidateAfter(queryClient, 'categorization');

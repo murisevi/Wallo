@@ -2,6 +2,7 @@
 
 import { ArrowDownLeft, ArrowUpRight, CheckCircle2, Eye, XCircle } from 'lucide-react';
 import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { formatDate, parseLocalDate } from '@/lib/format';
 import { periodicityLabel, signalLabel } from '@/lib/recurring';
 import type { RecurringCharge } from '@/types/recurring';
@@ -23,6 +24,7 @@ export function RecurringReviewQueue({
   onInspect,
   isBusy = false,
 }: RecurringReviewQueueProps) {
+  const { name } = useAmountText();
   if (items.length === 0) {
     return (
       <div className="rounded-2xl bg-white px-6 py-12 text-center shadow-card-md">
@@ -64,7 +66,7 @@ export function RecurringReviewQueue({
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-bold text-[#303333]">
-                      {item.display_name}
+                      {name(item.display_name)}
                     </h3>
                     <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
                       {periodicityLabel(item.periodicity)}

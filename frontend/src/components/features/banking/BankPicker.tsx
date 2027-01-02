@@ -3,9 +3,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ExternalLink, Globe, Loader2, Search } from 'lucide-react';
 import { BankLogo } from '@/components/features/banking/BankLogo';
+import { useBankTrip } from '@/hooks/useBankTrip';
 import { useInstitutions } from '@/hooks/useConnections';
+import { useDialogOperation } from '@/components/features/ModalDialog';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { bankingApi } from '@/lib/api';
-import { leaveForBank, type BankReturnPath } from '@/lib/banking-state';
+import type { BankReturnPath } from '@/lib/banking-state';
 import {
   ALL_COUNTRIES,
   DEFAULT_BANK_COUNTRY,
@@ -28,7 +31,15 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
   const [country, setCountry] = useState<string>(DEFAULT_BANK_COUNTRY);
   const [search, setSearch] = useState('');
   const [connectingKey, setConnectingKey] = useState<string | null>(null);
+  const { problem } = useAmountText();
+  const goToBank = useBankTrip(returnTo);
+  const [isAsking, setIsAsking] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
+
+  // Until its page is known. Then the bank takes over, and on an iPhone with the app installed
+  // it opens on top: when the user closes it, this window has to let them go. Going back leaves
+  // this page, and with it the trip to the bank.
+  useDialogOperation(isAsking && 'Abriendo la página del banco…', true);
 
   const {
     data: institutions,
@@ -56,11 +67,14 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
     const key = institutionKey(bank);
     setConnectingKey(key);
     setConnectError(null);
+    setIsAsking(true);
     try {
-      leaveForBank(await bankingApi.connect(bank.name, bank.country), returnTo);
+      await goToBank(() => bankingApi.connect(bank.name, bank.country));
     } catch (err) {
       setConnectError(err instanceof Error ? err.message : 'Error al conectar con el banco.');
       setConnectingKey(null);
+    } finally {
+      setIsAsking(false);
     }
   }
 
@@ -130,12 +144,12 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
             isGrid ? 'px-5 py-4 text-sm' : 'px-4 py-2.5 text-xs'
           }`}
         >
-          {connectError}
+          {problem(connectError)}
         </div>
       )}
 
       {/* Results */}
-      <div className={isGrid ? undefined : 'max-h-72 overflow-y-auto pr-0.5'}>
+      <div className={isGrid ? undefined : 'max-h-72 overflow-y-auto pr-0.5 movil:max-h-none movil:overflow-visible'}>
         {isLoading ? (
           <div className={`flex flex-col items-center justify-center gap-2 ${isGrid ? 'py-16' : 'py-10'}`}>
             <Loader2 size={isGrid ? 28 : 22} className="animate-spin text-[#0060ad]" />
@@ -149,7 +163,7 @@ export function BankPicker({ variant, returnTo = '/dashboard' }: BankPickerProps
               No se pudieron cargar los bancos.
             </p>
             <p className="mt-1 text-xs text-red-600">
-              {error instanceof Error ? error.message : 'Error desconocido'}
+              {problem(error instanceof Error ? error.message : 'Error desconocido')}
             </p>
             <button
               type="button"

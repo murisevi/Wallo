@@ -19,6 +19,7 @@ import {
   useSyncInvestmentsWhenDue,
   useUpdateConnection,
 } from '@/hooks/useInvestments';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { ApiError } from '@/lib/api';
 import { queries } from '@/lib/queries';
 import { preloadCharts } from '@/components/charts';
@@ -66,6 +67,7 @@ function ErrorWithoutDataView({
 }: {
   connection: InvestmentConnectionResponse;
 }) {
+  const { problem } = useAmountText();
   const [token, setToken] = useState('');
   const [queryId, setQueryId] = useState(connection.query_id);
   const [expiresAt, setExpiresAt] = useState(connection.token_expires_at ?? '');
@@ -73,7 +75,6 @@ function ErrorWithoutDataView({
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
 
   const updateConnection = useUpdateConnection();
-  const syncInvestments = useSyncInvestments();
   const disconnectBroker = useDisconnectBroker();
 
   function handleSubmit(e: FormEvent) {
@@ -97,8 +98,6 @@ function ErrorWithoutDataView({
       return;
     }
 
-    setToken('');
-
     const payload: {
       token?: string;
       query_id?: string;
@@ -109,11 +108,11 @@ function ErrorWithoutDataView({
     };
     if (trimmedToken) payload.token = trimmedToken;
 
-    updateConnection.mutate(payload, {
-      onSuccess: () => {
-        syncInvestments.mutate();
-      },
-    });
+    updateConnection.mutate(
+      { data: payload, resync: true },
+      // Once saved it is not kept here. Until then, the user may have to send it again.
+      { onSuccess: () => setToken('') },
+    );
   }
 
   const formError =
@@ -127,7 +126,7 @@ function ErrorWithoutDataView({
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl">
+        <h1 className="text-2xl font-bold tracking-tight text-[#303333] sm:text-3xl movil:sr-only">
           Inversiones
         </h1>
         <p className="mt-1 text-sm text-[#5d605f]">
@@ -143,8 +142,10 @@ function ErrorWithoutDataView({
         <div>
           <p className="font-semibold">Error al conectar con Interactive Brokers</p>
           <p className="mt-1 text-amber-800">
-            {connection.last_error_message ??
-              'Revisa tu token y la configuración de la consulta en Client Portal.'}
+            {problem(
+              connection.last_error_message ??
+                'Revisa tu token y la configuración de la consulta en Client Portal.',
+            )}
           </p>
         </div>
       </div>
@@ -168,7 +169,10 @@ function ErrorWithoutDataView({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <fieldset
+          disabled={updateConnection.isPending}
+          className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+        >
           <div className="sm:col-span-2">
             <label
               htmlFor="recover-token"
@@ -226,7 +230,7 @@ function ErrorWithoutDataView({
               className="mt-1.5 w-full rounded-2xl bg-[#faf9f8] px-4 py-3 text-sm text-[#303333] ring-1 ring-[#b0b2b1]/20 focus:bg-white focus:outline-none focus:ring-4 focus:ring-[#0060ad]/20"
             />
           </div>
-        </div>
+        </fieldset>
 
         <div className="flex items-center gap-2 text-xs text-[#5d605f]">
           <Lock size={14} className="shrink-0 text-[#0060ad]" />
@@ -265,7 +269,7 @@ function ErrorWithoutDataView({
 
           <button
             type="submit"
-            disabled={updateConnection.isPending || syncInvestments.isPending}
+            disabled={updateConnection.isPending}
             className="inline-flex items-center gap-2 rounded-full bg-gradient-to-br from-[#0060ad] to-[#68abff] px-6 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60 transition-opacity"
           >
             <ShieldCheck size={16} />
@@ -278,6 +282,7 @@ function ErrorWithoutDataView({
 }
 
 export default function InvestmentsPage() {
+  const { problem } = useAmountText();
   const {
     data: connection,
     isLoading,
@@ -387,7 +392,13 @@ export default function InvestmentsPage() {
 
           {connection.last_error_message && (
             <p className="mt-4 rounded-2xl bg-amber-50 px-4 py-3 text-xs text-amber-800">
-              {connection.last_error_message}
+              {problem(connection.last_error_message)}
+            </p>
+          )}
+
+          {syncError && (
+            <p role="alert" className="mt-4 text-xs font-medium text-red-600">
+              {problem(syncError)}
             </p>
           )}
 
@@ -425,7 +436,7 @@ export default function InvestmentsPage() {
 
   // 4. Connected with data (active or error-with-data) → tabs
   return (
-    <div key={connection.id} className="space-y-6 pb-16">
+    <div key={connection.id} className="space-y-6 pb-16 movil:pb-0">
       <ConnectionStatus
         connection={connection}
         onSync={handleManualSync}

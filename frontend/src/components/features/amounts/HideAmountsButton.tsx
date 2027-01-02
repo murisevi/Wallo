@@ -17,7 +17,7 @@ export function HideAmountsButton() {
       aria-pressed={hidden}
       aria-label="Ocultar importes"
       title="Ocultar importes"
-      className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad] focus-visible:ring-offset-2 motion-reduce:transition-none ${
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad] focus-visible:ring-offset-2 motion-reduce:transition-none movil:h-11 movil:w-11 movil:rounded-xl movil:[&>svg]:h-[21px] movil:[&>svg]:w-[21px] ${
         hidden
           ? 'bg-[#e8f0f8] text-[#0060ad]'
           : 'text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333]'

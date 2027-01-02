@@ -1,7 +1,10 @@
 'use client';
 
 import type { Transaction } from '@/types';
+import { useDialogOperation } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useSetRefundRejected } from '@/hooks/useRefunds';
 import { formatDate, parseLocalDate } from '@/lib/format';
 import { activeRefund, refundLabel, refundReason } from '@/lib/refunds';
@@ -15,6 +18,9 @@ interface RefundDetailsProps {
 /** Whether a movement is a refund, of what, and the way to change it. */
 export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
   const setRejected = useSetRefundRejected();
+  const { sentence, problem } = useAmountText();
+  const isChanging = useIsChangingMovement();
+  useDialogOperation(setRejected.isPending && 'Guardando el cambio…');
   const isIncome = Number(transaction.amount) > 0;
 
   if (transaction.is_cancelled) {
@@ -30,7 +36,7 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
 
   const error = setRejected.isError && (
     <p role="alert" className="mt-2 text-xs text-red-600">
-      {setRejected.error.message}
+      {problem(setRejected.error.message)}
     </p>
   );
 
@@ -46,8 +52,8 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
                 { onSuccess: () => onDone('Hecho: Wallo vuelve a buscar su cobro') },
               )
             }
-            disabled={setRejected.isPending}
-            className="rounded-lg bg-[#e8f0f8] px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
+            disabled={isChanging}
+            className="rounded-lg bg-[#e8f0f8] px-4 py-2 movil:min-h-11 movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#d9e6f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
           >
             {setRejected.isPending ? 'Guardando…' : 'Deshacer'}
           </button>
@@ -71,8 +77,8 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
       aria-label={refund.is_bonus ? 'Bonificación' : 'Devolución'}
       className="rounded-xl bg-[#e8f0f8] p-4"
     >
-      <p className="text-sm font-bold text-[#303333]">{refundLabel(refund)}</p>
-      <p className="mt-1 text-xs text-[#5d605f]">{refundReason(refund, isIncome)}</p>
+      <p className="text-sm font-bold text-[#303333]">{sentence(refundLabel(refund))}</p>
+      <p className="mt-1 text-xs text-[#5d605f]">{sentence(refundReason(refund, isIncome))}</p>
       {other && (
         <div className="mt-3 rounded-lg bg-white px-3 py-2.5">
           <p className="text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
@@ -88,7 +94,7 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
             </span>
             <span
               className={`shrink-0 font-bold tabular-nums ${
-                isIncome ? 'text-red-500' : 'text-[#1a6b3c]'
+                isIncome ? 'text-red-500 movil:text-[#303333]' : 'text-[#1a6b3c]'
               }`}
             >
               {isIncome ? '- ' : '+ '}
@@ -113,8 +119,8 @@ export function RefundDetails({ transaction, onDone }: RefundDetailsProps) {
               },
             )
           }
-          disabled={setRejected.isPending}
-          className="mt-3 rounded-lg bg-white px-4 py-2 text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
+          disabled={isChanging}
+          className="mt-3 rounded-lg bg-white px-4 py-2 movil:min-h-11 movil:w-full movil:rounded-xl movil:text-sm text-xs font-bold text-[#0060ad] outline-none transition-colors hover:bg-[#f3f4f3] focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 disabled:opacity-60"
         >
           {setRejected.isPending
             ? 'Guardando…'

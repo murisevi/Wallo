@@ -2,7 +2,7 @@
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       {/* Header skeleton */}
-      <div className="space-y-2">
+      <div className="space-y-2 movil:hidden">
         <div className="h-8 w-48 animate-pulse rounded-full bg-[#f3f4f3]" />
         <div className="h-4 w-64 animate-pulse rounded-full bg-[#edeeed]" />
       </div>

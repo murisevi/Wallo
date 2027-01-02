@@ -9,12 +9,13 @@ import {
   List,
   Plus,
   RefreshCw,
-  RotateCcw,
   Sparkles,
-  X,
 } from 'lucide-react';
+import { Toast } from '@/components/features/Toast';
+import { HeaderAction } from '@/components/features/mobile/MobileHeader';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import {
   useRecurringChargeActions,
   useRecurringColdStartHints,
@@ -50,6 +51,7 @@ function parseTab(raw: string | null): TabKey {
 
 function RecurringContent() {
   const { user } = useAuth();
+  const { name } = useAmountText();
   const searchParams = useSearchParams();
   const urlTab = parseTab(searchParams.get('tab'));
   const urlId = searchParams.get('id');
@@ -91,6 +93,11 @@ function RecurringContent() {
 
   const onError = (err: Error) =>
     setToast({ message: err.message || 'No se pudo guardar el cambio.', isError: true });
+
+  function openCreate() {
+    setCreateInitial(undefined);
+    setShowCreate(true);
+  }
 
   function handleUndo() {
     if (!toast?.undoChargeId) return;
@@ -137,39 +144,21 @@ function RecurringContent() {
 
   // 6 seconds to undo
   const notice = toast && (
-    <div
-      role={toast.isError ? 'alert' : 'status'}
-      className={`fixed bottom-6 left-6 right-6 z-50 flex items-center gap-3 rounded-2xl px-5 py-3.5 text-sm font-medium text-white shadow-lg sm:left-auto ${
-        toast.isError ? 'bg-red-700' : 'bg-[#1a3a1a]'
-      }`}
-    >
-      <span>{toast.message}</span>
-      {toast.undoChargeId && (
-        <button
-          type="button"
-          onClick={handleUndo}
-          className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/25"
-        >
-          <RotateCcw size={12} />
-          Deshacer
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={() => setToast(null)}
-        aria-label="Cerrar aviso"
-        className="opacity-70 hover:opacity-100"
-      >
-        <X size={14} />
-      </button>
-    </div>
+    <Toast
+      message={toast.message}
+      type={toast.isError ? 'error' : 'success'}
+      onClose={() => setToast(null)}
+      onUndo={toast.undoChargeId ? handleUndo : undefined}
+      look="recurring"
+    />
   );
 
   return (
-    <div className="space-y-6 pb-16">
+    <div className="space-y-6 pb-16 movil:pb-0">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
+      <HeaderAction label="Añadir recurrente" icon={Plus} onClick={openCreate} />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between movil:contents">
+        <div className="movil:sr-only">
           <h1 className="text-3xl font-extrabold tracking-tight text-[#303333]">
             Pagos y cobros recurrentes
           </h1>
@@ -180,11 +169,8 @@ function RecurringContent() {
 
         <button
           type="button"
-          onClick={() => {
-            setCreateInitial(undefined);
-            setShowCreate(true);
-          }}
-          className="inline-flex items-center justify-center gap-2 self-start rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-90"
+          onClick={openCreate}
+          className="inline-flex items-center justify-center gap-2 self-start rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition-opacity hover:opacity-90 movil:hidden"
         >
           <Plus size={16} />
           Añadir recurrente
@@ -301,14 +287,14 @@ function RecurringContent() {
             isBusy={actions.confirm.isPending || actions.reject.isPending}
             onConfirm={(charge) =>
               actions.confirm.mutate(charge.id, {
-                onSuccess: () => notify(`«${charge.display_name}» confirmado`),
+                onSuccess: () => notify(`«${name(charge.display_name)}» confirmado`),
                 onError,
               })
             }
             onReject={(charge) =>
               actions.reject.mutate(charge.id, {
                 onSuccess: () =>
-                  notify(`«${charge.display_name}» descartado`, charge.id),
+                  notify(`«${name(charge.display_name)}» descartado`, charge.id),
                 onError,
               })
             }
@@ -359,7 +345,7 @@ function RecurringContent() {
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-bold text-[#303333]">
-                              {hint.display_name}
+                              {name(hint.display_name)}
                             </span>
                             <span className="rounded-md bg-[#e8f0f8] px-2 py-0.5 text-[10px] font-semibold text-[#0060ad]">
                               {signalLabel(hint.reason)}
@@ -413,7 +399,7 @@ function RecurringContent() {
                             onClick={() =>
                               actions.dismissColdStartHint.mutate(hint.txn_id, {
                                 onSuccess: () =>
-                                  notify(`Sugerencia «${hint.display_name}» ignorada`),
+                                  notify(`Sugerencia «${name(hint.display_name)}» ignorada`),
                                 onError,
                               })
                             }
@@ -441,7 +427,10 @@ function RecurringContent() {
           isResuming={actions.resume.isPending}
           onResume={(charge) =>
             actions.resume.mutate(charge.id, {
-              onSuccess: (updated) => notify(reactivatedMessage(updated)),
+              onSuccess: (updated) =>
+                notify(
+                  reactivatedMessage({ ...updated, display_name: name(updated.display_name) }),
+                ),
               onError,
             })
           }

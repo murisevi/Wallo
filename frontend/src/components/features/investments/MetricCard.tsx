@@ -30,7 +30,7 @@ export function MetricCard({
   const missing = value === null;
 
   return (
-    <div className="rounded-2xl bg-white p-5 shadow-card">
+    <div className="rounded-2xl bg-white p-5 shadow-card movil:p-4">
       <div className="flex items-start justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-[#5d605f]">
           {label}
@@ -50,7 +50,7 @@ export function MetricCard({
       </div>
 
       <p
-        className={`mt-2 text-xl font-bold tracking-tight tabular-nums ${
+        className={`mt-2 text-xl font-bold tracking-tight tabular-nums movil:text-lg ${
           missing ? 'text-base font-medium text-[#5d605f]' : TONE_CLASS[tone]
         }`}
       >

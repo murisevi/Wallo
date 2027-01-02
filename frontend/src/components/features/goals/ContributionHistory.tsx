@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { goalsApi } from '@/lib/api';
 import { Amount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { GoalContribution } from '@/types/goals';
 
 const fmtDate = new Intl.DateTimeFormat('es-ES', {
@@ -19,12 +20,13 @@ interface ContributionHistoryProps {
 }
 
 function ContributionRow({ c }: { c: GoalContribution }) {
+  const { sentence } = useAmountText();
   const amount = parseFloat(c.amount);
   const isPositive = amount >= 0;
   return (
     <li className="flex items-center gap-2 py-1.5 text-xs">
       <span className="shrink-0 text-[#9ca3af]">{fmtDate.format(new Date(c.created_at))}</span>
-      {c.note && <span className="min-w-0 flex-1 truncate text-[#5d605f]">{c.note}</span>}
+      {c.note && <span className="min-w-0 flex-1 truncate text-[#5d605f]">{sentence(c.note)}</span>}
       {!c.note && <span className="flex-1" />}
       <span className={`shrink-0 font-semibold ${isPositive ? 'text-green-600' : 'text-red-500'}`}>
         {isPositive ? '+' : ''}

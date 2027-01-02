@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useRecurringPayments } from '@/hooks/useRecurringCharges';
 import { formatDate } from '@/lib/format';
 import {
@@ -40,6 +41,7 @@ export function RecurringCalendar({
   mainCurrency,
   onSelect,
 }: RecurringCalendarProps) {
+  const { name } = useAmountText();
   const now = new Date();
   const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() });
   const [selectedDay, setSelectedDay] = useState<number>(now.getDate());
@@ -149,7 +151,7 @@ export function RecurringCalendar({
                       <span
                         key={`${ev.charge.id}-${i}`}
                         className={`h-1.5 w-1.5 rounded-full ${DOT_STYLES[ev.state]}`}
-                        title={`${ev.charge.display_name} (${STATE_LABELS[ev.state]})`}
+                        title={`${name(ev.charge.display_name)} (${STATE_LABELS[ev.state]})`}
                       />
                     ))}
                     {dayEvents.length > 4 && (
@@ -215,7 +217,7 @@ export function RecurringCalendar({
                           className={`h-2 w-2 shrink-0 rounded-full ${DOT_STYLES[ev.state]}`}
                         />
                         <span className="truncate text-sm font-semibold text-[#303333]">
-                          {ev.charge.display_name}
+                          {name(ev.charge.display_name)}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-[#5d605f]">

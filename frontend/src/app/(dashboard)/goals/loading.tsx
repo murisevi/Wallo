@@ -1,7 +1,7 @@
 export default function GoalsLoading() {
   return (
     <div className="space-y-6 pb-32">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between movil:hidden">
         <div className="h-8 w-52 animate-pulse rounded-full bg-[#f3f4f3]" />
         <div className="h-11 w-44 animate-pulse rounded-full bg-[#f3f4f3]" />
       </div>

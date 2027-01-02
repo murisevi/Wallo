@@ -3,11 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import { formatCurrency } from '@/lib/format';
 import {
   areAmountsHidden,
-  maskAmounts,
   maskFormattedAmount,
-  maskIbans,
-  maskMerchantName,
-  maskSentence,
   setAmountsHidden,
   splitAmount,
   subscribeToHiddenAmounts,
@@ -58,103 +54,6 @@ describe('splitAmount', () => {
     assert.equal(maskFormattedAmount('≈ 10,05 €'), '≈ •••• €');
     assert.equal(maskFormattedAmount('—'), '—');
     assert.equal(maskFormattedAmount('Faltan datos'), 'Faltan datos');
-  });
-});
-
-describe('maskAmounts', () => {
-  it('hides amounts in Spanish and English formats and leaves percentages, dates and counts', () => {
-    const cases: Array<[string, string]> = [
-      [
-        'A este ritmo proyectarás gastar 1,234.56 € este mes (12/31 días transcurridos).',
-        'A este ritmo proyectarás gastar •••• € este mes (12/31 días transcurridos).',
-      ],
-      [
-        'Estás gastando un 14% menos que el mes pasado a estas alturas.',
-        'Estás gastando un 14% menos que el mes pasado a estas alturas.',
-      ],
-      [
-        'No hay suficiente dinero disponible para reservar 50.00 €',
-        'No hay suficiente dinero disponible para reservar •••• €',
-      ],
-      [
-        'Tu efectivo es negativo: Interactive Brokers te ha prestado 1.250,00 € y cobra intereses por ese saldo.',
-        'Tu efectivo es negativo: Interactive Brokers te ha prestado •••• € y cobra intereses por ese saldo.',
-      ],
-      [
-        'Acme Corp pesa un 24,3 % de tu cartera. Si cae un 10 %, tu cartera cae un 2,4 %.',
-        'Acme Corp pesa un 24,3 % de tu cartera. Si cae un 10 %, tu cartera cae un 2,4 %.',
-      ],
-      [
-        'En los últimos 12 meses has pagado 41,20 USD en comisiones, tasas e intereses, un 0,6 % del valor medio de tu cartera.',
-        'En los últimos 12 meses has pagado •••• USD en comisiones, tasas e intereses, un 0,6 % del valor medio de tu cartera.',
-      ],
-      [
-        'El efectivo lleva al menos 30 días por encima del 10 % de tu cartera. Ahora es un 14 %: 2.300,10 €.',
-        'El efectivo lleva al menos 30 días por encima del 10 % de tu cartera. Ahora es un 14 %: •••• €.',
-      ],
-      [
-        'Hay 3 dividendos anunciados para los próximos 30 días, 18,40 € netos en total. El primero es de ABC, el 05/01/2027.',
-        'Hay 3 dividendos anunciados para los próximos 30 días, •••• € netos en total. El primero es de ABC, el 05/01/2027.',
-      ],
-      [
-        'En los últimos 12 meses has cobrado 120,00 € brutos, un 12 % más que en los 12 anteriores (107,10 €).',
-        'En los últimos 12 meses has cobrado •••• € brutos, un 12 % más que en los 12 anteriores (•••• €).',
-      ],
-      ['El token caduca el 14/02/2027.', 'El token caduca el 14/02/2027.'],
-      ['COMPRA 12,50 EUR TIENDA SOL', 'COMPRA •••• EUR TIENDA SOL'],
-      ['TIENDA 24 SOL 2026', 'TIENDA 24 SOL 2026'],
-      ['Pago de 1.000€', 'Pago de ••••€'],
-    ];
-
-    for (const [input, expected] of cases) {
-      assert.equal(maskAmounts(input), expected);
-    }
-  });
-});
-
-describe('maskIbans and maskSentence', () => {
-  it('keeps only the last four digits of full IBANs and masks adjacent amounts', () => {
-    const cases: Array<[string, string]> = [
-      [
-        'TRANSFERENCIA A ES00 0000 0000 0000 0000 4821 ANA',
-        'TRANSFERENCIA A **** 4821 ANA',
-      ],
-      ['Overførsel DK0000000000000937', 'Overførsel **** 0937'],
-      ['NO0000000000123 leie', '**** 0123 leie'],
-      ['ES24 SOLE CAFE BARS', 'ES24 SOLE CAFE BARS'],
-      ['COMPRA TARJ 4921*****1234 TIENDA', 'COMPRA TARJ 4921*****1234 TIENDA'],
-      ['FACTURA 2026123456 LUZ', 'FACTURA 2026123456 LUZ'],
-      [
-        'A ES00 0000 0000 0000 0000 4821 12,50 EUR',
-        'A **** 4821 •••• EUR',
-      ],
-      ['DK00 0000 0000 0009 37 leje', '**** 0937 leje'],
-      ['PAGO ES0000000000000000004821 12,50 EUR', 'PAGO **** 4821 •••• EUR'],
-    ];
-
-    for (const [input, expected] of cases) {
-      assert.equal(maskSentence(input), expected);
-    }
-    assert.equal(maskIbans('ES0000000000000000004821'), '**** 4821');
-  });
-});
-
-describe('maskMerchantName', () => {
-  it('masks euro/ISO amounts and falls back to a generic label when digits remain', () => {
-    assert.equal(maskMerchantName('Kiosk Zurbax'), 'Kiosk Zurbax');
-    assert.equal(maskMerchantName('Kiosk Zurbax 123.45 €'), 'Kiosk Zurbax •••• €');
-    assert.equal(maskMerchantName('Kiosk Zurbax 123.45 EUR'), 'Kiosk Zurbax •••• EUR');
-    assert.equal(
-      maskMerchantName('Kiosk Zurbax 123.45 Dkk', 'Comercio sin confirmar'),
-      'Comercio sin confirmar',
-    );
-    assert.equal(
-      maskMerchantName('Kiosk Zurbax 123.45 Dkk', 'este comercio'),
-      'este comercio',
-    );
-    assert.equal(maskMerchantName('Kiosk Zurbax 123,45'), 'Comercio sin confirmar');
-    assert.equal(maskMerchantName('Kiosk Zurbax $49.99'), 'Comercio sin confirmar');
-    assert.equal(maskMerchantName('Es0000000000000000004821'), 'Comercio sin confirmar');
   });
 });
 

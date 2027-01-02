@@ -59,6 +59,9 @@ export function useSyncInvestmentsWhenDue() {
     mutationKey: AUTOMATIC_SYNC,
     mutationFn: ({ mark }: { mark: string | null; visit: Visit }) =>
       syncInvestmentsWhenDue(queryClient, mark),
+    // Like the one of the banks, it can wait for the connection.
+    networkMode: 'online',
+    meta: { isQuiet: true },
     onError: (error, { mark, visit }) => {
       if (visit !== 'return' && mark === getSessionMark() && error instanceof NetworkError) {
         retryInitialSync('investments');
@@ -98,14 +101,22 @@ export function useConnectBroker() {
   });
 }
 
+interface ConnectionChange {
+  data: InvestmentConnectionUpdate;
+  /** What is stored comes from another query, or the last sync failed: download it again. */
+  resync: boolean;
+}
+
 export function useUpdateConnection() {
   const queryClient = useQueryClient();
+  const { mutate: sync } = useSyncInvestments();
   return useMutation({
-    mutationFn: (data: InvestmentConnectionUpdate) =>
-      investmentsApi.updateConnection(data),
+    mutationFn: ({ data }: ConnectionChange) => investmentsApi.updateConnection(data),
     onMutate: () => startBrokerChange(queryClient),
-    onSuccess: (connection, _data, publish) => {
+    onSuccess: (connection, { resync }, publish) => {
       if (!publish(connection)) return;
+      // Here, and not in who asks for it: its window or its page may be gone by now.
+      if (resync) sync();
       void queryClient.invalidateQueries({
         queryKey: queries.investmentInsights().queryKey,
       });
@@ -133,6 +144,7 @@ export function useDisconnectBroker() {
 export function useSyncInvestments() {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { isQuiet: true }, // The connection says how it went.
     mutationFn: () => investmentsApi.sync(),
     onMutate: () => startBrokerChange(queryClient),
     onSuccess: (connection, _data, publish) => {

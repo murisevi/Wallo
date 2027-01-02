@@ -108,39 +108,3 @@ export function maskFormattedAmount(text: string): string {
   const parts = splitAmount(text);
   return parts ? `${parts.before}${HIDDEN_DIGITS}${parts.after}` : text;
 }
-
-// A number followed by € or, with two decimals, by the code of a currency.
-const MONEY =
-  /\d[\d.,]*(?=[ \u00a0\u202f]?€)|\d[\d.,]*[.,]\d{2}(?=[ \u00a0\u202f][A-Z]{3}\b)/g;
-
-/** Cover the amounts of a sentence and leave the rest: percentages, dates, counts. */
-export function maskAmounts(text: string): string {
-  return text.replace(MONEY, HIDDEN_DIGITS);
-}
-
-// Written together, or in groups of four digits. It must not swallow what comes next.
-const IBAN =
-  /\b[A-Z]{2}\d{2}(?:[A-Z0-9]{11,30}\b|(?: \d{4}){2,7}(?: \d{1,3}(?![\d.,]))?)/g;
-
-/** Leave only the end of the IBANs that a bank writes inside its texts. */
-export function maskIbans(text: string): string {
-  return text.replace(IBAN, (iban) => `**** ${iban.replaceAll(' ', '').slice(-4)}`);
-}
-
-/** Cover both IBANs and amounts inside a sentence or bank description. */
-export function maskSentence(text: string): string {
-  return maskAmounts(maskIbans(text));
-}
-
-/**
- * Safe shop name when privacy mode is active. Covers recognised amounts and IBANs;
- * if any digit remains (for instance, a title-cased currency code such as
- * "123.45 Dkk" or a bare figure), returns a generic label instead.
- */
-export function maskMerchantName(
-  name: string,
-  fallback = 'Comercio sin confirmar',
-): string {
-  const masked = maskSentence(name);
-  return /\d/.test(masked) ? fallback : masked;
-}

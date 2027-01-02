@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { Money, Quantity } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { PositionResponse } from '@/types/investments';
 import { formatPercent, sectionLabel } from './format';
 
@@ -36,6 +37,7 @@ export function PositionsTable({
   baseCurrency,
   emptySections,
 }: PositionsTableProps) {
+  const { sentence } = useAmountText();
   const [sortKey, setSortKey] = useState<SortKey>('weight');
   const [direction, setDirection] = useState<SortDirection>('desc');
 
@@ -178,7 +180,7 @@ export function PositionsTable({
                       </span>
                     </div>
                     <p className="mt-0.5 max-w-xs truncate text-xs text-[#5d605f]">
-                      {pos.description}
+                      {sentence(pos.description)}
                     </p>
                   </td>
                   <td className="px-4 py-4 text-right tabular-nums">
@@ -245,7 +247,7 @@ export function PositionsTable({
                     </span>
                   </div>
                   <p className="mt-0.5 truncate text-xs text-[#5d605f]">
-                    {pos.description}
+                    {sentence(pos.description)}
                   </p>
                 </div>
                 <div className="shrink-0 text-right tabular-nums">

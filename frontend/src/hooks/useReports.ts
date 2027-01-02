@@ -20,6 +20,7 @@ export function useCashflow(period: PeriodEnum, date: string, enabled: boolean) 
 
 export function useExportCSV() {
   return useMutation({
+    meta: { isQuiet: true }, // It changes nothing.
     mutationFn: async ({ period, date }: { period: PeriodEnum; date?: string }) => {
       const params = new URLSearchParams({ period });
       if (date) params.set('date', date);

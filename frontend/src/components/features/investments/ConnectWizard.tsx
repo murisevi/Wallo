@@ -9,6 +9,7 @@ import {
   ShieldCheck,
   AlertCircle,
 } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useConnectBroker } from '@/hooks/useInvestments';
 import { validateQueryId, validateToken } from './format';
 
@@ -87,6 +88,7 @@ const GENERAL_SETTINGS: { label: string; value: string }[] = [
 ];
 
 export function ConnectWizard() {
+  const { problem } = useAmountText();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [token, setToken] = useState('');
   const [queryId, setQueryId] = useState('');
@@ -114,14 +116,15 @@ export function ConnectWizard() {
       return;
     }
 
-    // Clear the secret from component state immediately on submit.
-    setToken('');
-
-    connect.mutate({
-      token: trimmedToken,
-      query_id: trimmedQueryId,
-      token_expires_at: expiresAt || null,
-    });
+    connect.mutate(
+      {
+        token: trimmedToken,
+        query_id: trimmedQueryId,
+        token_expires_at: expiresAt || null,
+      },
+      // Once saved it is not kept here. Until then, the user may have to send it again.
+      { onSuccess: () => setToken('') },
+    );
   }
 
   const errorMessage =
@@ -342,11 +345,14 @@ export function ConnectWizard() {
                 className="flex items-start gap-2.5 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-700"
               >
                 <AlertCircle size={18} className="mt-0.5 shrink-0" />
-                <span>{errorMessage}</span>
+                <span>{problem(errorMessage)}</span>
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <fieldset
+              disabled={connect.isPending}
+              className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2"
+            >
               <div className="sm:col-span-2">
                 <label
                   htmlFor="ibkr-token"
@@ -409,7 +415,7 @@ export function ConnectWizard() {
                   Si la indicas, Wallo te avisará 30 días antes de que caduque.
                 </p>
               </div>
-            </div>
+            </fieldset>
 
             <div className="flex items-center gap-2.5 rounded-2xl bg-[#f3f4f3] px-4 py-3 text-xs text-[#5d605f]">
               <Lock size={15} className="shrink-0 text-[#0060ad]" />

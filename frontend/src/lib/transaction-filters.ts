@@ -1,4 +1,5 @@
 /** The filters of the movements, which live in the address of their page. */
+import { formatDate, parseLocalDate } from '@/lib/format';
 
 export interface TransactionFilters {
   page?: number;
@@ -50,6 +51,47 @@ export function readTransactionFilters(
     if (value) filters[field] = value;
   }
   return filters;
+}
+
+/** A calendar day, without the shift of a time zone. */
+function isoDay(date: Date): string {
+  const [year, month, day] = [date.getFullYear(), date.getMonth() + 1, date.getDate()];
+  return [year, ...[month, day].map((part) => String(part).padStart(2, '0'))].join('-');
+}
+
+/** The dates that are asked for most. */
+export function quickRanges(
+  now = new Date(),
+): Array<{ label: string; dateFrom: string; dateTo: string }> {
+  const [year, month, day] = [now.getFullYear(), now.getMonth(), now.getDate()];
+  const lastDay = (offset: number) => new Date(year, month + offset + 1, 0);
+  const range = (label: string, from: Date, to: Date) => ({
+    label,
+    dateFrom: isoDay(from),
+    dateTo: isoDay(to),
+  });
+  // On the 31st, three months ago may not have had one.
+  const dayThen = Math.min(day, lastDay(-3).getDate());
+  return [
+    range('Este mes', new Date(year, month, 1), lastDay(0)),
+    range('Mes pasado', new Date(year, month - 1, 1), lastDay(-1)),
+    range('Últimos 3 meses', new Date(year, month - 3, dayThen), now),
+  ];
+}
+
+/** E.g. "1 dic – 31 dic", "Desde 1 dic 2025". Null without dates. */
+export function rangeLabel(
+  { dateFrom, dateTo }: Pick<TransactionFilters, 'dateFrom' | 'dateTo'>,
+  now = new Date(),
+): string | null {
+  const name = (date: string) => {
+    const day = parseLocalDate(date);
+    const label = formatDate(day, { day: 'numeric', month: 'short' });
+    return day.getFullYear() === now.getFullYear() ? label : `${label} ${day.getFullYear()}`;
+  };
+  if (dateFrom && dateTo) return `${name(dateFrom)} – ${name(dateTo)}`;
+  if (dateFrom) return `Desde ${name(dateFrom)}`;
+  return dateTo ? `Hasta ${name(dateTo)}` : null;
 }
 
 /** The address of the page of movements with those filters. */

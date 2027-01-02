@@ -14,11 +14,15 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
 import { useDashboard } from '@/hooks/useDashboard';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useIsSyncingInvestments } from '@/hooks/useInvestments';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { AccountCard } from '@/components/features/AccountCard';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankNotices } from '@/components/features/banking/BankNotices';
 import { SyncBanksButton } from '@/components/features/banking/SyncBanksButton';
+import { MonthAhead } from '@/components/features/home/MonthAhead';
+import { PhoneHome, PhoneHomeSkeleton } from '@/components/features/home/PhoneHome';
 import { SavingsCard } from '@/components/features/savings/SavingsCard';
 import { TransactionRow } from '@/components/features/TransactionRow';
 import { UnconvertedNotice } from '@/components/features/UnconvertedNotice';
@@ -32,7 +36,6 @@ import { formatDate, parseLocalDate } from '@/lib/format';
 import {
   overdueDays,
   periodicityLabel,
-  projectedMonthEndBalance,
   recentPriceChangePct,
 } from '@/lib/recurring';
 import type { RecurringCharge } from '@/types';
@@ -72,10 +75,12 @@ function SkeletonRow() {
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const { data, isLoading, isError, refetch } = useDashboard();
+  const { data, isLoading, isError, isFetching, refetch } = useDashboard();
+  const isPhone = useIsPhone();
   const isSyncingInvestments = useIsSyncingInvestments();
 
-  const firstName = user?.name?.split(' ')[0] ?? '';
+  const { name } = useAmountText();
+  const firstName = name(user?.name?.split(' ')[0] ?? '', '');
   const accountCount = data?.accounts.length ?? 0;
   const hasAccounts = accountCount > 0;
   const userCurrency = data?.currency ?? user?.currency ?? 'EUR';
@@ -85,6 +90,7 @@ export default function DashboardPage() {
 
   // ── Loading ──────────────────────────────────────────────────────────────
   if (isLoading || !user) {
+    if (isPhone) return <PhoneHomeSkeleton />;
     return (
       <div className="space-y-8">
         <div>
@@ -92,7 +98,7 @@ export default function DashboardPage() {
           <div className="mt-2 h-4 w-64 animate-pulse rounded-full bg-[#edeeed]" />
         </div>
         <SkeletonHero />
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <div className="rounded-2xl bg-white p-6 shadow-card-md">
             <div className="mb-4 h-5 w-40 animate-pulse rounded-full bg-[#f3f4f3]" />
             {[0, 1, 2, 3, 4].map((i) => <SkeletonRow key={i} />)}
@@ -115,7 +121,7 @@ export default function DashboardPage() {
         </p>
         <button
           onClick={() => refetch()}
-          className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all"
+          className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#0060ad] to-[#68abff] px-5 py-2.5 text-sm font-bold text-white hover:opacity-90 transition-all movil:min-h-11"
         >
           <RefreshCw size={14} />
           Reintentar
@@ -125,6 +131,15 @@ export default function DashboardPage() {
   }
 
   // ── Content ──────────────────────────────────────────────────────────────
+  if (isPhone && data) {
+    return (
+      <>
+        <PhoneHome data={data} firstName={firstName} isSettled={!isFetching && !isError} />
+        <BankConnectedToast />
+      </>
+    );
+  }
+
   return (
     <div className="space-y-8">
       {/* Greeting */}
@@ -135,7 +150,11 @@ export default function DashboardPage() {
           </h1>
           <p className="mt-1 text-sm text-[#5d605f]">Que tengas un día tranquilo y bajo control.</p>
         </div>
-        {hasAccounts && <SyncBanksButton />}
+        {hasAccounts && (
+          <div className="mt-1 ml-auto max-w-full">
+            <SyncBanksButton />
+          </div>
+        )}
       </div>
 
       <BankNotices />
@@ -258,7 +277,7 @@ export default function DashboardPage() {
               </p>
             )}
           </div>
-          <div className="grid gap-4 sm:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
             {data?.accounts.map((account) => (
               <AccountCard key={account.id} account={account} mainCurrency={userCurrency} />
             ))}
@@ -316,44 +335,16 @@ export default function DashboardPage() {
             </div>
 
             {(() => {
-              const remExp = parseFloat(data?.recurring_remaining_expenses ?? '0');
-              const remInc = parseFloat(data?.recurring_remaining_income ?? '0');
               const suggestedCount = data?.recurring_suggested_count ?? 0;
-              const projected = projectedMonthEndBalance(
-                data?.available_balance,
-                data?.recurring_remaining_expenses,
-                data?.recurring_remaining_income,
-              );
               const upcomingItems = (data?.upcoming_charges ?? []).slice(0, 6);
 
               return (
                 <>
-                  {(remExp > 0 || remInc > 0) && (
-                    <div className="mb-4 rounded-xl bg-[#f7f8f7] px-3.5 py-2.5 text-xs">
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
-                        <span className="font-semibold text-[#5d605f]">
-                          Quedan este mes:
-                        </span>
-                        {remExp > 0 && (
-                          <span className="font-bold text-[#303333]">
-                            -<Amount value={remExp} currency={userCurrency} /> pagos
-                          </span>
-                        )}
-                        {remInc > 0 && (
-                          <span className="font-bold text-[#1a6b3c]">
-                            +<Amount value={remInc} currency={userCurrency} /> cobros
-                          </span>
-                        )}
-                      </div>
-                      {projected !== null && (
-                        <p className="mt-1 tabular-nums text-[11px] text-[#5d605f]">
-                          Tras pagos/cobros previstos este mes:{' '}
-                          <strong className="font-semibold text-[#303333]">
-                            <Amount value={projected} currency={userCurrency} />
-                          </strong>
-                        </p>
-                      )}
-                    </div>
+                  {data && (
+                    <MonthAhead
+                      data={data}
+                      className="mb-4 rounded-xl bg-[#f7f8f7] px-3.5 py-2.5 text-xs"
+                    />
                   )}
 
                   {upcomingItems.length === 0 ? (
@@ -397,7 +388,7 @@ export default function DashboardPage() {
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="truncate text-sm font-semibold text-[#303333]">
-                                    {charge.display_name}
+                                    {name(charge.display_name)}
                                   </span>
                                   {charge.status === 'overdue' && (
                                     <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-red-50 px-2 py-0.5 text-[10px] font-bold text-red-600">
@@ -487,7 +478,7 @@ export default function DashboardPage() {
             style={{ borderLeft: `4px solid ${data.active_goal.color}` }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-[#303333]">{data.active_goal.name}</span>
+              <span className="font-medium text-[#303333]">{name(data.active_goal.name)}</span>
               <span className="text-sm font-semibold text-[#0060ad]">
                 {data.active_goal.percentage.toFixed(0)}%
               </span>

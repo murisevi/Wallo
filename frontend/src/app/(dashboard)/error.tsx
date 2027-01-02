@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import { AlertCircle, RefreshCw } from 'lucide-react';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 
 interface DashboardErrorProps {
   error: Error & { digest?: string };
@@ -9,6 +10,7 @@ interface DashboardErrorProps {
 }
 
 export default function DashboardError({ error, reset }: DashboardErrorProps) {
+  const { problem } = useAmountText();
   useEffect(() => {
     console.error('[Dashboard error]', error);
   }, [error]);
@@ -19,7 +21,9 @@ export default function DashboardError({ error, reset }: DashboardErrorProps) {
         <AlertCircle className="mx-auto text-red-400" size={36} />
         <h2 className="mt-4 text-base font-bold text-[#303333]">Algo salió mal</h2>
         <p className="mt-2 text-sm text-[#5d605f]">
-          {error.message || 'Se produjo un error inesperado. Por favor inténtalo de nuevo.'}
+          {problem(
+            error.message || 'Se produjo un error inesperado. Por favor inténtalo de nuevo.',
+          )}
         </p>
         <button
           onClick={reset}

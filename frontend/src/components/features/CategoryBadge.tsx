@@ -1,5 +1,7 @@
 'use client';
 
+import { useAmountText } from '@/hooks/useHiddenAmounts';
+
 interface CategoryBadgeProps {
   name: string;
   /** Hex color from the category object, e.g. "#F97316" */
@@ -22,6 +24,7 @@ export function CategoryBadge({
   method,
   onClick,
 }: CategoryBadgeProps) {
+  const { sentence } = useAmountText();
   const isSuggested = method === 'keyword_suggested' || method === 'merchant_suggested';
 
   const Tag = onClick ? 'button' : 'span';
@@ -49,7 +52,7 @@ export function CategoryBadge({
         color: `color-mix(in srgb, ${color} 45%, black)`,
       }}
     >
-      {name}
+      {sentence(name)}
       {isSuggested && (
         <>
           <span className="font-bold" aria-hidden="true">

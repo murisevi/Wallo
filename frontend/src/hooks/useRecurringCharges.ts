@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MOVEMENT_CHANGE } from '@/hooks/useMovementChange';
 import { recurringApi, type RecurringListParams } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
@@ -47,6 +48,7 @@ export function useRecurringChargeActions() {
   };
 
   const create = useMutation({
+    mutationKey: MOVEMENT_CHANGE,
     mutationFn: (data: RecurringCreatePayload) => recurringApi.create(data),
     onSuccess,
   });
@@ -96,12 +98,14 @@ export function useRecurringChargeActions() {
   });
 
   const linkOccurrence = useMutation({
+    mutationKey: MOVEMENT_CHANGE,
     mutationFn: ({ chargeId, transactionId }: { chargeId: string; transactionId: string }) =>
       recurringApi.linkOccurrence(chargeId, transactionId),
     onSuccess,
   });
 
   const unlinkOccurrence = useMutation({
+    mutationKey: MOVEMENT_CHANGE,
     mutationFn: ({ chargeId, transactionId }: { chargeId: string; transactionId: string }) =>
       recurringApi.unlinkOccurrence(chargeId, transactionId),
     onSuccess,

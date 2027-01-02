@@ -3,9 +3,11 @@
 import { CheckCircle, ExternalLink, Loader2, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useBankCallback } from '@/hooks/useBankCallback';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { ENABLE_BANKING_CP_URL } from '@/lib/countries';
 
 function CallbackContent() {
+  const { problem } = useAmountText();
   const { status, errorMsg, noAccounts } = useBankCallback();
 
   if (status === 'loading') {
@@ -23,7 +25,7 @@ function CallbackContent() {
       <div className="flex flex-col items-center gap-4 py-16 text-center">
         <CheckCircle size={44} className="text-green-600" />
         <p className="text-base font-bold text-[#1a1a1a]">¡Banco conectado correctamente!</p>
-        <p className="text-sm text-gray-500">Redirigiendo a Configuración…</p>
+        <p className="text-sm text-gray-500">Redirigiendo a Ajustes…</p>
       </div>
     );
   }
@@ -33,7 +35,7 @@ function CallbackContent() {
       <XCircle size={44} className="text-red-400" />
       <div>
         <p className="text-base font-bold text-[#1a1a1a]">No se pudo completar la conexión</p>
-        {errorMsg && <p className="mt-1 text-sm text-red-500">{errorMsg}</p>}
+        {errorMsg && <p className="mt-1 text-sm text-red-500">{problem(errorMsg)}</p>}
         {noAccounts && (
           <a
             href={ENABLE_BANKING_CP_URL}
@@ -51,7 +53,7 @@ function CallbackContent() {
           href="/settings"
           className="rounded-full bg-[#8B1A1A] px-6 py-2.5 text-sm font-bold text-white hover:bg-[#7a1616] transition-colors"
         >
-          Volver a Configuración
+          Volver a Ajustes
         </Link>
         <Link
           href="/dashboard"

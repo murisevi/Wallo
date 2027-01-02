@@ -2,6 +2,7 @@
 import type { AccountSummary } from '@/types';
 import NavLinkWithPrefetch from '@/components/features/NavLinkWithPrefetch';
 import { Amount, ConvertedAmount } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { maskIban } from '@/lib/format';
 import { transactionsHref } from '@/lib/transaction-filters';
 
@@ -13,6 +14,7 @@ interface AccountCardProps {
 
 /** The balance of an account, and the way to its movements. */
 export function AccountCard({ account, mainCurrency }: AccountCardProps) {
+  const { name } = useAmountText();
   const isNegative = account.balance != null && parseFloat(account.balance) < 0;
 
   return (
@@ -25,7 +27,7 @@ export function AccountCard({ account, mainCurrency }: AccountCardProps) {
         <div className="min-w-0">
           <p className="truncate text-sm font-bold text-[#303333]">{account.bank_name}</p>
           {account.name && (
-            <p className="mt-0.5 truncate text-xs text-[#5d605f]">{account.name}</p>
+            <p className="mt-0.5 truncate text-xs text-[#5d605f]">{name(account.name)}</p>
           )}
         </div>
         <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
