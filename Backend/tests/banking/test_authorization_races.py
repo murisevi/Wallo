@@ -29,7 +29,11 @@ from app.banking.models import (
     BankSyncAttempt,
 )
 from app.banking.schemas import BankConnectionResponse
-from app.banking.service import BankingService, cleanup_abandoned_authorizations
+from app.banking.service import (
+    BankingService,
+    _lock_connections,
+    cleanup_abandoned_authorizations,
+)
 from app.banking.sync import Trigger, sync_user
 from app.transactions.models import Transaction
 from tests.banking.support import (
@@ -433,6 +437,33 @@ async def test_a_bank_disconnected_while_the_provider_answers_is_not_renewed(
     assert await _statuses(committed) == {connection_id: "disconnected"}
 
 
+async def test_whoever_waits_for_the_connections_sees_the_new_ones(
+    postgres: Sessions,
+) -> None:
+    """A renewal that did not see one could wait for a sync that waited for it."""
+    async with postgres() as db:
+        user_id = await add_user(db)
+        old_id = await add_connection(db, user_id, "old")
+
+    async def lock() -> set[uuid.UUID]:
+        async with postgres() as db:
+            return set(await _lock_connections(db, user_id))
+
+    async with postgres() as db, asyncio.timeout(10):
+        await _lock_connections(db, user_id)
+        waiting = asyncio.create_task(lock())
+        is_waited_for = text(
+            "SELECT count(*) FROM pg_locks "
+            "WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))"
+        )
+        while True:
+            if await db.scalar(is_waited_for):
+                break
+            await asyncio.sleep(0.01)
+        new_id = await add_connection(db, user_id, "new")  # Commits
+        assert await waiting == {old_id, new_id}
+
+
 # ── Downloads that arrive late ───────────────────────────────────────────────
 
 
@@ -566,8 +597,7 @@ async def test_a_late_answer_does_not_hide_that_the_bank_asked_for_a_break(
     (bank,) = (await scene.banks()).values()
     assert (bank.id, bank.status) == (connection_id, "active")
     assert bank.sync_error == "rate_limited"
-    # With the same uid, what arrived late was stored. But it was asked for before.
-    assert (bank.last_success_at is not None) == (uids == ("old",))
+    assert bank.last_success_at is None
     asked = scene.bank.get_account_balances.await_count
     for minutes, due in ((16, False), (5 * 60 + 59, False), (6 * 60 + 1, True)):
         now = _now() + timedelta(minutes=minutes)
@@ -576,8 +606,9 @@ async def test_a_late_answer_does_not_hide_that_the_bank_asked_for_a_break(
     assert scene.bank.get_account_balances.await_count == asked + len(uids)
 
 
+@pytest.mark.parametrize("uid", ["new", "old"])
 async def test_a_late_rejection_does_not_end_the_renewed_consent(
-    committed: Sessions,
+    committed: Sessions, uid: str
 ) -> None:
     async with committed() as db:
         user_id = await add_user(db)
@@ -585,11 +616,140 @@ async def test_a_late_rejection_does_not_end_the_renewed_consent(
     scene = LateAnswer(committed, user_id)
     scene.late = {"two": EnableBankingSessionError("EXPIRED_SESSION")}
 
-    await scene.arrives_after(lambda: scene.renew("known", "new", "two"))
+    await scene.arrives_after(lambda: scene.renew("known", uid, "two"))
 
     (bank,) = (await scene.banks()).values()
     assert (bank.status, bank.sync_error) == ("active", None)
     assert bank.last_success_at is not None
+
+
+def _answer(amount: str) -> list[dict[str, Any]]:
+    return [{"balance_type": "ITAV", "amount": Decimal(amount), "currency": "EUR"}]
+
+
+@pytest.mark.parametrize("asked_first", ["reload", "renewal"])
+async def test_the_balance_that_was_asked_for_last_stays(
+    committed: Sessions, asked_first: str
+) -> None:
+    """The bank gives the same session and uid, so nothing else tells them apart."""
+    async with committed() as db:
+        user_id = await add_user(db)
+        await add_connection(db, user_id, "same", session_id="known")
+    bank = make_bank()
+    bank.create_session.return_value = bank_session(
+        "known", "same", same_accounts_as="BBVA"
+    )
+    state = await _start(committed, bank, user_id)
+    asked, answer = asyncio.Event(), asyncio.Event()
+
+    async def balances(*_: Any, **__: Any) -> list[dict[str, Any]]:
+        if asked.is_set():
+            return _answer("200.00")
+        asked.set()
+        await answer.wait()
+        return _answer("1.00")
+
+    bank.get_account_balances.side_effect = balances
+
+    async def press_the_button() -> None:
+        async with committed() as db:
+            assert await sync_user(db, bank, user_id, Trigger.USER)
+
+    async def renew() -> None:
+        await _come_back(committed, bank, user_id, state)
+
+    first, second = press_the_button, renew
+    if asked_first == "renewal":
+        first, second = second, first
+    async with asyncio.timeout(10):
+        late = asyncio.create_task(first())
+        await asked.wait()
+        await second()
+        answer.set()
+        await late
+
+    async with committed() as db:
+        account = (await db.scalars(select(BankAccount))).one()
+        attempts = (
+            await db.scalars(
+                select(BankSyncAttempt).order_by(BankSyncAttempt.started_at)
+            )
+        ).all()
+    assert account.balance_amount == Decimal("200.00")
+    # What was asked for with the previous consent says nothing about this one.
+    assert [attempt.finished_at is not None for attempt in attempts] == [
+        asked_first == "renewal",
+        True,
+    ]
+
+
+async def test_the_second_of_two_renewals_stays(committed: Sessions) -> None:
+    """The first one is still downloading, with the same session and uid."""
+    async with committed() as db:
+        user_id = await add_user(db)
+        await add_connection(db, user_id, "same", session_id="known")
+    bank = make_bank()
+    bank.create_session.return_value = bank_session(
+        "known", "same", same_accounts_as="BBVA"
+    )
+    states = [await _start(committed, bank, user_id) for _ in range(2)]
+    calls = 0
+
+    async def balances(*_: Any, **__: Any) -> list[dict[str, Any]]:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return _answer("200.00")
+        await _come_back(committed, bank, user_id, states[1])
+        raise EnableBankingSessionError("EXPIRED_SESSION")
+
+    bank.get_account_balances.side_effect = balances
+    await _come_back(committed, bank, user_id, states[0])
+
+    async with committed() as db:
+        account = (await db.scalars(select(BankAccount))).one()
+        (connection,) = await BankingService(db).get_connections(user_id)
+    assert account.balance_amount == Decimal("200.00")
+    assert (connection.status, connection.sync_error) == ("active", None)
+    assert connection.last_success_at is not None
+
+
+@pytest.mark.parametrize("is_cleaned", [False, True])
+async def test_a_renewal_that_is_never_finished_changes_nothing(
+    committed: Sessions, is_cleaned: bool
+) -> None:
+    """The user leaves before going to the bank, while a reload is downloading."""
+    async with committed() as db:
+        user_id = await add_user(db)
+        connection_id = await add_connection(db, user_id, "same", session_id="known")
+    scene = LateAnswer(committed, user_id)
+
+    await scene.arrives_after(
+        lambda: _start(committed, scene.bank, user_id, renews=connection_id)
+    )
+
+    # The previous consent is still the good one: its answer was stored.
+    (bank,) = (await scene.banks()).values()
+    assert (bank.id, bank.status, bank.sync_error) == (connection_id, "active", None)
+    assert bank.last_success_at is not None
+    async with committed() as db:
+        account = (await db.scalars(select(BankAccount))).one()
+        assert account.balance_amount == Decimal("5.00")
+        if is_cleaned:
+            later = _now() + timedelta(hours=1)
+            assert await cleanup_abandoned_authorizations(db, now=later) == 1
+            await db.commit()
+        # And it is asked as always, with the other one unfinished or forgotten.
+        assert await sync_user(db, scene.bank, user_id, Trigger.USER)
+    (bank,) = (await scene.banks()).values()
+    assert (bank.id, bank.sync_error) == (connection_id, None)
+
+    await scene.renew("another", "new")
+
+    (renewed,) = (await scene.banks()).values()
+    assert renewed.id != connection_id
+    assert (renewed.status, renewed.sync_error) == ("active", None)
+    assert renewed.last_success_at is not None
 
 
 async def test_the_accounts_that_stay_are_up_to_date(committed: Sessions) -> None:

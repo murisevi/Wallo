@@ -566,8 +566,8 @@ async def test_two_servers_do_not_exceed_the_limit(bank: Any) -> None:
 
     async def claim() -> list[uuid.UUID]:
         async with sessions() as db:
-            claimed, _ = await sync._claim(db, connection.user_id, Trigger.VISIT, now)
-            return claimed
+            claimed = await sync._claim(db, connection.user_id, Trigger.VISIT, now)
+            return claimed[0]
 
     try:
         claims = await asyncio.gather(*(claim() for _ in range(5)))

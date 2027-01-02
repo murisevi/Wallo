@@ -41,6 +41,7 @@ def _make_db(
     """
     db = AsyncMock()
     db.add = MagicMock()  # session.add() is synchronous in SQLAlchemy
+    db.get_bind = MagicMock()  # And so is this one
     db.begin_nested = MagicMock(return_value=AsyncMock())  # sync -> async CM
     result = MagicMock()
     result.scalar_one_or_none.return_value = scalar_one_or_none
