@@ -288,7 +288,9 @@ async def test_csv_contains_every_movement(db: AsyncSession, books: Books) -> No
     content = await service.export_transactions_csv(
         db, books.user_id, PeriodEnum.year, TODAY
     )
-    header, *lines = csv.reader(content)
+    raw = content.getvalue()
+    assert raw.startswith("\ufeff")
+    header, *lines = csv.reader(raw.lstrip("\ufeff").splitlines(), delimiter=";")
     rows = books.between(*service._get_date_range(PeriodEnum.year, TODAY))
 
     assert header[0] == "Fecha"
@@ -309,10 +311,33 @@ async def test_csv_contains_every_movement(db: AsyncSession, books: Books) -> No
             r.day.isoformat(),
             r.payer,
             displayed(r.category),
-            str(r.amount),
+            str(r.amount).replace(".", ","),
             counts_as(r),
         )
         for r in rows
+    )
+
+
+def test_csv_filename_uses_real_period() -> None:
+    assert (
+        service.csv_filename(PeriodEnum.month, date(2025, 11, 15))
+        == "wallo_movimientos_2025-11.csv"
+    )
+    assert (
+        service.csv_filename(PeriodEnum.quarter, date(2025, 10, 1))
+        == "wallo_movimientos_2025-T4.csv"
+    )
+    assert (
+        service.csv_filename(PeriodEnum.year, date(2025, 6, 1))
+        == "wallo_movimientos_2025.csv"
+    )
+    assert (
+        service.csv_filename(PeriodEnum.week, date(2026, 3, 10))
+        == "wallo_movimientos_2026-03-08_2026-03-14.csv"
+    )
+    assert (
+        service.csv_filename(PeriodEnum.week, date(2026, 2, 25))
+        == "wallo_movimientos_2026-02-22_2026-02-28.csv"
     )
 
 

@@ -262,13 +262,15 @@ async def test_cashflow_and_csv_are_converted(db: AsyncSession, books: Books) ->
         (amount for _, amount in right), Decimal(0)
     )
 
-    header, *lines = csv.reader(await service.export_transactions_csv(*args))
+    raw_csv = (await service.export_transactions_csv(*args)).getvalue()
+    assert raw_csv.startswith("\ufeff")
+    header, *lines = csv.reader(raw_csv.lstrip("\ufeff").splitlines(), delimiter=";")
     assert header[4:] == ["Importe", "Moneda", "Importe (EUR)", "Cuenta como"]
     assert sorted(tuple(line[4:7]) for line in lines) == sorted(
         (
-            str(row.amount),
+            str(row.amount).replace(".", ","),
             row.currency,
-            "" if row.in_euros is None else str(row.in_euros),
+            "" if row.in_euros is None else str(row.in_euros).replace(".", ","),
         )
         for row in rows
     )

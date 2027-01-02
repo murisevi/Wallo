@@ -141,8 +141,7 @@ async def export_csv(
     date: RefDateQuery = None,
 ) -> StreamingResponse:
     """Export all transactions in the period as a CSV file download."""
-    ref = date or date_cls.today()
-    filename = f"wallo_transactions_{period.value}_{ref.isoformat()}.csv"
+    filename = service.csv_filename(period, date)
 
     csv_content = await service.export_transactions_csv(
         db=db,

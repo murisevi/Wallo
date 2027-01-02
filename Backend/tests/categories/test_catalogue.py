@@ -279,7 +279,8 @@ async def test_two_with_the_same_name_are_not_added_up(
     assert cashflow.invested == Decimal("16.00")
     assert cashflow.left_in_accounts == Decimal("1.00")
 
-    _, *lines = csv.reader(await reports.export_transactions_csv(*args))
+    raw_csv = (await reports.export_transactions_csv(*args)).getvalue().lstrip("\ufeff")
+    _, *lines = csv.reader(raw_csv.splitlines(), delimiter=";")
     assert sorted(line[2] for line in lines) == [
         "Inversión",
         "Inversión",

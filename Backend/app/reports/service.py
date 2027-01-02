@@ -782,6 +782,30 @@ async def get_cashflow(
     )
 
 
+def _format_csv_amount(value: Decimal | None) -> str:
+    """Format a monetary Decimal with a decimal comma for Spanish Excel.
+
+    Never pass amounts through ``sanitize_csv_cell``: spreadsheets would treat
+    negative numbers as text.
+    """
+    return "" if value is None else str(value).replace(".", ",")
+
+
+def csv_filename(period: PeriodEnum, ref_date: date | None) -> str:
+    """Return a CSV download filename reflecting the actual exported period."""
+    start, end = _get_date_range(period, ref_date)
+    if period == PeriodEnum.year:
+        suffix = f"{start.year}"
+    elif period == PeriodEnum.quarter:
+        quarter = (start.month - 1) // 3 + 1
+        suffix = f"{start.year}-T{quarter}"
+    elif period == PeriodEnum.month:
+        suffix = f"{start.year}-{start.month:02d}"
+    else:  # week
+        suffix = f"{start.isoformat()}_{end.isoformat()}"
+    return f"wallo_movimientos_{suffix}.csv"
+
+
 async def export_transactions_csv(
     db: AsyncSession,
     user_id: uuid.UUID,
@@ -819,7 +843,9 @@ async def export_transactions_csv(
     rows = (await db.execute(stmt)).all()
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    # UTF-8 BOM so Excel in Spanish opens accents without mojibake.
+    output.write("\ufeff")
+    writer = csv.writer(output, delimiter=";")
 
     writer.writerow(
         [
@@ -862,9 +888,9 @@ async def export_transactions_csv(
                     UNASSIGNED_LABEL if is_unassigned else _label(category)
                 ),
                 sanitize_csv_cell(iban or "—"),
-                str(amount),
+                _format_csv_amount(amount),
                 sanitize_csv_cell(currency),
-                "" if eur is None else str(eur),
+                _format_csv_amount(eur),
                 counted_as,
             ]
         )

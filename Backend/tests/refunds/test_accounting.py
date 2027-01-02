@@ -93,10 +93,13 @@ async def month_of(
 
     csv_spent: dict[str, Decimal] = defaultdict(Decimal)
     csv_earned: dict[str, Decimal] = defaultdict(Decimal)
-    for row in csv.DictReader(await reports.export_transactions_csv(*args)):
+    csv_text = (
+        (await reports.export_transactions_csv(*args)).getvalue().lstrip("\ufeff")
+    )
+    for row in csv.DictReader(csv_text.splitlines(), delimiter=";"):
         if not row["Importe (EUR)"]:
             continue  # Without an exchange rate it does not count anywhere
-        euros = Decimal(row["Importe (EUR)"])
+        euros = Decimal(row["Importe (EUR)"].replace(",", "."))
         if row["Cuenta como"] in ("Gasto", "Devolución", "Bonificación"):
             csv_spent[row["Categoría"]] -= euros
         elif row["Cuenta como"] == "Ingreso":

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { movePeriod, reportParams } from '@/lib/report-period';
+import { csvFilename, movePeriod, reportParams } from '@/lib/report-period';
 import type { ViewPeriod } from '@/types/reports';
 
 function periodIndex(period: ViewPeriod, date: Date): number {
@@ -86,5 +86,30 @@ describe('movePeriod', () => {
     const snapshot = original.getTime();
     movePeriod('month', original, -1);
     assert.equal(original.getTime(), snapshot);
+  });
+});
+
+describe('csvFilename (E17)', () => {
+  it('uses the exported period instead of today for month, quarter, year and week', () => {
+    assert.equal(csvFilename('month', '2025-11-01'), 'wallo_movimientos_2025-11.csv');
+    assert.equal(csvFilename('quarter', '2025-10-01'), 'wallo_movimientos_2025-T4.csv');
+    assert.equal(csvFilename('quarter', '2026-01-15'), 'wallo_movimientos_2026-T1.csv');
+    assert.equal(csvFilename('year', '2025-01-01'), 'wallo_movimientos_2025.csv');
+    assert.equal(
+      csvFilename('week', '2026-03-08'),
+      'wallo_movimientos_2026-03-08_2026-03-14.csv',
+    );
+    assert.equal(
+      csvFilename('week', '2024-02-22'),
+      'wallo_movimientos_2024-02-22_2024-02-28.csv',
+    );
+    assert.equal(
+      csvFilename('week', '2024-02-29'),
+      'wallo_movimientos_2024-02-29_2024-02-29.csv',
+    );
+    assert.equal(
+      csvFilename('week', '2026-03-29'),
+      'wallo_movimientos_2026-03-29_2026-03-31.csv',
+    );
   });
 });

@@ -115,6 +115,16 @@ async def test_reports_export_csv_protects_text_and_keeps_negative_amounts_numer
                     description="  \t+1+1 ingreso",
                     status="BOOK",
                 ),
+                Transaction(
+                    account_id=acc.id,
+                    user_id=uid,
+                    amount=Decimal("-12.34"),
+                    currency="EUR",
+                    date=date(2026, 3, 12),
+                    credit_debit_indicator="DBIT",
+                    description="Café; pan y bollos — España",
+                    status="BOOK",
+                ),
             ]
         )
         await db.commit()
@@ -124,18 +134,30 @@ async def test_reports_export_csv_protects_text_and_keeps_negative_amounts_numer
     )
     assert resp.status_code == 200
     assert "no-store" in resp.headers.get("cache-control", "")
+    assert (
+        resp.headers.get("content-disposition")
+        == 'attachment; filename="wallo_movimientos_2026-03.csv"'
+    )
+    # UTF-8 BOM for Spanish Excel accents
+    assert resp.content.startswith(b"\xef\xbb\xbf")
+    text = resp.text
+    assert text.startswith("\ufeff")
 
-    rows = list(csv.reader(io.StringIO(resp.text)))
-    assert len(rows) == 3  # header + 2 rows
+    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff")), delimiter=";"))
+    assert len(rows) == 4  # header + 3 rows
+    assert rows[0][2] == "Categoría"
     # Text columns neutralized
     assert rows[1][1].startswith("'=CMD")
     assert "\n" not in rows[1][1]
     assert rows[2][1].startswith("'  \t+1+1")
-    # Numeric negative & positive amounts preserved as real numbers (no apostrophe!)
-    assert rows[1][4] == "-45.50"
-    assert Decimal(rows[1][4]) == Decimal("-45.50")
-    assert rows[1][6] == "-45.50"
-    assert rows[2][4] == "120.00"
+    # Text containing semicolon and accents preserved as a single cell
+    assert rows[3][1] == "Café; pan y bollos — España"
+    # Numeric negative & positive amounts formatted with comma decimal, no apostrophe!
+    assert rows[1][4] == "-45,50"
+    assert Decimal(rows[1][4].replace(",", ".")) == Decimal("-45.50")
+    assert rows[1][6] == "-45,50"
+    assert rows[2][4] == "120,00"
+    assert rows[3][4] == "-12,34"
     # Full IBAN available on authorized CSV export
     assert rows[1][3] == "ES9121000418450200051332"
 

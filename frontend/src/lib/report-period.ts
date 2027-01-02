@@ -42,3 +42,31 @@ export function movePeriod(
 export function currentReportParams(): ReportParams {
   return reportParams(DEFAULT_VIEW_PERIOD, new Date(), null);
 }
+
+/**
+ * Filename for the exported CSV, carrying the actual exported period instead of today's date.
+ * Mirrors backend `app.reports.service.csv_filename`.
+ */
+export function csvFilename(period: PeriodEnum, refDateStr?: string): string {
+  const iso = refDateStr || new Date().toLocaleDateString('sv-SE');
+  const [yearStr, monthStr, dayStr] = iso.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+
+  if (period === 'year') return `wallo_movimientos_${year}.csv`;
+  if (period === 'quarter') {
+    const quarter = Math.floor((month - 1) / 3) + 1;
+    return `wallo_movimientos_${year}-T${quarter}.csv`;
+  }
+  if (period === 'month') {
+    return `wallo_movimientos_${year}-${String(month).padStart(2, '0')}.csv`;
+  }
+  // week: 7-day block (1-7, 8-14, 15-21, 22-end)
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const startDay = Math.floor((day - 1) / 7) * 7 + 1;
+  const endDay = Math.min(startDay + 6, lastDay);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const prefix = `${year}-${pad(month)}`;
+  return `wallo_movimientos_${prefix}-${pad(startDay)}_${prefix}-${pad(endDay)}.csv`;
+}
