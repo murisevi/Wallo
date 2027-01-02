@@ -181,6 +181,13 @@ def _ordered_buckets(
     return result
 
 
+def _started_buckets(
+    buckets: list[tuple[str, date]], today: date
+) -> list[tuple[str, date]]:
+    """Return only buckets whose first day is on or before ``today``."""
+    return [(label, first) for label, first in buckets if first <= today]
+
+
 def _between(start: date, end: date) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     return Transaction.date >= start, Transaction.date <= end
 
@@ -234,11 +241,13 @@ async def _load_totals(
     end: date,
     *,
     until: date | None = None,
+    today: date | None = None,
 ) -> list[_BucketTotal]:
     """Aggregate the period by time bucket, category and account in a single query.
 
     ``until`` extends the window beyond the period, which the balance needs.
     """
+    cutoff_today = today or date.today()
     counted = classify(user_id, *_between(start, max(end, until or end)))
     day, euros = counted.c.date, counted.c.euros
     # Each bucket ends where the next one starts.
@@ -250,7 +259,7 @@ async def _load_totals(
     ).label("bucket")
     is_income = counted.c.kind == "income"
     is_expense = counted.c.kind.in_(("expense", "refund"))
-    has_happened = and_(day <= date.today(), counted.c.kind != "cancelled")
+    has_happened = and_(day <= cutoff_today, counted.c.kind != "cancelled")
     # In the order of _BucketTotal
     columns: list[Any] = [
         bucket,
@@ -433,6 +442,8 @@ async def _load_balance_evolution(
     buckets: list[tuple[str, date]],
     start: date,
     end: date,
+    *,
+    today: date | None = None,
 ) -> tuple[BalanceEvolutionResponse, list[str]]:
     """Rebuild the balance of each bucket backwards from the current one.
 
@@ -464,9 +475,13 @@ async def _load_balance_evolution(
     savings = await load_savings(db, user_id)
     currencies = {*currency_of.values(), *(product.currency for product in savings)}
 
-    today = date.today()
+    today = today or date.today()
     # Each bucket ends the day before the next one starts.
-    limits = [*(first for _, first in buckets[1:]), end + timedelta(days=1)]
+    limits = (
+        [*(first for _, first in buckets[1:]), end + timedelta(days=1)]
+        if buckets
+        else []
+    )
     opening, *closings = (
         min(limit - timedelta(days=1), today) for limit in (start, *limits)
     )
@@ -543,16 +558,18 @@ async def get_overview(
     ref_date: date | None,
 ) -> ReportsOverviewResponse:
     """Every report of the period except the cashflow, from one aggregation."""
-    start, end = _get_date_range(period, ref_date)
+    today = date.today()
+    start, end = _get_date_range(period, ref_date or today)
     buckets = _ordered_buckets(start, end, period)
-    rows = await _load_totals(db, user_id, period, start, end, until=date.today())
+    started = _started_buckets(buckets, today)
+    rows = await _load_totals(db, user_id, period, start, end, until=today, today=today)
     balance, unconverted = await _load_balance_evolution(
-        db, user_id, rows, buckets, start, end
+        db, user_id, rows, started, start, end, today=today
     )
     return ReportsOverviewResponse(
         spending=_build_spending(rows, len(buckets)),
         income=_build_income(rows, len(buckets), start, end),
-        income_vs_expenses=_build_income_vs_expenses(rows, buckets),
+        income_vs_expenses=_build_income_vs_expenses(rows, started),
         balance=balance,
         transfers=await _load_transfers_left_out(db, user_id, start, end),
         unconverted_currencies=unconverted,
@@ -591,9 +608,11 @@ async def get_income_vs_expenses(
     ref_date: date | None,
 ) -> IncomeVsExpensesResponse:
     """Group transactions by time bucket and split income vs expenses."""
-    start, end = _get_date_range(period, ref_date)
-    rows = await _load_totals(db, user_id, period, start, end)
-    return _build_income_vs_expenses(rows, _ordered_buckets(start, end, period))
+    today = date.today()
+    start, end = _get_date_range(period, ref_date or today)
+    rows = await _load_totals(db, user_id, period, start, end, today=today)
+    started = _started_buckets(_ordered_buckets(start, end, period), today)
+    return _build_income_vs_expenses(rows, started)
 
 
 async def get_balance_evolution(
@@ -603,10 +622,13 @@ async def get_balance_evolution(
     ref_date: date | None,
 ) -> BalanceEvolutionResponse:
     """Reconstruct the balance at each time bucket from the current balance."""
-    start, end = _get_date_range(period, ref_date)
-    rows = await _load_totals(db, user_id, period, start, end, until=date.today())
-    buckets = _ordered_buckets(start, end, period)
-    balance, _ = await _load_balance_evolution(db, user_id, rows, buckets, start, end)
+    today = date.today()
+    start, end = _get_date_range(period, ref_date or today)
+    rows = await _load_totals(db, user_id, period, start, end, until=today, today=today)
+    started = _started_buckets(_ordered_buckets(start, end, period), today)
+    balance, _ = await _load_balance_evolution(
+        db, user_id, rows, started, start, end, today=today
+    )
     return balance
 
 

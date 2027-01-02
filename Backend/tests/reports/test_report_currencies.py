@@ -209,14 +209,18 @@ async def test_reports_match_the_row_by_row_conversion(
     assert result.balance.start_balance == balance_on(start - DAY)
     buckets = service._ordered_buckets(start, end, period)
     limits = [first for _, first in buckets[1:]] + [end + DAY]
+    started = [
+        (bucket, limit)
+        for bucket, limit in zip(buckets, limits, strict=True)
+        if bucket[1] <= TODAY
+    ]
     points = zip(
-        buckets,
-        limits,
+        started,
         result.income_vs_expenses.data_points,
         result.balance.data_points,
         strict=True,
     )
-    for (_, first), limit, flow, balance in points:
+    for ((_, first), limit), flow, balance in points:
         inside = [row for row in counted if first <= row.day < limit]
         income = [r for r in inside if r.amount > 0 and not r.is_refund]
         assert flow.income == add_up(r.in_euros for r in income)

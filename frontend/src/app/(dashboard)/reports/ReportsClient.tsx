@@ -256,11 +256,11 @@ export default function ReportsClient() {
 
       <UnconvertedNotice currencies={reports?.unconverted_currencies ?? []} />
 
-      {/* ── Evolución del Patrimonio: full width ─────────────────────── */}
+      {/* ── Liquidez: full width ────────────────────────────────────── */}
       <div className="rounded-xl bg-white p-6 shadow-sm">
         <div className="mb-4 flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">Evolución del Patrimonio</h2>
+            <h2 className="text-lg font-semibold text-gray-900">Liquidez</h2>
             <p className="text-sm text-gray-500">Balance reconstruido — {pLabel}</p>
           </div>
         </div>
