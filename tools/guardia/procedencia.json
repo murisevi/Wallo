@@ -196,6 +196,7 @@
     {"local": "support", "dominio": "github.com"},
     {"local": "noreply", "dominio": "anthropic.com"},
     {"local": "codex", "dominio": "openai.com"},
+    {"local": "noreply", "dominio": "google.com"},
     {"local": "49699333+dependabot[bot]", "dominio": "users.noreply.github.com"},
     {"local": "dependabot[bot]", "dominio": "users.noreply.github.com"}
   ]
