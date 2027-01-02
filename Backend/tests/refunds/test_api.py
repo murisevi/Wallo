@@ -306,3 +306,41 @@ async def test_bonus_is_labelled_as_bonus_in_api_and_csv(
     await reject(api, bonus.id)
     rejected = (await api.movements())[str(bonus.id)]["refund"]
     assert (rejected["kind"], rejected["is_bonus"]) == ("rejected", True)
+
+
+async def test_unassigned_bonus_is_marked_as_bonus_in_api_and_csv(
+    db: AsyncSession, api: Api, books: Books
+) -> None:
+    refunds_cat = Category(name="Devoluciones", icon="rotate-ccw", type="income")
+    db.add(refunds_cat)
+    await db.flush()
+    unassigned_bonus = movement(
+        books.account,
+        "40.00",
+        12,
+        text="Bonificación campaña sin cobro",
+        code="PMNT",
+        category_id=refunds_cat.id,
+        is_manually_corrected=True,
+    )
+    db.add(unassigned_bonus)
+    await db.flush()
+    await match_refunds(db, books.account.user_id)
+    await db.commit()
+
+    mark = (await api.movements())[str(unassigned_bonus.id)]["refund"]
+    assert (mark["kind"], mark["is_unassigned"], mark["is_bonus"]) == (
+        "refund",
+        True,
+        True,
+    )
+
+    csv_buf = await reports.export_transactions_csv(
+        db, books.account.user_id, PeriodEnum.month, date(2025, 11, 1)
+    )
+    rows_by_concept = {
+        row["Concepto"]: row for row in csv.DictReader(io.StringIO(csv_buf.getvalue()))
+    }
+    row = rows_by_concept["Bonificación campaña sin cobro"]
+    assert row["Cuenta como"] == "Bonificación"
+    assert row["Categoría"] == "Devoluciones sin asignar"

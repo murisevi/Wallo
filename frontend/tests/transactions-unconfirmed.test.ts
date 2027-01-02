@@ -516,13 +516,22 @@ it('disables category triggers and guards handleEditTransaction while placeholde
   assert.equal(chooseBtn.disabled, true, 'Detail Elegir categoría must be disabled during placeholder data');
   assert.equal(editBtn.disabled, true, 'Row Editar button must be disabled during placeholder data');
 
-  // P1 #3: Even if the button is forced enabled and clicked, handleEditTransaction must block opening the dialog.
-  chooseBtn.disabled = false;
+  // P1 #3: Invoking the click handler directly while placeholder data is shown must still be blocked by handleEditTransaction.
+  const reactPropsKey = Object.keys(chooseBtn).find((key) => key.startsWith('__reactProps$'));
+  assert.ok(reactPropsKey, 'Expected React props on Elegir categoría button');
+  const chooseProps = (
+    chooseBtn as unknown as Record<string, { onClick?: () => void }>
+  )[reactPropsKey];
+  assert.equal(typeof chooseProps.onClick, 'function');
   await act(async () => {
-    chooseBtn.click();
+    chooseProps.onClick!();
   });
   await h.flush();
-  assert.equal(h.document.querySelector('dialog[open]'), null, 'handleEditTransaction must guard against placeholder data');
+  assert.equal(
+    Boolean(h.document.querySelector('dialog[open]')),
+    false,
+    'handleEditTransaction must guard against placeholder data',
+  );
 
   // Resolve the pending request so the view settles, then click "Volver a todos".
   await act(async () => {

@@ -248,3 +248,99 @@ async def test_create_goal_rejects_zero_target():
 
     with pytest.raises(ValidationError):
         GoalCreate(name="Invalido", target_amount=Decimal("-100"))
+
+
+@pytest.mark.asyncio
+async def test_reactivate_goal_http_uses_user_currency_dkk(client):
+    from datetime import date, datetime, timezone
+
+    from app.auth.models import UserSession
+    from app.auth.service import create_access_token, decode_access_token
+    from app.exchange_rates.models import ExchangeRate
+    from tests.conftest import TestSessionLocal
+
+    async with TestSessionLocal() as db:
+        user = User(
+            email=f"dkk_{uuid.uuid4().hex[:8]}@test.com",
+            hashed_password="hashed",  # noqa: S106 - test fixture password hash
+            name="Usuario DKK",
+            currency="DKK",
+        )
+        db.add(user)
+        await db.flush()
+
+        token = create_access_token({"sub": str(user.id)})
+        claims = decode_access_token(token)
+        db.add(
+            UserSession(
+                user_id=user.id,
+                jti=claims["jti"],
+                expires_at=datetime.fromtimestamp(claims["exp"], tz=timezone.utc),
+                label="test",
+            )
+        )
+
+        db.add(
+            ExchangeRate(
+                currency="DKK",
+                rate_date=date.today(),
+                rate=Decimal("7.45"),
+            )
+        )
+
+        connection = BankConnection(
+            user_id=user.id,
+            bank_name="Banco Danés",
+            bank_country="DK",
+            status="active",
+        )
+        db.add(connection)
+        await db.flush()
+        db.add(
+            BankAccount(
+                connection_id=connection.id,
+                user_id=user.id,
+                external_uid=f"acc_{uuid.uuid4().hex}",
+                currency="DKK",
+                balance_amount=Decimal("7450.00"),
+            )
+        )
+
+        # 5000 DKK fits in 7450 DKK, but exceeds 1000 EUR if user_currency is ignored.
+        goal_fits = SavingsGoal(
+            user_id=user.id,
+            name="Viaje en coronas",
+            target_amount=Decimal("10000.00"),
+            current_amount=Decimal("5000.00"),
+            status="completed",
+        )
+        # 8000 DKK exceeds 7450 DKK and must fail with DKK in the message.
+        goal_too_big = SavingsGoal(
+            user_id=user.id,
+            name="Demasiado grande",
+            target_amount=Decimal("10000.00"),
+            current_amount=Decimal("8000.00"),
+            status="completed",
+        )
+        db.add_all([goal_fits, goal_too_big])
+        await db.commit()
+        fits_id = goal_fits.id
+        too_big_id = goal_too_big.id
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    ok_resp = await client.patch(
+        f"/api/v1/goals/{fits_id}",
+        json={"status": "active"},
+        headers=headers,
+    )
+    assert ok_resp.status_code == 200, ok_resp.text
+    assert ok_resp.json()["status"] == "active"
+
+    fail_resp = await client.patch(
+        f"/api/v1/goals/{too_big_id}",
+        json={"status": "active"},
+        headers=headers,
+    )
+    assert fail_resp.status_code == 400
+    assert "DKK" in fail_resp.json()["detail"]

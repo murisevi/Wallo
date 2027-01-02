@@ -1,0 +1,336 @@
+{
+  "alembic_version": {
+    "version_num": "character varying"
+  },
+  "app_bootstrap_state": {
+    "id": "integer",
+    "bootstrap_token_hash": "character varying"
+  },
+  "bank_accounts": {
+    "id": "uuid",
+    "connection_id": "uuid",
+    "user_id": "uuid",
+    "external_uid": "character varying",
+    "iban": "character varying",
+    "name": "character varying",
+    "account_type": "character varying",
+    "currency": "character varying",
+    "balance_type": "character varying",
+    "identification_hash": "character varying"
+  },
+  "bank_connections": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "bank_name": "character varying",
+    "bank_country": "character varying",
+    "bank_logo": "character varying",
+    "authorization_id": "character varying",
+    "session_id": "character varying",
+    "status": "character varying"
+  },
+  "bank_oauth_states": {
+    "id": "uuid",
+    "state_hash": "character varying",
+    "user_id": "uuid",
+    "session_jti": "character varying",
+    "connection_id": "uuid",
+    "bank_name": "character varying",
+    "bank_country": "character varying",
+    "redirect_url": "character varying",
+    "operation": "character varying",
+    "status": "character varying",
+    "source_connection_id": "uuid"
+  },
+  "bank_session_closures": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "connection_id": "uuid",
+    "session_id_ref": "character varying",
+    "status": "character varying",
+    "attempts": "integer",
+    "max_attempts": "integer",
+    "last_error_code": "character varying"
+  },
+  "bank_sync_attempts": {
+    "id": "uuid",
+    "connection_id": "uuid",
+    "error": "character varying"
+  },
+  "benchmark_prices": {
+    "id": "uuid",
+    "symbol": "character varying",
+    "currency": "character varying"
+  },
+  "broker_connections": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "broker": "character varying",
+    "token_encrypted": "text",
+    "query_id": "character varying",
+    "status": "character varying",
+    "sync_status": "character varying",
+    "last_error_code": "integer",
+    "last_error_message": "character varying",
+    "empty_sections": "json",
+    "sync_claim_id": "uuid"
+  },
+  "budgets": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "category_id": "uuid",
+    "month": "integer",
+    "year": "integer"
+  },
+  "categories": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "name": "character varying",
+    "icon": "character varying",
+    "type": "USER-DEFINED",
+    "color": "character varying"
+  },
+  "category_backups": {
+    "id": "integer",
+    "user_id": "uuid",
+    "table_name": "character varying",
+    "row_id": "uuid",
+    "previous": "jsonb"
+  },
+  "category_corrections": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "transaction_id": "uuid",
+    "original_description": "text",
+    "cleaned_merchant": "character varying",
+    "predicted_category_id": "uuid",
+    "corrected_category_id": "uuid",
+    "merchant_key": "character varying",
+    "previous_method": "character varying"
+  },
+  "category_run_changes": {
+    "transaction_id": "uuid",
+    "run_id": "integer",
+    "category_id": "uuid",
+    "categorization_method": "character varying",
+    "suggested_category_id": "uuid",
+    "suggested_categorization_method": "character varying",
+    "merchant_key": "character varying",
+    "new_category_id": "uuid",
+    "new_method": "character varying"
+  },
+  "category_runs": {
+    "id": "integer"
+  },
+  "email_change_requests": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "new_email": "character varying",
+    "token_hash": "character varying"
+  },
+  "exchange_rates": {
+    "id": "uuid",
+    "currency": "character varying"
+  },
+  "goal_contributions": {
+    "id": "uuid",
+    "goal_id": "uuid",
+    "user_id": "uuid",
+    "note": "character varying"
+  },
+  "investment_accounts": {
+    "id": "uuid",
+    "connection_id": "uuid",
+    "user_id": "uuid",
+    "external_account_id": "character varying",
+    "alias": "character varying",
+    "account_type": "character varying",
+    "base_currency": "character varying"
+  },
+  "investment_cash_movements": {
+    "id": "uuid",
+    "account_id": "uuid",
+    "user_id": "uuid",
+    "external_id": "character varying",
+    "kind": "character varying",
+    "currency": "character varying",
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "issuer_country": "character varying"
+  },
+  "investment_dividend_accruals": {
+    "id": "uuid",
+    "account_id": "uuid",
+    "user_id": "uuid",
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "currency": "character varying"
+  },
+  "investment_fx_rates": {
+    "id": "uuid",
+    "account_id": "uuid",
+    "user_id": "uuid",
+    "currency": "character varying",
+    "base_currency": "character varying"
+  },
+  "investment_nav_snapshots": {
+    "id": "uuid",
+    "account_id": "uuid",
+    "user_id": "uuid"
+  },
+  "investment_positions": {
+    "id": "uuid",
+    "account_id": "uuid",
+    "user_id": "uuid",
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "asset_class": "character varying",
+    "sub_category": "character varying",
+    "isin": "character varying",
+    "currency": "character varying",
+    "issuer_country": "character varying",
+    "listing_exchange": "character varying"
+  },
+  "investment_trades": {
+    "id": "uuid",
+    "account_id": "uuid",
+    "user_id": "uuid",
+    "external_id": "character varying",
+    "conid": "character varying",
+    "symbol": "character varying",
+    "description": "text",
+    "asset_class": "character varying",
+    "side": "character varying",
+    "currency": "character varying",
+    "commission_currency": "character varying"
+  },
+  "learned_categories": {
+    "user_id": "uuid",
+    "merchant_key": "character varying",
+    "category_id": "uuid"
+  },
+  "merchant_mappings": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "merchant_name": "character varying",
+    "category_id": "uuid",
+    "confidence": "integer"
+  },
+  "merchants": {
+    "key": "character varying",
+    "name": "character varying",
+    "payment_type": "character varying",
+    "category_id": "uuid",
+    "brand": "character varying",
+    "model": "character varying",
+    "prompt_version": "integer",
+    "status": "character varying",
+    "attempts": "integer"
+  },
+  "recurring_charges": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "merchant_key": "character varying",
+    "display_name": "character varying",
+    "currency": "character varying",
+    "periodicity": "character varying",
+    "status": "character varying",
+    "occurrence_count": "integer",
+    "installment_total": "integer",
+    "installment_paid": "integer",
+    "series_key": "character varying",
+    "direction": "character varying",
+    "source": "character varying",
+    "category_id": "uuid",
+    "account_id": "uuid",
+    "amount_type": "character varying",
+    "anchor_type": "character varying",
+    "anchor_value": "integer",
+    "weekend_mode": "character varying",
+    "end_reason": "character varying",
+    "edited_fields": "jsonb",
+    "merged_into_id": "uuid",
+    "match_merchant_pattern": "character varying",
+    "notes": "text",
+    "signals": "jsonb"
+  },
+  "recurring_exclusions": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "charge_id": "uuid",
+    "transaction_id": "uuid"
+  },
+  "recurring_occurrences": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "charge_id": "uuid",
+    "transaction_id": "uuid",
+    "match_method": "character varying"
+  },
+  "refunds": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "refund_id": "uuid",
+    "charge_id": "uuid",
+    "status": "character varying"
+  },
+  "savings_balances": {
+    "account_id": "uuid",
+    "product": "character varying",
+    "user_id": "uuid"
+  },
+  "savings_goals": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "name": "character varying",
+    "icon": "character varying",
+    "color": "character varying",
+    "priority": "integer",
+    "status": "character varying"
+  },
+  "transactions": {
+    "id": "uuid",
+    "account_id": "uuid",
+    "user_id": "uuid",
+    "entry_reference": "character varying",
+    "currency": "character varying",
+    "description": "text",
+    "debtor_name": "character varying",
+    "creditor_name": "character varying",
+    "credit_debit_indicator": "character varying",
+    "bank_transaction_code": "character varying",
+    "status": "character varying",
+    "category": "character varying",
+    "category_id": "uuid",
+    "categorization_method": "character varying",
+    "suggested_category_id": "uuid",
+    "suggested_categorization_method": "character varying",
+    "merchant_category_code": "character varying",
+    "merchant_key": "character varying",
+    "original_account_id": "uuid",
+    "original_status": "character varying"
+  },
+  "transfers": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "outflow_id": "uuid",
+    "inflow_id": "uuid",
+    "status": "character varying",
+    "reason": "character varying"
+  },
+  "user_sessions": {
+    "id": "uuid",
+    "user_id": "uuid",
+    "jti": "character varying",
+    "label": "character varying"
+  },
+  "users": {
+    "id": "uuid",
+    "email": "character varying",
+    "name": "character varying",
+    "hashed_password": "character varying",
+    "currency": "character varying"
+  }
+}

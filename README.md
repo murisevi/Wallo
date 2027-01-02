@@ -731,7 +731,8 @@ schedule, and on manual dispatch. Four jobs run in parallel without project secr
 - **`backend`:** runs `pip-audit`, `nginx/probar_infra.py`, `tools.permisos.probar_permisos`,
   `tools.copia.probar_copia`, Alembic migrations without session/bank secrets, and the
   full pytest suite against PostgreSQL 16 and Redis 7 (`WALLO_TEST_POSTGRES_URL`,
-  `WALLO_TEST_REDIS_URL`).
+  `WALLO_TEST_REDIS_URL`). The suite is split into groups that run at once, each with its
+  own database; `nginx/probar_infra.py` checks that no test file is left out or repeated.
 - **`backend-image`:** builds the production backend and nginx images from a clean
   checkout, checks that it runs without privileges, and verifies HTTPS redirects.
 - **`frontend`:** runs `npm ci`, `npm audit --omit=dev --audit-level=high`, `npm run lint`,

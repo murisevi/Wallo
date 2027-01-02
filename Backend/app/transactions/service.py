@@ -13,7 +13,7 @@ from itertools import batched
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, case, func, or_, select, tuple_, union_all
+from sqlalchemy import ColumnElement, and_, case, func, or_, select, tuple_, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -42,6 +42,8 @@ from app.transactions.reconciliation import (
     Answer,
     BankMovement,
     Fingerprint,
+    Imports,
+    Plan,
     Stored,
     is_by_hand,
     make_plan,
@@ -119,6 +121,15 @@ def _transaction_response(
 # ---------------------------------------------------------------------------
 
 
+def _bank_rows(account: BankAccount) -> ColumnElement[bool]:
+    """Only movements kept by sync can be evidence for reconciliation."""
+    return and_(
+        Transaction.account_id == account.id,
+        Transaction.user_id == account.user_id,
+        Transaction.original_account_id.is_(None),
+    )
+
+
 async def _find_by_reference(
     db: AsyncSession, account: BankAccount, references: set[str]
 ) -> dict[str, list[Transaction]]:
@@ -131,8 +142,7 @@ async def _find_by_reference(
         result = await db.execute(
             select(Transaction)
             .where(
-                Transaction.account_id == account.id,
-                Transaction.user_id == account.user_id,
+                _bank_rows(account),
                 Transaction.entry_reference.in_(batch),
             )
             .execution_options(populate_existing=True)
@@ -156,8 +166,7 @@ async def _find_fingerprint_candidates(
         result = await db.execute(
             select(Transaction)
             .where(
-                Transaction.account_id == account.id,
-                Transaction.user_id == account.user_id,
+                _bank_rows(account),
                 tuple_(Transaction.date, Transaction.amount).in_(batch),
             )
             .execution_options(populate_existing=True)
@@ -208,17 +217,14 @@ async def find_stored(
     alike += await _find_fingerprint_candidates(db, account, rivals - fingerprints)
     rows = {row.id: row for row in alike}
     orphans = {row.id for row in rows.values() if row.entry_reference is None}
-    of_account = (
-        Transaction.account_id == account.id,
-        Transaction.user_id == account.user_id,
-    )
+    of_account = _bank_rows(account)
     latest = await db.execute(
         select(Transaction.id, Transaction.updated_at)
-        .where(*of_account)
+        .where(of_account)
         .order_by(Transaction.updated_at.desc())
         .limit(2)
     )
-    count = select(func.count()).select_from(Transaction).where(*of_account)
+    count = select(func.count()).select_from(Transaction).where(of_account)
     return Stored(
         by_reference,
         list(rows.values()),
@@ -337,13 +343,97 @@ class StorageResult:
     """What came of an answer. Each of its movements is counted once."""
 
     inserted: int
-    # Whether Wallo has everything that the bank sent. A conflict does not change it:
-    # downloading the same again would not solve it.
+    # Whether Wallo has everything that the bank sent. A conflict does not change it,
+    # because downloading the same again would not solve it. Except next to an imported
+    # statement, until somebody decides whether it is a payment that is missing.
     complete: bool
     updated: int = 0
     unchanged: int = 0
     incomplete: int = 0
     conflicts: int = 0
+
+
+def is_held(account_id: uuid.UUID) -> ColumnElement[bool]:
+    """Payments of this account that wait, hidden in another, for somebody to decide.
+
+    Nobody knows whether they are an imported one. They have an original_status once
+    it is decided that they are.
+    """
+    return and_(
+        Transaction.original_account_id == account_id,
+        Transaction.account_id != account_id,
+    )
+
+
+async def separate_imports(
+    db: AsyncSession, account: BankAccount, incoming: Answer
+) -> tuple[Answer, Imports]:
+    """Set aside the statement period once, before either reconciliation pass.
+
+    Returns the rest of the answer, for ``find_stored`` and ``make_plan``, and the
+    imports, whose ``hold_back`` has to look at the plan before it is written.
+    """
+    is_import = and_(
+        Transaction.account_id == account.id,
+        Transaction.original_account_id.is_not(None),
+    )
+    rows = (
+        await db.scalars(
+            select(Transaction)
+            .where(
+                Transaction.user_id == account.user_id,
+                or_(is_import, is_held(account.id)),
+            )
+            .order_by(Transaction.id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    imported = [row for row in rows if row.account_id == account.id]
+    held = [row for row in rows if row.account_id != account.id]
+    added: Sequence[Transaction] = ()
+    known: list[Transaction] = []
+    if imported:
+        same = await _find_by_reference(db, account, set(incoming.references))
+        known = [row for each in same.values() for row in each]
+        days = [row.date for row in imported]
+        found = await db.scalars(
+            select(Transaction)
+            .where(
+                _bank_rows(account),
+                Transaction.status == "BOOK",
+                Transaction.date.between(min(days), max(days)),
+            )
+            .order_by(Transaction.id)
+        )
+        added = found.all()
+    imports = Imports(imported, held, added, known)
+    return imports.set_aside(incoming), imports
+
+
+def _hold(account: BankAccount, imports: Imports) -> list[Transaction]:
+    """Write down what nobody knows if it is an import, where it does not count."""
+    for row, changes in imports.updates:
+        for name, value in changes.items():
+            setattr(row, name, value)
+    origin_id = imports.origin_id
+    if origin_id is None:
+        return []  # Without imports there is nothing to hold.
+    found = [new_transaction(account, new) for new in imports.to_hold]
+    for row in found:
+        row.account_id, row.original_account_id = origin_id, account.id
+    return found
+
+
+def count_result(plan: Plan, imports: Imports) -> StorageResult:
+    """The counts of a plan, and of what ``separate_imports`` set aside before it."""
+    return StorageResult(
+        inserted=len(plan.inserts),
+        complete=plan.complete and imports.complete,
+        updated=len(plan.updates),
+        unchanged=plan.unchanged + imports.unchanged,
+        incomplete=plan.incomplete + imports.incomplete,
+        conflicts=plan.conflicts + imports.conflicts,
+    )
 
 
 async def store_transactions(
@@ -375,6 +465,7 @@ async def store_transactions(
     # only this account's changes without aborting the caller's transaction or
     # committing half-processed rows.
     async with db.begin_nested():
+        incoming, imports = await separate_imports(db, account, incoming)
         stored = await find_stored(db, account, incoming)
         plan = make_plan(incoming, stored, downloaded_at)
         if plan.updates:
@@ -386,18 +477,13 @@ async def store_transactions(
             await _lock_rows(db, account, {row.id for row in rows})
             stored = await find_stored(db, account, incoming)
             plan = make_plan(incoming, stored, downloaded_at)
+        imports.hold_back(plan, downloaded_at)
 
         new_txns = [new_transaction(account, each) for each in plan.inserts]
         await _write_batch(db, account, plan.updates, new_txns)
+        db.add_all(_hold(account, imports))
 
-    result = StorageResult(
-        inserted=len(new_txns),
-        complete=plan.complete,
-        updated=len(plan.updates),
-        unchanged=plan.unchanged,
-        incomplete=plan.incomplete,
-        conflicts=plan.conflicts,
-    )
+    result = count_result(plan, imports)
     logger.info(
         "Synced transactions account=%s new=%d updated=%d incomplete=%d conflicts=%d "
         "total=%d",

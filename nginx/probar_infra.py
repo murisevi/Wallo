@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pruebas de Compose, make, nginx y las entradas de las imágenes (T1.4, T2.2, T2.7, T3.8).
+"""Pruebas de Compose, make, nginx, la CI y las entradas de las imágenes (T1.4, T2.2, T2.7, T3.8).
 
 Leen los archivos y simulan lo que haría cada herramienta, sin Docker, sin red y sin
 arrancar nada. No sustituyen a los ensayos con contenedores: comprueban lo que se puede
@@ -11,6 +11,7 @@ romper al editar un archivo sin que nadie lo note.
 from __future__ import annotations
 
 import ast
+import fnmatch
 import ipaddress
 import os
 import re
@@ -761,6 +762,57 @@ class DatabaseScriptTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     check()
                 setattr(settings, field, "synthetic")
+
+
+def files_of_group(arguments: str) -> set[str]:
+    """Archivos de pruebas que recogería pytest en Backend/ con esos argumentos."""
+    backend = REPO / "Backend"
+    chosen: set[str] = set()
+    ignored: list[str] = []
+    for argument in arguments.split():
+        if argument.startswith(("--ignore=", "--ignore-glob=")):
+            pattern = argument.split("=", 1)[1]
+            ignored.append(pattern + "*" if pattern.endswith("/") else pattern)
+            continue
+        # Nada de -k, -m, --deselect ni pruebas sueltas: un archivo va siempre entero
+        if argument.startswith("-") or "::" in argument:
+            raise ValueError(f"Argumento que puede quitar pruebas: {argument}")
+        paths = list(backend.glob(argument))
+        if not paths:
+            raise ValueError(f"No hay nada en {argument}")
+        for path in paths:
+            files = path.rglob("*.py") if path.is_dir() else [path]
+            chosen |= {
+                file.relative_to(backend).as_posix()
+                for file in files
+                if file.name.startswith("test_") or file.name.endswith("_test.py")
+            }
+    return {
+        file
+        for file in chosen
+        if not any(fnmatch.fnmatchcase(file, pattern) for pattern in ignored)
+    }
+
+
+class CiTests(unittest.TestCase):
+    """La CI reparte las pruebas del backend en grupos: entre todos, la suite entera."""
+
+    def test_every_test_file_is_in_exactly_one_group(self) -> None:
+        workflow = yaml.safe_load(
+            (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        )
+        job = workflow["jobs"]["backend"]
+        steps = [step for step in job["steps"] if "pytest" in step.get("run", "")]
+        # Sin "if" ni "continue-on-error", y con los argumentos del grupo tal cual
+        self.assertEqual(steps, [{"run": "python -m pytest ${{ matrix.tests }}"}])
+        self.assertEqual(list(job["strategy"]["matrix"]), ["include"])
+
+        found: list[str] = []
+        for group in job["strategy"]["matrix"]["include"]:
+            files = files_of_group(group["tests"])
+            self.assertTrue(files, group["group"])
+            found += files
+        self.assertEqual(sorted(found), sorted(files_of_group("tests/")))
 
 
 if __name__ == "__main__":

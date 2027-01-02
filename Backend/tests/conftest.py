@@ -1,7 +1,9 @@
 import secrets
+import sys
+import time
 import uuid
 from collections.abc import AsyncGenerator, Iterator
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -28,6 +30,11 @@ if settings.session_secret_status()["status"] != "ok":
 # exceptions are the files below, which only want a user to get a token.
 settings.allow_registration = False
 settings.enforce_password_policy = True
+
+# What many files keep in TODAY when they are imported.
+STARTED_ON = date.today()
+# More than what a test takes, in seconds.
+BEFORE_MIDNIGHT = 5
 
 TESTS_DIR = Path(__file__).resolve().parent
 # They also register passwords that the policy rejects.
@@ -100,6 +107,29 @@ async def setup_db() -> AsyncGenerator[None, None]:
     _PENDING_TEST_SESSIONS.clear()
     reset_memory_rate_limits()
     await engine_test.dispose()
+
+
+@pytest.fixture(autouse=True)
+def current_day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Move TODAY and YESTERDAY if midnight has passed since the suite started.
+
+    In every file, because some use the helpers of others. The dates that were fixed by
+    hand stay as they are. If midnight is about to come, wait for it: otherwise it
+    could come in the middle of the test.
+    """
+    now, day = datetime.now(), timedelta(days=1)
+    left = datetime.combine(now.date() + day, datetime.min.time()) - now
+    if left.total_seconds() < BEFORE_MIDNIGHT:
+        time.sleep(left.total_seconds() + 0.1)
+    today = date.today()
+    if today == STARTED_ON:
+        return
+    moved = {"TODAY": (STARTED_ON, today), "YESTERDAY": (STARTED_ON - day, today - day)}
+    for module_name, module in list(sys.modules.items()):
+        if module_name.startswith("tests."):
+            for name, (old, new) in moved.items():
+                if getattr(module, name, None) == old:
+                    monkeypatch.setattr(module, name, new)
 
 
 @pytest.fixture(autouse=True)

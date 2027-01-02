@@ -1,0 +1,25 @@
+[Unit]
+Description=Copia comprobada de Wallo para el portátil
+Wants=mnt-data.mount
+After=docker.service mnt-data.mount
+StartLimitIntervalSec=1h
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+Restart=on-failure
+RestartSec=10min
+User=@OWNER@
+# El código también está en el SSD. Con el guion, si falta, se llega a la
+# comprobación siguiente, que lo explica, y se reintenta como cualquier fallo.
+WorkingDirectory=-@REPO@
+ExecStartPre=/bin/sh -c 'mountpoint -q /mnt/data || { echo "Falló la copia: el SSD no está montado en /mnt/data" >&2; exit 1; }'
+ExecStart=/usr/bin/python3 -B -m tools.copia.portatil crear --contenedor @DB@ --destino /mnt/data/wallo-copia/copias
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=10
+UMask=0077
+LimitCORE=0
+MemorySwapMax=0
+NoNewPrivileges=yes
+TimeoutStartSec=5min

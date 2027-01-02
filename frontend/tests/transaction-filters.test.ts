@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { UNAUTHORIZED_EVENT } from '@/lib/api';
+import { setToken } from '@/lib/auth';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
-import { endSession, signOut, startSession, watchSession } from '@/lib/session';
+import { endSession, rotateSession, signOut, startSession, watchSession } from '@/lib/session';
 import {
   quickRanges,
   rangeLabel,
@@ -423,11 +424,24 @@ it('clears view history memory on endSession, signOut, startSession and watchSes
 
   startSession(client, 'token-ana-2');
   anaState = seedAnaEntry();
-  inTab(secondTab, () => startSession(client, 'token-bea-2'));
+  // Another browser tab has its own JS memory: writing the new token to localStorage queues
+  // a storage event without touching this tab's transactionsViewHistory until watchSession runs.
+  inTab(secondTab, () => setToken('token-bea-2'));
+  assert.equal(transactionsViewHistory.resolve(anaState, 'm-tiendex').search, 'clinica privada');
+  assert.equal(transactionsViewHistory.resolve(anaState, 'm-tiendex').shopName, 'Tiendex');
   deliverStorageEvents();
   assert.equal(changed, 1);
   assert.equal(transactionsViewHistory.resolve(anaState, 'm-tiendex').search, '');
   assert.equal(transactionsViewHistory.resolve(anaState, 'm-tiendex').shopName, undefined);
+
+  // 5. rotateSession (same user changing password) keeps the current tab's view history intact.
+  startSession(client, 'token-ana-3');
+  anaState = seedAnaEntry();
+  rotateSession(client, 'token-ana-3-rotated');
+  const afterRotate = transactionsViewHistory.resolve(anaState, 'm-tiendex');
+  assert.equal(afterRotate.search, 'clinica privada');
+  assert.equal(afterRotate.shopName, 'Tiendex');
+  assert.equal(afterRotate.expandedTxnId, 'm-tiendex');
 
   stop();
   client.clear();

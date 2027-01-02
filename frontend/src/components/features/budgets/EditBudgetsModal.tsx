@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useState, type SyntheticEvent } from 'react';
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
@@ -24,10 +24,44 @@ function selectAll({ currentTarget: field }: SyntheticEvent<HTMLInputElement>) {
   setTimeout(() => field.select());
 }
 
+const ENGLISH_ERROR_MESSAGES = new Set([
+  'Bad Request',
+  'Unauthorized',
+  'Forbidden',
+  'Not Found',
+  'Conflict',
+  'Unprocessable Entity',
+  'Unprocessable Content',
+  'Too Many Requests',
+  'Internal Server Error',
+  'Bad Gateway',
+  'Service Unavailable',
+  'Gateway Timeout',
+  'Budget not found',
+]);
+
+function budgetErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) {
+    const message = err.message.replace(/^Value error,\s*/i, '').trim();
+    if (message && !ENGLISH_ERROR_MESSAGES.has(message)) return message;
+  }
+  return fallback;
+}
+
+// Where focus goes after a delete: never to a button that Enter would trigger.
+// The tabindex is added only now, so that the dialog still opens on Close.
+function focusTitle(title: HTMLHeadingElement | null) {
+  if (!title) return;
+  title.tabIndex = -1;
+  title.focus({ preventScroll: true });
+}
+
 export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const { dialogRef, titleId, close } = useModalDialog();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const updateMutation = useUpdateBudgets();
   const deleteMutation = useDeleteBudget();
+  const isPending = updateMutation.isPending || deleteMutation.isPending;
 
   const [limits, setLimits] = useState<Record<string, string>>(
     Object.fromEntries(budgets.map((b) => [b.id, savedLimit(b)])),
@@ -38,6 +72,11 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const formId = useId();
   /** On a phone, the one that the user is asked about: a finger may miss. */
   const [removingId, setRemovingId] = useState<string | null>(null);
+
+  // The removed row may have had the focus, e.g. in its limit field.
+  useEffect(() => {
+    if (!dialogRef.current?.contains(document.activeElement)) focusTitle(titleRef.current);
+  }, [budgets, dialogRef]);
 
   async function handleSave() {
     setError('');
@@ -53,24 +92,24 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
       if (updates.length > 0) await updateMutation.mutateAsync(updates);
       close();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Error al guardar cambios.');
+      setError(budgetErrorMessage(err, 'Error al guardar cambios.'));
     }
   }
 
   async function handleDelete(id: string) {
     setError('');
+    // Before the request: a repeated or held Enter must not reach another button.
+    focusTitle(titleRef.current);
     try {
       await deleteMutation.mutateAsync(id);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'No se pudo eliminar el presupuesto.');
+      setError(budgetErrorMessage(err, 'No se pudo eliminar el presupuesto.'));
     }
   }
 
-  const isPending = updateMutation.isPending || deleteMutation.isPending;
   const hasChanges = budgets.some(
     (b) => (limits[b.id] ?? savedLimit(b)) !== savedLimit(b),
   );
-
   return (
     <ModalDialog
       dialogRef={dialogRef}
@@ -91,7 +130,13 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
         className="p-4 sm:p-6"
       >
         <div className="sheet-head mb-5 flex items-center justify-between">
-          <h2 id={titleId} className="text-lg font-extrabold text-[#303333]">Editar Presupuestos</h2>
+          <h2
+            id={titleId}
+            ref={titleRef}
+            className="text-lg font-extrabold text-[#303333] outline-none"
+          >
+            Editar Presupuestos
+          </h2>
           <CloseButton
             aria-label="Cerrar"
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
