@@ -31,7 +31,12 @@ export function FilterSheet({ applied, categories, onApply, onClear, onClose }: 
   const [draft, setDraft] = useState(applied);
   const set = (changes: Partial<SheetDraft>) => setDraft({ ...draft, ...changes });
 
-  const hasChanges = useHasChanged(draft.categoryId, draft.dateFrom, draft.dateTo);
+  const hasChanges = useHasChanged(
+    draft.categoryId,
+    draft.countsAs ?? '',
+    draft.dateFrom,
+    draft.dateTo,
+  );
 
   return (
     <PhoneSheet
@@ -69,13 +74,46 @@ export function FilterSheet({ applied, categories, onApply, onClear, onClose }: 
           <span className={LABEL}>Categoría</span>
           <select
             value={draft.categoryId}
-            onChange={(event) => set({ categoryId: event.target.value })}
+            onChange={(event) => {
+              const categoryId = event.target.value;
+              set({
+                categoryId,
+                ...(categoryId === TRANSFERS_FILTER ||
+                (categoryId && draft.countsAs === 'unassigned_refund')
+                  ? { countsAs: '' }
+                  : {}),
+              });
+            }}
             className={`${FIELD} pr-10`}
           >
             <option value="">Todas</option>
             <option value={UNCATEGORIZED}>{NO_CATEGORY_LABEL}</option>
             <option value={TRANSFERS_FILTER}>Traspasos</option>
             <CategoryOptions categories={categories} />
+          </select>
+          <ChevronDown
+            size={18}
+            aria-hidden="true"
+            className="pointer-events-none absolute right-3.5 bottom-[0.9375rem] text-[#5d605f]"
+          />
+        </label>
+        <label className="relative block">
+          <span className={LABEL}>Cuenta como</span>
+          <select
+            value={draft.countsAs ?? ''}
+            onChange={(event) => {
+              const countsAs = event.target.value;
+              set({
+                countsAs,
+                ...(countsAs === 'unassigned_refund' ? { categoryId: '' } : {}),
+              });
+            }}
+            className={`${FIELD} pr-10`}
+          >
+            <option value="">Todos</option>
+            <option value="expense">Solo gastos y devoluciones</option>
+            <option value="income">Solo ingresos</option>
+            <option value="unassigned_refund">Devoluciones sin asignar</option>
           </select>
           <ChevronDown
             size={18}

@@ -114,11 +114,22 @@ export function createBank(count = 200) {
       bank.unconfirmed = bank.unconfirmed.filter((one) => one.transaction_id !== id);
     },
     list(filters) {
+      const matchesCountsAs = (one) => {
+        if (!filters.counts_as) return true;
+        if (one.is_cancelled || one.transfer) return false;
+        if (filters.counts_as === 'unassigned_refund') return Boolean(one.refund?.is_unassigned);
+        if (filters.counts_as === 'expense') {
+          return Number(one.amount) < 0 || Boolean(one.refund && !one.refund.is_unassigned);
+        }
+        if (filters.counts_as === 'income') return Number(one.amount) > 0 && !one.refund;
+        return true;
+      };
       const wanted = bank.movements.filter((one) =>
         (!filters.account_id || one.account_id === filters.account_id) &&
         (!filters.merchant_of || one.id === filters.merchant_of) &&
         (!filters.category_id || (filters.category_id === 'uncategorized' ? !one.category_id
           : filters.category_id === 'transfers' ? one.transfer : one.category_id === filters.category_id)) &&
+        matchesCountsAs(one) &&
         (!filters.date_from || one.date >= filters.date_from) && (!filters.date_to || one.date <= filters.date_to) &&
         (!filters.search || one.description.toLowerCase().includes(filters.search.toLowerCase())));
       const page = Number(filters.page ?? 1);

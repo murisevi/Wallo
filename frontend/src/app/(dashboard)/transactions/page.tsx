@@ -15,6 +15,7 @@ import { categoryLabel, NO_CATEGORY_LABEL, UNCATEGORIZED } from '@/lib/categorie
 import { queries } from '@/lib/queries';
 import { categorySavedLabel } from '@/lib/suggestions';
 import {
+  countsAsLabel,
   rangeLabel,
   readTransactionFilters,
   transactionsHref,
@@ -59,6 +60,7 @@ function draftOf(filters: TransactionFilters) {
   return {
     search: filters.search ?? '',
     categoryId: filters.categoryId ?? '',
+    countsAs: filters.countsAs ?? '',
     dateFrom: filters.dateFrom ?? '',
     dateTo: filters.dateTo ?? '',
   };
@@ -308,7 +310,10 @@ export default function TransactionsPage() {
         : chosen
           ? sentence(categoryLabel(chosen))
           : categoryId && 'Una categoría';
-  const filterSummary = [categoryName, rangeLabel(urlFilters)].filter(Boolean).join(' · ');
+  const countsAsText = urlFilters.countsAs ? countsAsLabel(urlFilters.countsAs) : undefined;
+  const filterSummary = [categoryName, countsAsText, rangeLabel(urlFilters)]
+    .filter(Boolean)
+    .join(' · ');
   const openedShopLabel = entry.shopName
     ? name(entry.shopName, 'este comercio')
     : 'este comercio';
@@ -522,18 +527,60 @@ export default function TransactionsPage() {
 
               {/* Category */}
               <div className="min-w-[160px] flex-1">
-                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                <label
+                  htmlFor="filter-category"
+                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]"
+                >
                   Categoría
                 </label>
                 <select
+                  id="filter-category"
                   value={draft.categoryId}
-                  onChange={(e) => setDraft({ ...draft, categoryId: e.target.value })}
+                  onChange={(e) => {
+                    const categoryId = e.target.value;
+                    setDraft({
+                      ...draft,
+                      categoryId,
+                      ...(categoryId === TRANSFERS_FILTER ||
+                      (categoryId && draft.countsAs === 'unassigned_refund')
+                        ? { countsAs: '' }
+                        : {}),
+                    });
+                  }}
                   className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-3 pr-8 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all appearance-none"
                 >
                   <option value="">Todas</option>
                   <option value={UNCATEGORIZED}>{NO_CATEGORY_LABEL}</option>
                   <option value={TRANSFERS_FILTER}>Traspasos</option>
                   <CategoryOptions categories={categories ?? []} />
+                </select>
+              </div>
+
+              {/* Counts as */}
+              <div className="min-w-[160px]">
+                <label
+                  htmlFor="filter-counts-as"
+                  className="mb-1.5 block text-[10px] font-bold uppercase tracking-widest text-[#5d605f]"
+                >
+                  Cuenta como
+                </label>
+                <select
+                  id="filter-counts-as"
+                  value={draft.countsAs}
+                  onChange={(e) => {
+                    const countsAs = e.target.value;
+                    setDraft({
+                      ...draft,
+                      countsAs,
+                      ...(countsAs === 'unassigned_refund' ? { categoryId: '' } : {}),
+                    });
+                  }}
+                  className="w-full rounded-xl bg-[#f3f4f3] py-2.5 pl-3 pr-8 text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all appearance-none"
+                >
+                  <option value="">Todos</option>
+                  <option value="expense">Solo gastos y devoluciones</option>
+                  <option value="income">Solo ingresos</option>
+                  <option value="unassigned_refund">Devoluciones sin asignar</option>
                 </select>
               </div>
 
@@ -596,6 +643,23 @@ export default function TransactionsPage() {
               </div>
             </div>
           </form>
+        )}
+
+        {/* ── Active counts_as banner on computer ─────────────────────────── */}
+        {!isPhone && urlFilters.countsAs && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#e8f0f8] px-5 py-2.5 text-sm text-[#303333]">
+            <span>
+              Mostrando:{' '}
+              <strong className="font-semibold">{countsAsLabel(urlFilters.countsAs)}</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => navigateKeepingShop({ ...filters, countsAs: undefined, page: 1 })}
+              className="text-xs font-semibold text-[#0060ad] hover:underline"
+            >
+              Quitar filtro
+            </button>
+          </div>
         )}
 
         {/* ── Shop opened from "Por confirmar" ────────────────────────────── */}

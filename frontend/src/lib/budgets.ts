@@ -1,15 +1,17 @@
+import { transactionsHref } from '@/lib/transaction-filters';
 import type { Budget } from '@/types/budget';
 
-/** The movements of that category in that month. */
+/** The movements that count toward that category's budget in that month. */
 export function budgetHref({ category_id, year, month }: Budget): string {
   const prefix = `${year}-${String(month).padStart(2, '0')}`;
   // Day 0 of the next month. In UTC, so that the time zone does not move it.
   const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  return `/transactions?${new URLSearchParams({
-    category_id,
-    date_from: `${prefix}-01`,
-    date_to: `${prefix}-${lastDay}`,
-  }).toString()}`;
+  return transactionsHref({
+    categoryId: category_id,
+    dateFrom: `${prefix}-01`,
+    dateTo: `${prefix}-${lastDay}`,
+    countsAs: 'expense',
+  });
 }
 
 export function progressBarColor(percentage: number): string {

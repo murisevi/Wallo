@@ -7,6 +7,7 @@ import { queries } from '@/lib/queries';
 import { createQueryClient } from '@/lib/query-client';
 import { endSession, rotateSession, signOut, startSession, watchSession } from '@/lib/session';
 import {
+  countsAsLabel,
   quickRanges,
   rangeLabel,
   readTransactionFilters,
@@ -54,12 +55,41 @@ it('keeps the address clean without filters', () => {
 });
 
 it('understands the links of budgets and reports', () => {
-  assert.deepEqual(read('/transactions?category_id=c&date_from=2026-01-01&date_to=2026-01-31'), {
-    page: 1,
-    categoryId: 'c',
-    dateFrom: '2026-01-01',
-    dateTo: '2026-01-31',
-  });
+  assert.deepEqual(
+    read('/transactions?category_id=c&date_from=2026-01-01&date_to=2026-01-31&counts_as=expense'),
+    {
+      page: 1,
+      categoryId: 'c',
+      dateFrom: '2026-01-01',
+      dateTo: '2026-01-31',
+      countsAs: 'expense',
+    },
+  );
+  assert.deepEqual(
+    read('/transactions?date_from=2026-01-01&date_to=2026-01-31&counts_as=unassigned_refund'),
+    {
+      page: 1,
+      dateFrom: '2026-01-01',
+      dateTo: '2026-01-31',
+      countsAs: 'unassigned_refund',
+    },
+  );
+  assert.deepEqual(read('/transactions?counts_as=bogus'), { page: 1 });
+  assert.equal(countsAsLabel('expense'), 'Solo gastos y devoluciones');
+  assert.equal(countsAsLabel('income'), 'Solo ingresos');
+  assert.equal(countsAsLabel('unassigned_refund'), 'Devoluciones sin asignar');
+});
+
+it('sends counts_as on both GET /transactions/ and POST /transactions/search', () => {
+  installBrowser();
+  const client = createQueryClient();
+  const base = { categoryId: 'c1', dateFrom: '2026-01-01', dateTo: '2026-01-31', countsAs: 'expense' as const };
+  void client.prefetchQuery(queries.transactions(base));
+  void client.prefetchQuery(queries.transactions({ ...base, search: 'café' }));
+
+  assert.match(requests[0].path, /[?&]counts_as=expense(&|$)/);
+  assert.equal((requests[1].body as { counts_as?: string }).counts_as, 'expense');
+  client.clear();
 });
 
 it('opens what is waiting in the shop of a movement, on any of its pages', () => {
@@ -124,6 +154,7 @@ it('keeps merchantOf on Apply for text or dates, and exits the shop when categor
     {
       accountId: undefined,
       categoryId: 'uncategorized',
+      countsAs: undefined,
       dateFrom: undefined,
       dateTo: undefined,
       merchantOf: 'm1',
@@ -142,6 +173,7 @@ it('keeps merchantOf on Apply for text or dates, and exits the shop when categor
     {
       accountId: undefined,
       categoryId: 'uncategorized',
+      countsAs: undefined,
       dateFrom: '2026-11-01',
       dateTo: '2026-11-30',
       merchantOf: 'm1',

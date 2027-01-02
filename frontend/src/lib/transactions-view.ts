@@ -7,11 +7,12 @@
  * private search text and shop names stay strictly in JS memory for the current
  * session and page load (T3.2).
  */
-import { transactionsHref, type TransactionFilters } from '@/lib/transaction-filters';
+import { isCountsAs, transactionsHref, type TransactionFilters } from '@/lib/transaction-filters';
 
 export interface FilterDraft {
   search: string;
   categoryId: string;
+  countsAs?: string;
   dateFrom: string;
   dateTo: string;
 }
@@ -25,13 +26,17 @@ export function applyTransactionFilters(
   current: TransactionFilters,
   draft: FilterDraft,
 ): TransactionFilters {
+  const nextCountsAs = isCountsAs(draft.countsAs) ? draft.countsAs : undefined;
   const keepMerchant =
-    current.merchantOf && draft.categoryId === (current.categoryId ?? '')
+    current.merchantOf &&
+    draft.categoryId === (current.categoryId ?? '') &&
+    nextCountsAs === current.countsAs
       ? current.merchantOf
       : undefined;
   return {
     accountId: current.accountId,
     categoryId: draft.categoryId || undefined,
+    countsAs: nextCountsAs,
     dateFrom: draft.dateFrom || undefined,
     dateTo: draft.dateTo || undefined,
     merchantOf: keepMerchant,
@@ -53,12 +58,18 @@ export function emptyTransactionsMessage({
   if (accountGone) return 'Esta cuenta ya no está conectada.';
   if (pageGone) return 'Esta página ya no tiene movimientos.';
   const narrowed = Boolean(
-    filters.accountId || filters.search || filters.dateFrom || filters.dateTo,
+    filters.accountId || filters.search || filters.countsAs || filters.dateFrom || filters.dateTo,
   );
   if (filters.merchantOf && filters.categoryId === 'uncategorized' && !narrowed) {
     return 'Este comercio ya no tiene movimientos sin categoría.';
   }
-  if (filters.search || filters.categoryId || filters.dateFrom || filters.dateTo) {
+  if (
+    filters.search ||
+    filters.categoryId ||
+    filters.countsAs ||
+    filters.dateFrom ||
+    filters.dateTo
+  ) {
     return 'No se encontraron transacciones con los filtros actuales.';
   }
   if (filters.accountId) return 'Esta cuenta aún no tiene movimientos.';

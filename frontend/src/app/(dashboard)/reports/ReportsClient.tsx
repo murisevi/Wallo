@@ -202,7 +202,37 @@ export default function ReportsClient() {
       charted.weekFilter,
     );
     router.push(
-      transactionsHref({ categoryId: categoryId ?? UNCATEGORIZED, dateFrom, dateTo }),
+      transactionsHref({
+        categoryId: categoryId ?? UNCATEGORIZED,
+        dateFrom,
+        dateTo,
+        countsAs: 'expense',
+      }),
+    );
+  }, [charted, router]);
+
+  const handleUnassignedRefundsClick = useCallback(() => {
+    const { dateFrom, dateTo } = getDateRange(
+      charted.viewPeriod,
+      charted.refDate,
+      charted.weekFilter,
+    );
+    router.push(transactionsHref({ dateFrom, dateTo, countsAs: 'unassigned_refund' }));
+  }, [charted, router]);
+
+  const handleIncomeCategoryClick = useCallback((categoryId: string | null) => {
+    const { dateFrom, dateTo } = getDateRange(
+      charted.viewPeriod,
+      charted.refDate,
+      charted.weekFilter,
+    );
+    router.push(
+      transactionsHref({
+        categoryId: categoryId ?? UNCATEGORIZED,
+        dateFrom,
+        dateTo,
+        countsAs: 'income',
+      }),
     );
   }, [charted, router]);
 
@@ -304,6 +334,7 @@ export default function ReportsClient() {
                 unassignedRefunds={reports.spending.unassigned_refunds}
                 periodLabel={donutTitle}
                 onCategoryClick={handleCategoryClick}
+                onUnassignedClick={handleUnassignedRefundsClick}
               />
             </UpdatingArea>
           ) : (
@@ -331,6 +362,7 @@ export default function ReportsClient() {
                 totalIncome={reports.income.total_income}
                 categories={reports.income.categories}
                 periodLabel={incomeTitle}
+                onCategoryClick={handleIncomeCategoryClick}
               />
             </UpdatingArea>
           ) : (

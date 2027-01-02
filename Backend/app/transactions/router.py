@@ -11,6 +11,8 @@ from fastapi import APIRouter, HTTPException, Query, status
 from app.core.cache import commit_and_invalidate_dashboard
 from app.dependencies import CurrentUser, DbSession, RedisClient
 from app.transactions.schemas import (
+    COUNTS_AS_VALUES,
+    CountsAs,
     TransactionCategoryUpdate,
     TransactionListResponse,
     TransactionResponse,
@@ -37,6 +39,20 @@ def _validate_category_filter(category_id: str | None) -> str | None:
             ),
         ) from exc
     return category_id
+
+
+def _validate_counts_as(counts_as: str | None) -> CountsAs | None:
+    if counts_as is None or counts_as == "":
+        return None
+    if counts_as not in COUNTS_AS_VALUES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=(
+                "El filtro counts_as debe ser 'expense', 'income' "
+                "o 'unassigned_refund'."
+            ),
+        )
+    return counts_as  # type: ignore[return-value]
 
 
 def _validate_date_range(date_from: date | None, date_to: date | None) -> None:
@@ -85,6 +101,16 @@ async def list_transactions(
             )
         ),
     ] = None,
+    counts_as: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Keep only movements that count that way in reports and budgets: "
+                "'expense' (expenses and their refunds), 'income', or "
+                "'unassigned_refund'."
+            )
+        ),
+    ] = None,
     merchant_of: Annotated[
         uuid.UUID | None,
         Query(description="Only the movements of the same shop as this one"),
@@ -101,6 +127,7 @@ async def list_transactions(
         )
     _validate_date_range(date_from, date_to)
     validated_category = _validate_category_filter(category_id)
+    validated_counts_as = _validate_counts_as(counts_as)
     return await get_transactions(
         db=db,
         user_id=current_user.id,
@@ -111,6 +138,7 @@ async def list_transactions(
         date_from=date_from,
         date_to=date_to,
         category_id=validated_category,
+        counts_as=validated_counts_as,
         merchant_of=merchant_of,
     )
 
@@ -132,6 +160,7 @@ async def search_transactions(
         date_from=body.date_from,
         date_to=body.date_to,
         category_id=body.category_id,
+        counts_as=body.counts_as,
         merchant_of=body.merchant_of,
     )
 

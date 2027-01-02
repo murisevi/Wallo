@@ -51,6 +51,7 @@ from app.transactions.reconciliation import (
     read_movement,
 )
 from app.transactions.schemas import (
+    CountsAs,
     TransactionCategoryUpdate,
     TransactionListResponse,
     TransactionResponse,
@@ -512,6 +513,7 @@ async def get_transactions(
     date_from: date | None = None,
     date_to: date | None = None,
     category_id: str | None = None,  # UUID string, "uncategorized" or "transfers"
+    counts_as: CountsAs | None = None,
     merchant_of: uuid.UUID | None = None,
 ) -> TransactionListResponse:
     """Return a paginated, filtered list of transactions for a user."""
@@ -552,21 +554,35 @@ async def get_transactions(
         filters.append(is_transfer())
     elif category_id == "uncategorized" and merchant_of is not None:
         filters.extend(waiting_for_confirmation())
-    elif category_id is not None:
-        # As in the reports, which link here: what does not count is in no category, and
-        # a refund is in the one of its charge.
+
+    classify_category = (
+        category_id is not None
+        and category_id != "transfers"
+        and not (category_id == "uncategorized" and merchant_of is not None)
+    )
+    if classify_category or counts_as is not None:
+        # As in the reports, which link here: what does not count is in no category,
+        # a refund is in the one of its charge, and counts_as keeps only what adds
+        # up in the figure that was clicked.
         counted = classify(uid, *filters)
         effective = counted.c.category_id
-        filters.append(
-            Transaction.id.in_(
-                select(counted.c.id).where(
-                    counted.c.kind.not_in(("transfer", "returned", "cancelled")),
-                    and_(effective.is_(None), ~counted.c.is_unassigned)
-                    if category_id == "uncategorized"
-                    else effective == uuid.UUID(category_id),
-                )
+        classified: list[ColumnElement[bool]] = []
+        if classify_category:
+            classified.append(
+                counted.c.kind.not_in(("transfer", "returned", "cancelled"))
             )
-        )
+            classified.append(
+                and_(effective.is_(None), ~counted.c.is_unassigned)
+                if category_id == "uncategorized"
+                else effective == uuid.UUID(str(category_id))
+            )
+        if counts_as == "expense":
+            classified.append(counted.c.kind.in_(("expense", "refund")))
+        elif counts_as == "income":
+            classified.append(counted.c.kind == "income")
+        elif counts_as == "unassigned_refund":
+            classified.append(and_(counted.c.kind == "refund", counted.c.is_unassigned))
+        filters.append(Transaction.id.in_(select(counted.c.id).where(*classified)))
 
     # Exclude transactions from disconnected bank connections
     disconnected_filter = BankConnection.status != "disconnected"
