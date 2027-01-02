@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PeriodEnum(str, Enum):
@@ -84,6 +84,8 @@ class ReportsOverviewResponse(BaseModel):
     transfers: TransfersLeftOut
     # Without an exchange rate, so their amounts are missing from the reports.
     unconverted_currencies: list[str]
+    # How many movements in the period were left out per currency without a rate.
+    unconverted_counts: dict[str, int] = Field(default_factory=dict)
     # Among what was spent and earned, how many the bank has not confirmed yet.
     pending_count: int
 

@@ -352,6 +352,7 @@ async def test_overview_endpoint_cost_and_isolation(
         "balance",
         "transfers",
         "unconverted_currencies",
+        "unconverted_counts",
         "pending_count",
     }
 

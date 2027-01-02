@@ -277,7 +277,10 @@ export default function ReportsClient() {
         </div>
       </div>
 
-      <UnconvertedNotice currencies={reports?.unconverted_currencies ?? []} />
+      <UnconvertedNotice
+        currencies={reports?.unconverted_currencies ?? []}
+        counts={reports?.unconverted_counts}
+      />
 
       {/* ── Liquidez: full width ────────────────────────────────────── */}
       <div className="rounded-xl bg-white p-6 shadow-sm">

@@ -110,6 +110,8 @@ export interface ReportsOverviewResponse {
   transfers: TransfersLeftOut;
   /** Left out of the reports: there is no exchange rate for them. */
   unconverted_currencies: string[];
+  /** How many movements in the period were left out per currency without a rate. */
+  unconverted_counts?: Record<string, number>;
   /** Among what was spent and earned, how many the bank has not confirmed yet. */
   pending_count: number;
 }

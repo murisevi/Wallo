@@ -221,12 +221,14 @@ class _BucketTotal:
     category: Category | None
     is_unassigned: bool  # Refunds of an unknown charge
     account_id: uuid.UUID
+    currency: str
     income: Decimal | None  # In euros, like the expenses
     expenses: Decimal | None  # Without what was given back
     settled: Decimal | None  # Net amount up to today, in the currency of the account
     first_income: date | None
     first_expense: date | None
     pending: int  # Of the income and the expenses, those that may still change
+    unconverted: int  # Of the income and expenses, those with no exchange rate
 
 
 async def _load_totals(
@@ -262,6 +264,7 @@ async def _load_totals(
         Category,
         counted.c.is_unassigned,
         counted.c.account_id,
+        counted.c.currency,
         func.sum(case((is_income, euros))),
         func.sum(case((is_expense, -euros))),
         # The balance needs all of them, also the transfers.
@@ -269,12 +272,19 @@ async def _load_totals(
         func.min(case((is_income, day))),
         func.min(case((is_expense, day))),
         func.count(case((and_(counted.c.is_pending, is_income | is_expense), euros))),
+        func.count(case((and_(euros.is_(None), is_income | is_expense), 1))),
     ]
     stmt = (
         select(*columns)
         .select_from(counted)
         .outerjoin(Category, Category.id == counted.c.category_id)
-        .group_by("bucket", Category.id, counted.c.is_unassigned, counted.c.account_id)
+        .group_by(
+            "bucket",
+            Category.id,
+            counted.c.is_unassigned,
+            counted.c.account_id,
+            counted.c.currency,
+        )
     )
     return [_BucketTotal(*row) for row in (await db.execute(stmt)).all()]
 
@@ -503,7 +513,10 @@ async def _load_balance_evolution(
     unconverted = {
         currency
         for currency in currencies
-        if rates.convert(Decimal(0), currency, today) is None
+        if any(
+            rates.convert(Decimal(0), currency, day) is None
+            for day in (opening, *closings, today)
+        )
     }
     evolution = _build_balance_evolution(buckets, start_balance, balances, start, end)
     return evolution, sorted(unconverted)
@@ -559,16 +572,23 @@ async def get_overview(
     buckets = _ordered_buckets(start, end, period)
     started = _started_buckets(buckets, today)
     rows = await _load_totals(db, user_id, period, start, end, until=today, today=today)
-    balance, unconverted = await _load_balance_evolution(
+    balance, balance_unconverted = await _load_balance_evolution(
         db, user_id, rows, started, start, end, today=today
     )
+    counts: dict[str, int] = defaultdict(int)
+    for row in rows:
+        if row.bucket < len(buckets) and row.unconverted:
+            counts[row.currency] += row.unconverted
+    unconverted_counts = dict(sorted(counts.items()))
+    unconverted_currencies = sorted({*balance_unconverted, *unconverted_counts})
     return ReportsOverviewResponse(
         spending=_build_spending(rows, len(buckets)),
         income=_build_income(rows, len(buckets), start, end),
         income_vs_expenses=_build_income_vs_expenses(rows, started),
         balance=balance,
         transfers=await _load_transfers_left_out(db, user_id, start, end),
-        unconverted_currencies=unconverted,
+        unconverted_currencies=unconverted_currencies,
+        unconverted_counts=unconverted_counts,
         pending_count=sum(row.pending for row in rows if row.bucket < len(buckets)),
     )
 
