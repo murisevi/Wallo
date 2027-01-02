@@ -12,6 +12,7 @@ import { ContributionPanel } from './ContributionPanel';
 import { ContributionHistory } from './ContributionHistory';
 import { Amount } from '@/components/features/amounts';
 import type { SavingsGoal } from '@/types/goals';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { formatDate } from '@/lib/format';
 
 const GOAL_ICONS: Record<string, LucideIcon> = {
@@ -30,13 +31,15 @@ const PACE_LABELS: Record<string, { label: string; cls: string }> = {
 
 interface GoalCardProps {
   goal: SavingsGoal;
-  onContribute: (id: string, amount: number, note: string | null) => void;
+  /** `onSaved` only if it is: until then, what was written stays. */
+  onContribute: (id: string, amount: number, note: string | null, onSaved: () => void) => void;
   onEdit: (goal: SavingsGoal) => void;
   onDelete: (goal: SavingsGoal) => void;
   isContributing?: boolean;
 }
 
 export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing }: GoalCardProps) {
+  const { name } = useAmountText();
   const [showPanel, setShowPanel] = useState(false);
   const Icon = GOAL_ICONS[goal.icon] ?? PiggyBank;
   const pace = goal.pace_status ? PACE_LABELS[goal.pace_status] : null;
@@ -62,7 +65,7 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <Icon size={20} style={{ color: goal.color }} className="shrink-0" />
-            <span className="truncate font-semibold text-[#303333]">{goal.name}</span>
+            <span className="truncate font-semibold text-[#303333]">{name(goal.name)}</span>
             {pace && (
               <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${pace.cls}`}>
                 {pace.label}
@@ -72,7 +75,7 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
           <div className="flex shrink-0 gap-1">
             <button
               type="button"
-              aria-label={`Editar objetivo ${goal.name}`}
+              aria-label={`Editar objetivo ${name(goal.name)}`}
               onClick={() => onEdit(goal)}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] hover:text-[#303333] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 transition-colors"
             >
@@ -80,7 +83,7 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
             </button>
             <button
               type="button"
-              aria-label={`Eliminar objetivo ${goal.name}`}
+              aria-label={`Eliminar objetivo ${name(goal.name)}`}
               onClick={() => onDelete(goal)}
               className="flex h-7 w-7 items-center justify-center rounded-lg text-[#5d605f] hover:bg-red-50 hover:text-red-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0060ad]/40 transition-colors"
             >
@@ -122,10 +125,9 @@ export function GoalCard({ goal, onContribute, onEdit, onDelete, isContributing 
           <>
             {showPanel ? (
               <ContributionPanel
-                onSubmit={(amount, note) => {
-                  onContribute(goal.id, amount, note);
-                  setShowPanel(false);
-                }}
+                onSubmit={(amount, note) =>
+                  onContribute(goal.id, amount, note, () => setShowPanel(false))
+                }
                 onCancel={() => setShowPanel(false)}
                 isLoading={isContributing}
               />

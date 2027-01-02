@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.auth.models import User
 from app.banking.client import EnableBankingClient
 from app.banking.models import BankAccount
-from app.banking.service import BankingService
+from app.banking.service import AccountToAsk, BankingService
 from app.transactions.models import Transaction
 from app.transfers import savings, service
 from app.transfers.models import SavingsBalance, Transfer
@@ -190,7 +190,9 @@ async def test_two_syncs_that_overlap_link_everything_once(
         bank.get_all_transactions.side_effect = fetch_transactions
         async with shared.sessions() as db:
             stored = await db.get_one(BankAccount, account.id)
-            await BankingService(db, bank)._refresh_accounts(shared.user_id, [stored])
+            await BankingService(db, bank)._refresh_accounts(
+                shared.user_id, [AccountToAsk.of(stored, None)]
+            )
             await db.commit()
 
     async with asyncio.timeout(20):
@@ -296,7 +298,9 @@ async def test_sync_and_correct_savings_do_not_deadlock(
         bank.get_all_transactions.return_value = []
         async with shared.sessions() as db:
             stored = await db.get_one(BankAccount, revolut.id)
-            await BankingService(db, bank)._refresh_accounts(shared.user_id, [stored])
+            await BankingService(db, bank)._refresh_accounts(
+                shared.user_id, [AccountToAsk.of(stored, None)]
+            )
             await db.commit()
 
     async def run_correct() -> None:

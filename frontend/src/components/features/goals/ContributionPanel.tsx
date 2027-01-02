@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { AmountInput } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 
 interface ContributionPanelProps {
   onSubmit: (amount: number, note: string | null) => void;
@@ -17,6 +18,7 @@ export function ContributionPanel({
   onCancel,
   isLoading,
 }: ContributionPanelProps) {
+  const { coverField } = useAmountText();
   const [isWithdraw, setIsWithdraw] = useState(false);
   const [customAmount, setCustomAmount] = useState('');
   const [note, setNote] = useState('');
@@ -34,8 +36,9 @@ export function ContributionPanel({
   }
 
   return (
-    <div
-      className={`mt-3 rounded-xl border-2 p-4 ${isWithdraw ? 'border-orange-300 bg-orange-50' : 'border-[#e8f0f8] bg-[#f8fafc]'}`}
+    <fieldset
+      disabled={isLoading}
+      className={`mt-3 min-w-0 rounded-xl border-2 p-4 ${isWithdraw ? 'border-orange-300 bg-orange-50' : 'border-[#e8f0f8] bg-[#f8fafc]'}`}
     >
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -110,8 +113,8 @@ export function ContributionPanel({
         onChange={(e) => setNote(e.target.value)}
         placeholder="Nota opcional..."
         maxLength={200}
-        className="w-full rounded-lg border border-[#e0e7ef] px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20"
+        className={`w-full rounded-lg border border-[#e0e7ef] px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[#3B82F6]/20 ${coverField(note)}`}
       />
-    </div>
+    </fieldset>
   );
 }

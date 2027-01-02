@@ -3,6 +3,7 @@
 import { Calendar } from 'lucide-react';
 import { LazyDividendsChart } from '@/components/charts';
 import { Money } from '@/components/features/amounts';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { useInvestmentCashflows } from '@/hooks/useInvestments';
 import { MetricCard } from './MetricCard';
 import {
@@ -17,12 +18,13 @@ interface IncomeTabProps {
 }
 
 export function IncomeTab({ emptySections }: IncomeTabProps) {
+  const { sentence } = useAmountText();
   const { data, isLoading, isError, refetch } = useInvestmentCashflows();
 
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
           {Array.from({ length: 4 }, (_, i) => (
             <div key={i} className="h-24 animate-pulse rounded-2xl bg-white shadow-card" />
           ))}
@@ -73,7 +75,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
       <div className="space-y-6">
         <h2 className="text-lg font-bold text-[#303333]">Dividendos</h2>
 
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 max-[359px]:grid-cols-1 lg:grid-cols-4">
           <MetricCard
             label="Brutos (12m)"
             value={<Money value={income.gross_12m} currency={baseCurrency} />}
@@ -178,7 +180,7 @@ export function IncomeTab({ emptySections }: IncomeTabProps) {
                   <div className="min-w-0">
                     <p className="font-bold text-[#303333]">{div.symbol}</p>
                     <p className="truncate text-xs text-[#5d605f]">
-                      {div.description}
+                      {sentence(div.description)}
                     </p>
                   </div>
                   <div className="text-right tabular-nums">

@@ -1,5 +1,7 @@
 import type { Query, QueryClient } from '@tanstack/react-query';
 import { getSessionMark } from '@/lib/auth';
+import { isServerSyncing } from '@/lib/bank-status';
+import { BANK_SYNC } from '@/lib/bank-sync';
 import { queries } from '@/lib/queries';
 import { tellOtherTabs } from '@/lib/tabs';
 import type { BankConnection } from '@/types/settings';
@@ -64,6 +66,42 @@ async function forget(queryClient: QueryClient, predicate: Filter): Promise<void
 
 export function invalidateAfter(queryClient: QueryClient, change: Change): Promise<void> {
   return refresh(queryClient, startsWith(AFFECTED[change]));
+}
+
+// ─── Following a download of the server ──────────────────────────────────────
+
+/**
+ * Read everything again when the server ends a download that this tab only watches: its
+ * answer was lost, or another device asked for it. The one that waits for its answer does
+ * that by itself: see finishBankSync.
+ */
+export function watchBankSync(client: QueryClient): void {
+  const [key] = queries.connections().queryKey;
+  let wasSyncing = false;
+  client.getQueryCache().subscribe((event) => {
+    const { queryKey } = event.query;
+    if (queryKey[0] !== key || queryKey.length > 1) return;
+    if (event.type === 'removed') wasSyncing = false;
+    if (event.type !== 'updated' || event.action.type !== 'success') return;
+    const isSyncing = isServerSyncing(client.getQueryData(queries.connections().queryKey));
+    const hasEnded = wasSyncing && !isSyncing;
+    wasSyncing = isSyncing;
+    if (!hasEnded || client.isMutating({ mutationKey: BANK_SYNC }) > 0) return;
+    void invalidateAfter(client, 'bankData');
+    tellOtherTabs('bank-synced');
+  });
+}
+
+/** Call it when an answer says that there may be new data, before its mutation ends. */
+export function finishBankSync(client: QueryClient): void {
+  // The list may have been read halfway. Its next answer must not look like another end.
+  const { queryKey } = queries.connections();
+  void client.cancelQueries({ queryKey, exact: true });
+  client.setQueryData(queryKey, (list) =>
+    list?.map((connection) => ({ ...connection, is_syncing: false })),
+  );
+  void invalidateAfter(client, 'bankData');
+  tellOtherTabs('bank-synced');
 }
 
 // ─── Disconnecting a bank ────────────────────────────────────────────────────

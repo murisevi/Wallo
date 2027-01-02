@@ -11,12 +11,17 @@ const HOVER_INTENT_MS = 60;
 interface NavLinkWithPrefetchProps {
   href: string;
   className?: string;
+  /** It is the section that is open. */
+  isCurrent?: boolean;
+  onClick?: () => void;
   children: ReactNode;
 }
 
 export default function NavLinkWithPrefetch({
   href,
   className,
+  isCurrent,
+  onClick,
   children,
 }: NavLinkWithPrefetchProps) {
   const queryClient = useQueryClient();
@@ -36,6 +41,8 @@ export default function NavLinkWithPrefetch({
     <Link
       href={href}
       className={className}
+      aria-current={isCurrent ? 'page' : undefined}
+      onClick={onClick}
       onPointerEnter={handlePointerEnter}
       onPointerLeave={cancelHover}
       onPointerDown={prefetch}

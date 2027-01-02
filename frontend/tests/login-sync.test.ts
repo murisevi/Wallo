@@ -11,6 +11,7 @@ import {
   markExternalSessionChange,
   markLoginSyncPending,
   retryInitialSync,
+  startedAt,
   takeInitialSyncMode,
 } from '@/lib/login-sync';
 import { queries } from '@/lib/queries';
@@ -28,9 +29,9 @@ beforeEach(() => {
 
 afterEach(() => client.clear());
 
-function signIn(token = 'token-ana'): void {
+function signIn(token = 'token-ana', at = Date.now()): void {
   startSession(client, token);
-  markLoginSyncPending();
+  markLoginSyncPending(at);
 }
 
 const takeBoth = () => [takeInitialSyncMode('banking'), takeInitialSyncMode('investments')];
@@ -41,13 +42,37 @@ describe('the first sync of a session', () => {
     assert.deepEqual(takeBoth(), ['login', 'login']);
   });
 
+  for (const [name, age, mode] of [
+    ['a minute ago', 60_000, 'login'],
+    ['more than a minute ago', 60_001, 'automatic'],
+    ['an hour ago', 3_600_000, 'automatic'],
+    ['later than now', -1, 'automatic'],
+    ['nobody knows when', NaN, 'automatic'],
+  ] as const) {
+    it(`is ${mode === 'login' ? 'a login' : 'an ordinary one'} if they signed in ${name}`, () => {
+      mock.method(Date, 'now', () => 1_800_000_000_000);
+      signIn('token-ana', Date.now() - age);
+      assert.deepEqual(takeBoth(), [mode, mode]);
+      mock.restoreAll();
+    });
+  }
+
+  it('says when they did it, not when it starts', () => {
+    const at = Date.now() - 50_000;
+    signIn('token-ana', at);
+    assert.equal(startedAt('login'), at);
+    assert.equal(startedAt('reload'), performance.timeOrigin);
+    endSession(client);
+    assert.ok(Number.isNaN(startedAt('login')));
+  });
+
   it('starts once, although React mounts everything twice in development', () => {
     signIn();
     takeBoth();
     assert.deepEqual(takeBoth(), ['skip', 'skip']);
   });
 
-  it('is an ordinary one after reloading the page', () => {
+  it('is an ordinary one after opening the page again', () => {
     signIn();
     takeBoth();
     // The memory of the page is lost, and nothing of this was in the storage.
@@ -97,8 +122,8 @@ describe('the first sync of a session', () => {
   it('can start again if it never reached the server, only for that source', () => {
     signIn();
     takeBoth();
-    retryInitialSync('banking');
-    assert.deepEqual(takeBoth(), ['login', 'skip']);
+    retryInitialSync('investments');
+    assert.deepEqual(takeBoth(), ['skip', 'login']);
   });
 });
 
@@ -107,19 +132,26 @@ describe('what each one asks the server', () => {
     signIn();
     const calls = [
       bankingApi.syncOnLogin(),
+      bankingApi.syncOnReload(),
       bankingApi.syncAutomatically(),
       investmentsApi.syncAutomatically(),
     ];
     assert.deepEqual(
       requests.map(({ method, path, token, body }) => ({ method, path, token, body })),
-      ['/banking/sync/login', '/banking/sync/automatic', '/investments/sync/automatic'].map(
-        (path) => ({ method: 'POST', path, token: 'token-ana', body: undefined }),
-      ),
+      [
+        '/banking/sync/login',
+        '/banking/sync/reload',
+        '/banking/sync/automatic',
+        '/investments/sync/automatic',
+      ].map((path) => ({ method: 'POST', path, token: 'token-ana', body: undefined })),
     );
     requests[0].answer(200, { updated: true });
-    requests[1].answer(200, { updated: false });
-    requests[2].answer(200, null);
-    assert.deepEqual(await Promise.all(calls), [{ updated: true }, { updated: false }, null]);
+    requests[1].answer(200, { updated: true });
+    requests[2].answer(200, { updated: false });
+    requests[3].answer(200, null);
+    assert.deepEqual(await Promise.all(calls), [
+      { updated: true }, { updated: true }, { updated: false }, null,
+    ]);
   });
 });
 

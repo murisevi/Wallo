@@ -220,8 +220,8 @@ export default function ReportsClient() {
         {/* Row 1: title + period type selector */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-bold text-gray-900">Informes</h1>
-            <p className="mt-1 text-sm text-gray-500">
+            <h1 className="text-3xl font-bold text-gray-900 movil:sr-only">Informes</h1>
+            <p className="mt-1 text-sm text-gray-500 movil:hidden">
               Visualiza tu evolución y optimiza tus decisiones financieras.
             </p>
             {severalCurrencies && (

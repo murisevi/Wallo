@@ -1,7 +1,7 @@
 export default function RecurringLoading() {
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between movil:hidden">
         <div>
           <div className="h-8 w-64 animate-pulse rounded-full bg-[#f3f4f3]" />
           <div className="mt-2 h-4 w-80 animate-pulse rounded-full bg-[#edeeed]" />

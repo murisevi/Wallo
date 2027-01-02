@@ -1,9 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import { X, Trash2 } from 'lucide-react';
 import { useUpdateBudgets, useDeleteBudget } from '@/hooks/useBudgets';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useIsPhone } from '@/hooks/useIsPhone';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { AmountInput } from '@/components/features/amounts';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
 import type { Budget } from '@/types/budget';
@@ -11,6 +14,14 @@ import type { Budget } from '@/types/budget';
 interface EditBudgetsModalProps {
   budgets: Budget[];
   onClose: () => void;
+}
+
+const savedLimit = (budget: Budget) => parseFloat(budget.amount_limit).toFixed(2);
+
+/** What is written takes the place of what there was. WebKit moves the cursor after the click. */
+function selectAll({ currentTarget: field }: SyntheticEvent<HTMLInputElement>) {
+  field.select();
+  setTimeout(() => field.select());
 }
 
 const ENGLISH_ERROR_MESSAGES = new Set([
@@ -53,9 +64,14 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
   const isPending = updateMutation.isPending || deleteMutation.isPending;
 
   const [limits, setLimits] = useState<Record<string, string>>(
-    Object.fromEntries(budgets.map((b) => [b.id, parseFloat(b.amount_limit).toFixed(2)])),
+    Object.fromEntries(budgets.map((b) => [b.id, savedLimit(b)])),
   );
+  const { sentence, problem } = useAmountText();
   const [error, setError] = useState('');
+  const isPhone = useIsPhone();
+  const formId = useId();
+  /** On a phone, the one that the user is asked about: a finger may miss. */
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   // The removed row may have had the focus, e.g. in its limit field.
   useEffect(() => {
@@ -91,12 +107,20 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
     }
   }
 
+  const hasChanges = budgets.some(
+    (b) => (limits[b.id] ?? savedLimit(b)) !== savedLimit(b),
+  );
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      className="mx-auto mt-auto mb-4 sm:my-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
+      hasChanges={hasChanges}
+      busy={
+        (updateMutation.isPending && 'Guardando los cambios…') ||
+        (deleteMutation.isPending && 'Eliminando el presupuesto…')
+      }
+      className="sheet mx-auto mt-auto mb-4 sm:my-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-black/40"
     >
       <form
         onSubmit={(e) => {
@@ -105,7 +129,7 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
         }}
         className="p-4 sm:p-6"
       >
-        <div className="mb-5 flex items-center justify-between">
+        <div className="sheet-head mb-5 flex items-center justify-between">
           <h2
             id={titleId}
             ref={titleRef}
@@ -113,70 +137,116 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
           >
             Editar Presupuestos
           </h2>
-          <button
-            type="button"
+          <CloseButton
             aria-label="Cerrar"
-            onClick={close}
             className="flex h-8 w-8 items-center justify-center rounded-lg text-[#5d605f] hover:bg-[#f3f4f3] transition-colors"
           >
             <X size={16} aria-hidden="true" />
-          </button>
+          </CloseButton>
         </div>
 
-        <div className="max-h-[60vh] space-y-3 overflow-y-auto pr-1">
-          {budgets.length === 0 && (
-            <p className="py-4 text-center text-sm text-[#5d605f]">
-              No hay presupuestos para editar.
-            </p>
-          )}
-          {budgets.map((b) => {
-            const categoryName = b.category_display_name ?? b.category_name;
-            return (
-              <div
-                key={b.id}
-                className="flex items-center gap-3 rounded-xl border border-[#f3f4f3] p-3"
-              >
-                <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333]">
-                  {categoryName}
-                </span>
-                <AmountInput
-                  aria-label={`Límite de ${categoryName}`}
-                  type="number"
-                  min="0.01"
-                  step="0.01"
-                  align="right"
-                  wrapperClassName="w-24 text-sm"
-                  value={limits[b.id] ?? ''}
-                  onChange={(e) => setLimits((prev) => ({ ...prev, [b.id]: e.target.value }))}
-                  className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
-                />
-                <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(b.id)}
-                  disabled={isPending}
-                  aria-label={`Eliminar presupuesto de ${categoryName}`}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition-colors"
-                  title="Eliminar presupuesto"
+        <div className="sheet-body max-h-[60vh] overflow-y-auto pr-1">
+          <DialogFields className="space-y-3">
+            {budgets.length === 0 && (
+              <p className="py-4 text-center text-sm text-[#5d605f]">
+                No hay presupuestos para editar.
+              </p>
+            )}
+            {budgets.map((b) => {
+              const categoryName = sentence(b.category_display_name ?? b.category_name);
+              if (isPhone && removingId === b.id) {
+                return (
+                  <div
+                    key={b.id}
+                    role="group"
+                    aria-label={`Quitar ${categoryName}`}
+                    className="flex min-h-[4.375rem] flex-wrap items-center gap-2 rounded-xl border border-red-200 bg-red-50 p-3"
+                  >
+                    <p className="min-w-24 flex-1 text-sm font-semibold break-words text-[#303333]">
+                      ¿Quitar el límite de {categoryName}?
+                    </p>
+                    <button
+                      type="button"
+                      autoFocus
+                      onClick={() => setRemovingId(null)}
+                      className="min-h-11 rounded-xl bg-white px-4 text-sm font-semibold text-[#303333]"
+                    >
+                      No
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(b.id)}
+                      disabled={isPending}
+                      className="min-h-11 rounded-xl bg-red-600 px-4 text-sm font-semibold text-white disabled:opacity-40"
+                    >
+                      Quitar
+                    </button>
+                  </div>
+                );
+              }
+              const fieldId = `${formId}-${b.id}`;
+              const name = (
+                <>
+                  <span className="shrink-0 max-[22.5rem]:hidden">
+                    <CategoryIcon category={{ icon: b.category_icon, color: b.category_color }} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-sm font-semibold text-[#303333] movil:line-clamp-2 movil:break-words movil:whitespace-normal">
+                    {categoryName}
+                  </span>
+                </>
+              );
+              return (
+                <div
+                  key={b.id}
+                  className="flex items-center gap-3 rounded-xl border border-[#f3f4f3] p-3 movil:gap-2"
                 >
-                  <Trash2 size={14} aria-hidden="true" />
-                </button>
-              </div>
-            );
-          })}
+                  {/* On a phone, touching the category is writing its limit. */}
+                  {isPhone ? (
+                    <label htmlFor={fieldId} className="flex min-h-11 min-w-0 flex-1 items-center gap-3">
+                      {name}
+                    </label>
+                  ) : (
+                    name
+                  )}
+                  <AmountInput
+                    id={fieldId}
+                    aria-label={`Límite de ${categoryName}`}
+                    type="number"
+                    inputMode="decimal"
+                    required={isPhone}
+                    onFocus={isPhone ? selectAll : undefined}
+                    onClick={isPhone ? selectAll : undefined}
+                    min="0.01"
+                    step="0.01"
+                    align="right"
+                    wrapperClassName="w-24 text-sm"
+                    value={limits[b.id] ?? ''}
+                    onChange={(e) => setLimits((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                    className="w-full rounded-lg border border-[#e8e9e8] bg-[#f3f4f3] px-3 py-1.5 text-right text-sm text-[#303333] outline-none focus:ring-2 focus:ring-[#0060ad]/20 movil:min-h-11"
+                  />
+                  <span className="text-xs text-[#5d605f]" aria-hidden="true">€</span>
+                  <button
+                    type="button"
+                    onClick={() => (isPhone ? setRemovingId(b.id) : handleDelete(b.id))}
+                    disabled={isPending}
+                    aria-label={`Eliminar presupuesto de ${categoryName}`}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 hover:text-red-700 disabled:opacity-40 transition-colors movil:-mr-2 movil:h-11 movil:w-11"
+                    title="Eliminar presupuesto"
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                  </button>
+                </div>
+              );
+            })}
+          </DialogFields>
         </div>
 
-        {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{error}</p>}
+        {error && <p role="alert" className="mt-3 text-xs font-medium text-red-600">{problem(error)}</p>}
 
-        <div className="mt-5 flex gap-3">
-          <button
-            type="button"
-            onClick={close}
-            className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors"
-          >
+        <div className="sheet-actions mt-5 flex gap-3">
+          <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-semibold text-[#303333] hover:bg-[#edeeed] transition-colors">
             Cancelar
-          </button>
+          </CloseButton>
           <button
             type="submit"
             disabled={isPending || budgets.length === 0}
@@ -186,6 +256,6 @@ export function EditBudgetsModal({ budgets, onClose }: EditBudgetsModalProps) {
           </button>
         </div>
       </form>
-    </dialog>
+    </ModalDialog>
   );
 }

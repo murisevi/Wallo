@@ -23,13 +23,13 @@ export default function SpendingDonutChart({
   periodLabel,
   onCategoryClick,
 }: SpendingDonutChartProps) {
-  const { amount } = useAmountText();
+  const { amount, sentence } = useAmountText();
   const total = parseFloat(totalSpending);
   const unassigned = parseFloat(unassignedRefunds);
 
   const data = drawable(categories).map((c) => ({
     id: c.category_id,
-    name: c.display_name,
+    name: sentence(c.display_name),
     value: parseFloat(c.amount),
     color: c.color,
   }));
@@ -118,7 +118,7 @@ export default function SpendingDonutChart({
           <button
             key={c.category_id ?? 'none'}
             type="button"
-            title={c.display_name}
+            title={sentence(c.display_name)}
             disabled={!onCategoryClick}
             className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors enabled:cursor-pointer enabled:hover:bg-gray-50"
             onClick={() => onCategoryClick?.(c.category_id)}
@@ -127,7 +127,7 @@ export default function SpendingDonutChart({
               className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
               style={{ backgroundColor: c.color }}
             />
-            <span className="truncate text-sm text-gray-600">{c.display_name}</span>
+            <span className="truncate text-sm text-gray-600">{sentence(c.display_name)}</span>
             <span className="ml-auto shrink-0 text-sm font-semibold text-gray-900">
               {parseFloat(c.amount) < 0 ? (
                 <Amount value={c.amount} currency="EUR" />

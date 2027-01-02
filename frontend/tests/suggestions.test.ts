@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { acceptedMessage, isDecidedOneByOne, seenSuggestions } from '@/lib/suggestions';
+import { acceptedMessage, categorySavedLabel, isDecidedOneByOne, seenSuggestions } from '@/lib/suggestions';
 import type { Category, UnconfirmedMerchant } from '@/types/categories';
 
 const food: Category = {
@@ -38,4 +38,9 @@ it('says how many were left because they had changed', () => {
     acceptedMessage({ accepted: 2, skipped: 1, also_updated: 3 }),
     '5 movimientos con categoría. Sin confirmar porque han cambiado: 1',
   );
+});
+
+it('tells how many movements followed a category', () => {
+  assert.equal(categorySavedLabel(1), 'Categoría actualizada');
+  assert.equal(categorySavedLabel(4), 'Categoría actualizada en 4 movimientos');
 });

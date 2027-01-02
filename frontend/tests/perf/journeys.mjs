@@ -229,7 +229,15 @@ async function signIn(page, email) {
   await page.waitForURL('**/dashboard');
 }
 
-const menuLink = (page, path) => page.locator(`header a[href="${path}"]:visible`).first();
+const menuLink = (page, path) =>
+  page.locator(`:is(header, nav, dialog) a[href="${path}"]:visible`).first();
+
+/** On a phone, some sections are in "Más", which has to be open before measuring. */
+async function reachLink(page, path) {
+  const link = menuLink(page, path);
+  if ((await link.count()) === 0) await page.getByRole('button', { name: 'Más', exact: true }).click();
+  return link;
+}
 
 async function runRound(browser) {
   const session = await openPage(browser);
@@ -240,10 +248,11 @@ async function runRound(browser) {
   for (const visit of ['first', 'again']) {
     for (const section of SECTIONS) {
       const path = `/${section}`;
+      const link = await reachLink(page, path);
       await measure(
         session,
         `${section} (${visit})`,
-        () => menuLink(page, path).click(),
+        () => link.click(),
         path,
       );
     }
@@ -251,10 +260,10 @@ async function runRound(browser) {
   await menuLink(page, '/transactions').click();
   await quiet(session);
   const { traffic } = session;
-  await page.getByPlaceholder('Comercio o concepto…').fill(SEARCH);
-  await measure(session, 'transactions: search', () =>
-    page.locator('main button[type="submit"]').click(),
-  );
+  const search = page.getByPlaceholder(/^Comercio o concepto/);
+  await search.fill(SEARCH);
+  // The key does it on a computer and on a phone, where there is no button.
+  await measure(session, 'transactions: search', () => search.press('Enter'));
   if (!traffic.api.some(({ url }) => url.endsWith('/transactions/search'))) {
     problems.push('the search did not reach the API');
   }
@@ -334,7 +343,7 @@ async function checkDisconnection(browser) {
   const other = await page.context().newPage();
   await other.goto(`${base}/dashboard`);
   await firstBalance(other).waitFor();
-  await menuLink(page, '/settings').click();
+  await (await reachLink(page, '/settings')).click();
   await quiet(session);
 
   const button = page.getByRole('button', { name: 'Desvincular', exact: true });
@@ -343,7 +352,8 @@ async function checkDisconnection(browser) {
   const staleBalance = await firstBalance(other).innerText();
   await button.first().click();
   await measure(session, 'settings: disconnect', async () => {
-    await menuLink(page, '/dashboard').focus(); // Asks for it before the disconnection.
+    // Asks for it before the disconnection. By hand: it is behind the dialog.
+    await menuLink(page, '/dashboard').dispatchEvent('pointerdown');
     await button.last().click();
   });
   check('the bank is no longer among the connected ones', (await button.count()) === before - 1);

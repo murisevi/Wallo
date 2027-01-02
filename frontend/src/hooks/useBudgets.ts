@@ -1,7 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { budgetApi } from '@/lib/api';
+import { budgetApi, OfflineError } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
 import type { BudgetCreate, BudgetUpdate } from '@/types/budget';
@@ -34,7 +34,8 @@ export function useUpdateBudgets() {
       );
       const failed = results.filter((result) => result.status === 'rejected');
       if (failed.length === 0) return;
-      if (updates.length === 1) throw failed[0].reason;
+      const [{ reason }] = failed;
+      if (updates.length === 1 || reason instanceof OfflineError) throw reason;
       throw new Error(
         `No se pudieron guardar ${failed.length} de ${updates.length} cambios. Inténtalo de nuevo.`,
       );

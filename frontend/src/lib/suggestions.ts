@@ -7,6 +7,11 @@ import type {
 export const movementsLabel = (count: number) =>
   `${count} ${count === 1 ? 'movimiento' : 'movimientos'}`;
 
+/** After choosing a category, which others of the same shop may follow. */
+export function categorySavedLabel(changed: number): string {
+  return changed > 1 ? `Categoría actualizada en ${movementsLabel(changed)}` : 'Categoría actualizada';
+}
+
 /** What it sells changes each time, so an answer is only for its last movement. */
 export function isDecidedOneByOne({ correction_scope }: UnconfirmedMerchant): boolean {
   return correction_scope !== undefined && correction_scope !== 'merchant_default';

@@ -57,7 +57,7 @@ async function exchangeCode(
       return {
         status: 'error',
         message:
-          'No hemos podido confirmar la conexión. Comprueba en Configuración si el banco ya aparece antes de repetirla.',
+          'No hemos podido confirmar la conexión. Comprueba en Ajustes si el banco ya aparece antes de repetirla.',
       };
     }
     return {

@@ -536,15 +536,22 @@ docker compose -p wallo-prod -f docker-compose.prod.yml exec backend python -m a
 
 ## Bank Data Updates
 
-- The server downloads new data early every day (04:00 UTC). If it was off at that
-  time, it does so when it starts.
-- Signing in asks the banks for new data, unless they were asked in the last 3 minutes.
+- Reloading the page asks the banks for new data when their last complete update is more
+  than 15 minutes old. In the app installed on an iPhone, pulling down does the same. After
+  an update that failed, it asks again 3 minutes after that one started.
+- Signing in asks them however recent the data is, unless they were asked in the last
+  3 minutes.
 - Opening the app with the session already open, or coming back to its tab, does so when
-  what is stored is more than 5 hours old. The stored figures stay on screen meanwhile.
+  they were last asked 2 hours ago or more. The stored figures stay on screen meanwhile.
+- The server asks by itself only for the banks that nobody has asked for in a whole day.
 - Banks serve at most 4 downloads a day without the user asking for them (PSD2, RTS
-  art. 36). The daily download and opening the app share that limit.
-- The "Actualizar" button always asks the bank. Neither it nor signing in spends that
-  limit, as the user is present.
+  art. 36). Opening the app and the server share that limit. Reloading, signing in and the
+  "Actualizar" button do not spend it, as the user is present. When it is not clear that
+  the user has just done one of them, it counts as opening the app.
+- Wallo counts those 4 for each connection to a bank, in any 24 hours and 10 minutes, also
+  when they fail. Renewing the consent keeps what its accounts had already spent.
+- After a bank says it accepts no more requests, only the button asks it again within
+  6 hours. A later update that works ends that wait.
 - The investments are also updated from any section, when there is a newer report.
 - Banks give access for a limited time, 180 days at most. The dashboard warns 14 days
   before it ends, and "Renovar" gives access again and keeps the accounts, movements and

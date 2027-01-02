@@ -3,9 +3,10 @@
 Without the user asking for it, a bank serves each account 4 times a day at most
 (article 36(5) of the EU Regulation 2018/389). Opening the app does not count as asking,
 according to the European Banking Authority, but pressing "Actualizar" does. Wallo also
-counts signing in, when the user has just typed their password. So the automatic syncs
-share those 4: one early every day, so that the figures of the morning are ready, and
-the rest when the user opens the app and the data is no longer recent.
+counts reloading the page, which is a gesture of the user too, and signing in, when they
+have just typed their password. The other syncs share those 4: they happen when the user
+opens the app and the data is no longer recent, and when a bank has not been asked for a
+whole day.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
 from functools import partial
 from typing import Any
@@ -27,10 +28,15 @@ from app.banking.client import EnableBankingClient
 from app.banking.models import BankConnection, BankSyncAttempt
 from app.banking.schemas import SyncError
 from app.banking.service import (
+    LIMIT_WINDOW,
+    AccountToAsk,
     BankingService,
+    _lock_connections,
+    accounts_to_ask,
     as_aware,
     cleanup_abandoned_authorizations,
     has_expired,
+    limit_reached,
     process_pending_session_closures,
 )
 from app.categories import merchant_profiles
@@ -40,43 +46,72 @@ from app.core.logging_utils import opaque_ref
 logger = logging.getLogger(__name__)
 
 MAX_UNATTENDED_SYNCS = 4
-# Slightly over a day: the requests go out a little after the sync starts.
-LIMIT_WINDOW = timedelta(hours=24, minutes=10)
 # Data newer than this is recent enough for someone who opens the app.
-# With 4 syncs a day, this also spreads them over it.
-RECENT = timedelta(hours=5)
-# Signing in twice in a row, or in two browsers, asks the banks once.
-LOGIN_COOLDOWN = timedelta(minutes=3)
-# What Enable Banking recommends waiting after a bank reaches its limit.
+RECENT = timedelta(hours=2)
+# And than this, for someone who reloads the page to have the latest.
+FRESH = timedelta(minutes=15)
+# Signing in twice in a row, or in two browsers, asks the banks once. A bank that always
+# fails is never fresh: this also keeps each reload from asking it.
+COOLDOWN = timedelta(minutes=3)
+# What Enable Banking recommends waiting after a bank reaches its limit. It only says so
+# for the unattended requests: applying it to the others is a precaution.
 AFTER_LIMIT_REACHED = timedelta(hours=6)
-# 5 or 6 in the morning in Spain, once the banks have closed the day.
-DAILY_SYNC_AT = time(4, tzinfo=timezone.utc)
 CHECK_EVERY = timedelta(minutes=15)
 
 
 class Trigger(Enum):
     USER = auto()  # Pressed the button
     LOGIN = auto()  # Signed in
-    VISIT = auto()  # Opened the app
-    DAILY = auto()  # Nobody did anything
+    RELOAD = auto()  # Reloaded the page, for sure
+    VISIT = auto()  # Opened the app, or came back to it
+    DAILY = auto()  # Nobody did anything in a whole day
 
 
 def _is_attended(trigger: Trigger) -> bool:
     """Whether the user is there asking for it: the daily limit does not apply."""
-    return trigger in (Trigger.USER, Trigger.LOGIN)
+    return trigger in (Trigger.USER, Trigger.LOGIN, Trigger.RELOAD)
 
 
 # One sync at a time for each user. An entry disappears when nobody holds its lock.
 _locks: WeakValueDictionary[uuid.UUID, asyncio.Lock] = WeakValueDictionary()
 
 
+# Whose banks are being asked now. In memory: there is only one server.
+_downloading: set[uuid.UUID] = set()
+
+
+def is_syncing(user_id: uuid.UUID) -> bool:
+    """Whether new data is on its way. Not while it only looks at whether it is time to.
+
+    The lock would say yes then too, and whoever opens the app does both at once.
+    """
+    return user_id in _downloading
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _last_daily_sync_time(now: datetime) -> datetime:
-    today = datetime.combine(now.date(), DAILY_SYNC_AT)
-    return today if today <= now else today - timedelta(days=1)
+def _last_success(attempts: Sequence[BankSyncAttempt]) -> datetime | None:
+    """When everything was last downloaded and stored."""
+    return max(
+        (
+            as_aware(attempt.finished_at)
+            for attempt in attempts
+            if attempt.finished_at and not attempt.error
+        ),
+        default=None,
+    )
+
+
+def _is_paused(attempts: Sequence[BankSyncAttempt], now: datetime) -> bool:
+    """Whether the bank said not long ago that it accepts no more requests."""
+    limited = limit_reached(attempts)
+    return (
+        limited is not None
+        and limited.finished_at is not None
+        and now - as_aware(limited.finished_at) < AFTER_LIMIT_REACHED
+    )
 
 
 def is_due(
@@ -88,38 +123,40 @@ def is_due(
     """
     if trigger is Trigger.USER:
         return True
+    if trigger is Trigger.DAILY:
+        return not attempts
     unattended = sum(not attempt.is_attended for attempt in attempts)
-    if not _is_attended(trigger) and unattended >= MAX_UNATTENDED_SYNCS:
+    if trigger is Trigger.VISIT and unattended >= MAX_UNATTENDED_SYNCS:
         return False
     if not attempts:
         return True
-    last = attempts[-1]
-    last_start = as_aware(last.started_at)
-    if trigger is Trigger.DAILY and last_start >= _last_daily_sync_time(now):
+    if _is_paused(attempts, now):
         return False
-    if last.error == "rate_limited":
-        wait = AFTER_LIMIT_REACHED
-    else:
-        wait = LOGIN_COOLDOWN if trigger is Trigger.LOGIN else RECENT
-    return now - last_start >= wait
+    if trigger is Trigger.RELOAD:
+        success = _last_success(attempts)
+        if success and now - success <= FRESH:
+            return False
+    wait = RECENT if trigger is Trigger.VISIT else COOLDOWN
+    return now - as_aware(attempts[-1].started_at) >= wait
 
 
 async def _claim(
     db: AsyncSession, user_id: uuid.UUID, trigger: Trigger, requested_at: datetime
-) -> tuple[list[uuid.UUID], bool]:
+) -> tuple[dict[uuid.UUID, uuid.UUID], list[AccountToAsk], bool]:
     """Log an attempt for each connection to sync, before sending any request.
 
-    Also returns whether another sync has finished since this one was requested.
+    Returns the attempt of each connection, the accounts that it is for, and whether
+    another sync has finished since this one was requested. Only those accounts can be
+    asked for: whatever a renewal adds afterwards has not been counted here.
     """
     now = _now()
     # Locked, so that two servers cannot both take the last attempt of the day.
-    connections = await db.scalars(
-        select(BankConnection)
-        .where(BankConnection.user_id == user_id, BankConnection.status == "active")
-        .order_by(BankConnection.id)
-        .with_for_update()
-    )
-    usable = [conn.id for conn in connections if not has_expired(conn, now)]
+    connections = await _lock_connections(db, user_id)
+    usable = [
+        conn.id
+        for conn in connections.values()
+        if conn.status == "active" and not has_expired(conn, now)
+    ]
     attempts: dict[uuid.UUID, list[BankSyncAttempt]] = {id_: [] for id_ in usable}
     for attempt in await db.scalars(
         select(BankSyncAttempt)
@@ -132,7 +169,7 @@ async def _claim(
     ):
         attempts[attempt.connection_id].append(attempt)
 
-    claimed = []
+    claimed = {}
     already_updated = False
     for connection_id, previous in attempts.items():
         if any(
@@ -141,30 +178,36 @@ async def _claim(
         ):
             already_updated = True
         elif is_due(trigger, previous, now):
-            claimed.append(connection_id)
+            claimed[connection_id] = uuid.uuid4()
     db.add_all(
         BankSyncAttempt(
+            id=attempt_id,
             connection_id=connection_id,
             is_attended=_is_attended(trigger),
             started_at=now,
         )
-        for connection_id in claimed
+        for connection_id, attempt_id in claimed.items()
     )
+    accounts = await accounts_to_ask(db, user_id, claimed) if claimed else []
     await db.commit()
-    return claimed, already_updated
+    return claimed, accounts, already_updated
 
 
 async def _finish(
-    db: AsyncSession, errors: dict[uuid.UUID, SyncError | None], started_after: datetime
+    db: AsyncSession,
+    claimed: dict[uuid.UUID, uuid.UUID],
+    errors: dict[uuid.UUID, SyncError | None],
 ) -> None:
+    """Note how each attempt ended.
+
+    Those without a result stay unfinished. They count as requests, but say neither that
+    the data is recent nor that the bank works: the user has renewed or disconnected it
+    meanwhile, or it has no accounts.
+    """
     for connection_id, error in errors.items():
         await db.execute(
             update(BankSyncAttempt)
-            .where(
-                BankSyncAttempt.connection_id == connection_id,
-                BankSyncAttempt.started_at >= started_after,
-                BankSyncAttempt.finished_at.is_(None),
-            )
+            .where(BankSyncAttempt.id == claimed[connection_id])
             .values(finished_at=_now(), error=error)
             .execution_options(synchronize_session=False)
         )
@@ -190,24 +233,29 @@ async def sync_user(
     requested_at = _now()
     await db.commit()  # No transaction stays open while it waits for its turn
     async with _locks.setdefault(user_id, asyncio.Lock()):
-        claimed, already_updated = await _claim(db, user_id, trigger, requested_at)
+        claimed, accounts, already_updated = await _claim(
+            db, user_id, trigger, requested_at
+        )
         if not claimed:
             return already_updated
+        _downloading.add(user_id)
         try:
-            errors = await BankingService(db, eb_client).sync_all(
-                user_id,
-                psu_ip=psu_ip,
-                psu_user_agent=psu_user_agent,
-                connection_ids=claimed,
-            )
-        except Exception:
-            await db.rollback()
-            await _finish(db, dict.fromkeys(claimed, "failed"), requested_at)
-            await db.commit()
-            raise
-        # A connection without accounts has nothing to go wrong.
-        await _finish(db, dict.fromkeys(claimed) | errors, requested_at)
-        await commit_and_invalidate_dashboard(db, redis, user_id)
+            try:
+                errors = await BankingService(db, eb_client).sync_all(
+                    user_id,
+                    psu_ip=psu_ip,
+                    psu_user_agent=psu_user_agent,
+                    accounts=accounts,
+                )
+            except Exception:
+                await db.rollback()
+                await _finish(db, claimed, dict.fromkeys(claimed, "failed"))
+                await db.commit()
+                raise
+            await _finish(db, claimed, errors)
+            await commit_and_invalidate_dashboard(db, redis, user_id)
+        finally:
+            _downloading.discard(user_id)
         merchant_profiles.wake()
         return True
 
@@ -217,7 +265,7 @@ async def sync_every_user(
     eb_client: EnableBankingClient,
     redis: Any | None = None,
 ) -> None:
-    """Do the daily sync of those who have not had one yet."""
+    """Sync the banks that nobody has asked for in a whole day."""
     async with session_factory() as db:
         user_ids = await db.scalars(
             select(BankConnection.user_id)
@@ -279,8 +327,7 @@ async def run_daily_syncs(
 ) -> None:
     """Runs as long as the server does.
 
-    It checks often what is pending instead of waiting for the exact time, so a server
-    that was off at that time catches up as soon as it starts.
+    The attempts are in the database: starting the server again does not repeat a sync.
     """
     while True:
         try:

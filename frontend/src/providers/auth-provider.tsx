@@ -127,11 +127,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const login = useCallback(
-    (email: string, password: string) =>
-      attempts.run(() => authApi.login(email, password), ({ access_token, user }) => {
+    (email: string, password: string) => {
+      const sentAt = Date.now();
+      return attempts.run(() => authApi.login(email, password), ({ access_token, user }) => {
         enter(access_token, user);
-        markLoginSyncPending();
-      }),
+        markLoginSyncPending(sentAt);
+      });
+    },
     [attempts, enter],
   );
 

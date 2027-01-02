@@ -2,7 +2,7 @@
   return (
     <div className="space-y-6">
       {/* Header skeleton */}
-      <div>
+      <div className="movil:hidden">
         <div className="h-8 w-44 animate-pulse rounded-full bg-[#f3f4f3]" />
         <div className="mt-2 h-4 w-24 animate-pulse rounded-full bg-[#edeeed]" />
       </div>

@@ -5,9 +5,20 @@ import nextTs from "eslint-config-next/typescript";
 const MONEY_RULE_MESSAGE =
   "Muestra el dinero con <Amount> o useAmountText, para que el ojo pueda ocultarlo.";
 
+const RELOAD_RULE = {
+  selector:
+    "CallExpression[callee.property.name='reload']:matches([callee.object.name='location'], [callee.object.property.name='location'])",
+  message:
+    "Una recarga cuenta como petición del usuario a sus bancos: el código no puede hacerla.",
+};
+
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
+  {
+    files: ["src/**/*.ts", "src/**/*.tsx"],
+    rules: { "no-restricted-syntax": ["error", RELOAD_RULE] },
+  },
   {
     files: ["src/**/*.ts", "src/**/*.tsx"],
     ignores: [
@@ -36,8 +47,10 @@ const eslintConfig = defineConfig([
           ],
         },
       ],
+      // It replaces the one above, so it needs its rule too.
       "no-restricted-syntax": [
         "error",
+        RELOAD_RULE,
         {
           selector:
             "MemberExpression[object.name='Intl'][property.name='NumberFormat']",

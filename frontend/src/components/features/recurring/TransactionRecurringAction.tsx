@@ -7,7 +7,9 @@ import {
   useRecurringChargeActions,
   useRecurringList,
 } from '@/hooks/useRecurringCharges';
+import { useDialogDraft, useDialogOperation } from '@/components/features/ModalDialog';
 import { RecurringCreateModal } from '@/components/features/recurring/RecurringCreateModal';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { buildSeedCreateValues, periodicityLabel, recurringLinkLabel } from '@/lib/recurring';
 import { activeTransfer } from '@/lib/transfers';
@@ -30,11 +32,18 @@ export function TransactionRecurringAction({
   const [linking, setLinking] = useState(false);
   const [selectedChargeId, setSelectedChargeId] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const { amount: formatAmountText } = useAmountText();
+  const { amount: formatAmountText, name, problem } = useAmountText();
 
   const isTransfer = Boolean(activeTransfer(transaction));
+  const isChanging = useIsChangingMovement();
   const isZero = Number(transaction.amount) === 0;
   const actions = useRecurringChargeActions();
+  useDialogOperation(
+    (actions.linkOccurrence.isPending && 'Vinculando el movimiento…') ||
+      (actions.unlinkOccurrence.isPending && 'Desvinculando el movimiento…'),
+  );
+
+  useDialogDraft(linking && selectedChargeId !== '');
 
   // Only fetch series list when the user opens the "Link to existing" picker
   const { data: recurringData, isLoading: loadingSeries } = useRecurringList(
@@ -49,22 +58,22 @@ export function TransactionRecurringAction({
     const isSuggested = transaction.recurring_status === 'suggested';
     return (
       <div
-        className={`flex flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 ${
+        className={`flex flex-wrap items-center gap-2 rounded-xl px-3.5 py-2.5 movil:gap-0 movil:bg-transparent movil:p-0 ${
           isSuggested ? 'bg-amber-50' : 'bg-[#e8f5ee]'
         }`}
       >
         <Link
           href={`/recurring?id=${chargeId}`}
-          className={`inline-flex items-center gap-1.5 text-xs font-bold hover:underline ${
+          className={`inline-flex items-center gap-1.5 text-xs font-bold hover:underline movil:min-h-12 movil:w-full movil:gap-3 movil:py-2 movil:text-[15px] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:shrink-0 ${
             isSuggested ? 'text-amber-800' : 'text-[#1a6b3c]'
           }`}
         >
           <Repeat size={13} />
-          {recurringLinkLabel(transaction)}
+          {name(recurringLinkLabel(transaction), 'Recurrente')}
         </Link>
         <button
           type="button"
-          disabled={actions.unlinkOccurrence.isPending}
+          disabled={isChanging}
           onClick={() => {
             setErrorMsg(null);
             actions.unlinkOccurrence.mutate(
@@ -78,14 +87,14 @@ export function TransactionRecurringAction({
               },
             );
           }}
-          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#5d605f] hover:bg-red-50 hover:text-red-600 disabled:opacity-50"
+          className="ml-auto inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#5d605f] hover:bg-red-50 hover:text-red-600 disabled:opacity-50 movil:min-h-12 movil:w-full movil:gap-3 movil:rounded-none movil:border-t movil:border-[#f0f1f0] movil:px-0 movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f]"
         >
           <Unlink size={12} />
           Desvincular de esta serie
         </button>
         {errorMsg && (
           <p role="alert" className="w-full text-xs text-red-600">
-            {errorMsg}
+            {problem(errorMsg)}
           </p>
         )}
       </div>
@@ -100,11 +109,12 @@ export function TransactionRecurringAction({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 movil:gap-0">
         <button
           type="button"
           onClick={() => setCreating(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#e8f5ee] px-3.5 py-2 text-xs font-bold text-[#1a6b3c] transition-colors hover:bg-[#d8efe2]"
+          disabled={isChanging}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#e8f5ee] px-3.5 py-2 text-xs font-bold text-[#1a6b3c] transition-colors hover:bg-[#d8efe2] disabled:opacity-60 movil:flex movil:min-h-12 movil:w-full movil:items-center movil:gap-3 movil:rounded-none movil:bg-transparent movil:px-0 movil:text-left movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f]"
         >
           <PlusCircle size={13} />
           Marcar como recurrente
@@ -116,7 +126,7 @@ export function TransactionRecurringAction({
             setErrorMsg(null);
             setLinking((v) => !v);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333] transition-colors hover:bg-[#edeeed]"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#f3f4f3] px-3.5 py-2 text-xs font-semibold text-[#303333] transition-colors hover:bg-[#edeeed] movil:flex movil:min-h-12 movil:w-full movil:items-center movil:gap-3 movil:rounded-none movil:bg-transparent movil:px-0 movil:text-left movil:text-[15px] movil:font-bold movil:text-[#303333] movil:[&>svg]:h-[18px] movil:[&>svg]:w-[18px] movil:[&>svg]:text-[#5d605f] movil:border-t movil:border-[#f0f1f0]"
         >
           <Link2 size={13} />
           Vincular a serie existente
@@ -124,7 +134,7 @@ export function TransactionRecurringAction({
       </div>
 
       {linking && (
-        <div className="rounded-xl border border-[#e5e7eb] bg-white p-3 space-y-2">
+        <div className="rounded-xl border border-[#e5e7eb] bg-white p-3 space-y-2 movil:mb-3">
           <p className="text-xs font-semibold text-[#303333]">
             Selecciona una serie existente
           </p>
@@ -139,19 +149,20 @@ export function TransactionRecurringAction({
               <select
                 value={selectedChargeId}
                 onChange={(e) => setSelectedChargeId(e.target.value)}
-                className="min-w-[200px] flex-1 rounded-lg border border-[#d0d1d0] bg-[#faf9f8] px-2.5 py-1.5 text-xs text-[#303333]"
+                disabled={isChanging}
+                className="min-w-[200px] flex-1 rounded-lg border border-[#d0d1d0] bg-[#faf9f8] px-2.5 py-1.5 text-xs text-[#303333] movil:min-h-11 movil:w-full movil:flex-none"
               >
                 <option value="">Elige una serie…</option>
                 {candidateSeries.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.display_name} ({formatAmountText(s.amount, s.currency)} ·{' '}
+                    {name(s.display_name)} ({formatAmountText(s.amount, s.currency)} ·{' '}
                     {periodicityLabel(s.periodicity)})
                   </option>
                 ))}
               </select>
               <button
                 type="button"
-                disabled={!selectedChargeId || actions.linkOccurrence.isPending}
+                disabled={!selectedChargeId || isChanging}
                 onClick={() => {
                   setErrorMsg(null);
                   actions.linkOccurrence.mutate(
@@ -169,7 +180,7 @@ export function TransactionRecurringAction({
                     },
                   );
                 }}
-                className="rounded-lg bg-[#0060ad] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50"
+                className="rounded-lg bg-[#0060ad] px-3 py-1.5 text-xs font-bold text-white hover:opacity-90 disabled:opacity-50 movil:min-h-11 movil:flex-1"
               >
                 Vincular
               </button>
@@ -177,7 +188,7 @@ export function TransactionRecurringAction({
           )}
           {errorMsg && (
             <p role="alert" className="text-xs text-red-600">
-              {errorMsg}
+              {problem(errorMsg)}
             </p>
           )}
         </div>

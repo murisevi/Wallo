@@ -95,6 +95,12 @@ async def connect(
     await db.commit()
 
 
+async def last_success(db: AsyncSession, user_id: uuid.UUID) -> datetime:
+    (connection,) = await BankingService(db).get_connections(user_id)
+    assert connection.last_success_at is not None
+    return connection.last_success_at
+
+
 async def stored(db: AsyncSession) -> dict[str, BankAccount]:
     rows = await db.scalars(
         select(BankAccount).execution_options(populate_existing=True)
@@ -107,11 +113,14 @@ async def test_renewing_neither_duplicates_the_money_nor_the_movements(
 ) -> None:
     await connect(db, bank, user_id, account("old"))
     before = (await stored(db))["old"].id
+    updates = [await last_success(db, user_id)]
 
     await connect(db, bank, user_id, account("new"))
+    updates.append(await last_success(db, user_id))
 
     accounts = await stored(db)
     assert {uid: row.id for uid, row in accounts.items()} == {"new": before}
+    assert updates[0] < updates[1]
     assert len((await db.scalars(select(Transaction))).all()) == 1
     dashboard = await DashboardService(db).get_dashboard(user_id, "EUR")
     assert dashboard.total_balance == Decimal("100.00")

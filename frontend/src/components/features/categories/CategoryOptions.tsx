@@ -1,3 +1,4 @@
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import { categoryLabel } from '@/lib/categories';
 import type { Category } from '@/types/categories';
 
@@ -12,6 +13,7 @@ const byLabel = (a: Category, b: Category) =>
 
 /** The options of a <select>, in groups. */
 export function CategoryOptions({ categories, first = 'expense' }: CategoryOptionsProps) {
+  const { sentence } = useAmountText();
   const isFormer = (each: Category) => each.selectable === false;
   const ofType = (type: Category['type']) =>
     categories.filter((each) => each.type === type && !isFormer(each));
@@ -27,7 +29,7 @@ export function CategoryOptions({ categories, first = 'expense' }: CategoryOptio
       <optgroup key={label} label={label}>
         {options.sort(byLabel).map((each) => (
           <option key={each.id} value={each.id}>
-            {categoryLabel(each)}
+            {sentence(categoryLabel(each))}
             {each.is_custom ? ' (tuya)' : ''}
           </option>
         ))}

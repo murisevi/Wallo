@@ -1,9 +1,14 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useState } from 'react';
 import { X } from 'lucide-react';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
 import { Amount } from '@/components/features/amounts';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useHasChanged } from '@/hooks/useHasChanged';
+import { useIsPhone } from '@/hooks/useIsPhone';
+import { useIsChangingMovement } from '@/hooks/useMovementChange';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { useSetTransactionCategory } from '@/hooks/useTransactions';
 import { selectableCategories } from '@/lib/categories';
 import { followsByDefault, onlyThisReason } from '@/lib/category-scope';
@@ -33,25 +38,24 @@ interface CategoryDialogProps {
 }
 
 export function CategoryDialog({ target, categories, onClose, onSaved }: CategoryDialogProps) {
-  const { sentence, shop } = useAmountText();
-  const titleId = useId();
-  const dialogRef = useRef<HTMLDialogElement>(null);
+  const { sentence, name, problem } = useAmountText();
+  const { dialogRef, titleId, close } = useModalDialog();
   const { categoryId, suggestedId, isIncome, isShop = false } = target;
   const current = categoryId ?? undefined;
   // Undefined until there is something to save: null is choosing to leave the gap.
   const [selected, setSelected] = useState<string | null | undefined>(
     current ?? suggestedId ?? undefined,
   );
+  // On a phone, what depends on the category comes after choosing it. A suggestion is enough.
+  const isPhone = useIsPhone();
+  const [isListOpen, setIsListOpen] = useState(current !== undefined || !suggestedId);
+  const isChoosing = isPhone && isListOpen;
   // What the user says of the others. Until then, it depends on the category.
   const [saidFollow, setSaidFollow] = useState<boolean | null>(null);
   const mutation = useSetTransactionCategory();
+  const isChanging = useIsChangingMovement();
 
-  // The browser keeps the focus inside, closes it with Escape and gives the focus back.
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-  const close = () => dialogRef.current?.close();
+  const hasChanges = useHasChanged(selected, saidFollow);
 
   const offered = selectableCategories(categories, categoryId);
   const chosen = offered.find((each) => each.id === selected) ?? null;
@@ -79,6 +83,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
     setShowsOther(!showsOther);
     // What was chosen in the other list would be saved without seeing it.
     setSelected(current);
+    setIsListOpen(true);
   }
 
   const forAll = (
@@ -105,17 +110,16 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
   );
 
   return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === dialogRef.current) close();
-      }}
-      className="m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
+      hasChanges={hasChanges}
+      busy={mutation.isPending && 'Guardando la categoría…'}
+      className="sheet m-auto max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 text-left shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-sm"
     >
       <div className="p-4 sm:p-6">
-        <div className="mb-3 flex items-start justify-between gap-3">
+        <div className="sheet-head mb-3 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2
               id={titleId}
@@ -124,7 +128,7 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
               {isShop ? 'Elegir categoría' : 'Editar categoría'}
             </h2>
             <p className="mt-0.5 truncate text-sm font-semibold text-[#303333]">
-              {isShop ? shop(target.title, 'Comercio sin confirmar') : sentence(target.title)}
+              {isShop ? name(target.title, 'Comercio sin confirmar') : sentence(target.title)}
             </p>
             {target.movement && (
               <p className="text-xs text-[#5d605f]">
@@ -138,75 +142,77 @@ export function CategoryDialog({ target, categories, onClose, onSaved }: Categor
               </p>
             )}
           </div>
-          <button
-            type="button"
-            onClick={close}
+          <CloseButton
             aria-label="Cerrar"
             className="rounded-lg p-1 text-[#5d605f] transition-colors hover:bg-[#f3f4f3] hover:text-[#303333]"
           >
             <X size={16} />
-          </button>
+          </CloseButton>
         </div>
 
-        <CategoryPicker
-          key={String(showsOther)}
-          categories={listed}
-          value={selected}
-          onChange={setSelected}
-          suggestedId={suggestedId}
-          allowNone={!isShop}
-        />
-        {!isShop && (
-          <button
-            type="button"
-            onClick={handleOther}
-            className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline"
-          >
-            {isIncome
-              ? showsOther
-                ? 'No es una devolución'
-                : 'Me devuelven un gasto'
-              : showsOther
-                ? 'Ver las categorías de gastos'
-                : 'Ver las categorías de ingresos'}
-          </button>
-        )}
+        <div className="sheet-body">
+          <DialogFields>
+            <CategoryPicker
+              key={String(showsOther)}
+              categories={listed}
+              value={selected}
+              onChange={setSelected}
+              suggestedId={suggestedId}
+              allowNone={!isShop}
+              isOpen={isListOpen}
+              onOpenChange={setIsListOpen}
+            />
+            {!isShop && (!isPhone || isChoosing) && (
+              <button
+                type="button"
+                onClick={handleOther}
+                className="mt-1 rounded-lg px-1 py-1 text-xs font-semibold text-[#0060ad] hover:underline movil:min-h-11"
+              >
+                {isIncome
+                  ? showsOther
+                    ? 'No es una devolución'
+                    : 'Me devuelven un gasto'
+                  : showsOther
+                    ? 'Ver las categorías de gastos'
+                    : 'Ver las categorías de ingresos'}
+              </button>
+            )}
 
-        {selected === undefined ? null : onlyThisBecause ? (
-          <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
-        ) : (
-          <fieldset className="mt-3 space-y-0.5">
-            <legend className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
-              Aplicar a
-            </legend>
-            {target.scope === 'merchant_default' ? [forAll, forThis] : [forThis, forAll]}
-          </fieldset>
-        )}
-
-        <div className="mt-4 flex gap-2">
-          <button
-            type="button"
-            onClick={close}
-            className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={mutation.isPending || selected === undefined}
-            className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
-          >
-            {mutation.isPending ? 'Guardando…' : 'Guardar'}
-          </button>
+            {selected === undefined || isChoosing ? null : onlyThisBecause ? (
+              <p className="mt-3 text-xs text-[#5d605f]">{onlyThisBecause}</p>
+            ) : (
+              <fieldset className="mt-3 space-y-0.5">
+                <legend className="mb-1 text-[10px] font-bold uppercase tracking-widest text-[#5d605f]">
+                  Aplicar a
+                </legend>
+                {target.scope === 'merchant_default' ? [forAll, forThis] : [forThis, forAll]}
+              </fieldset>
+            )}
+          </DialogFields>
         </div>
-        {mutation.isError && (
-          <p role="alert" className="mt-2 text-center text-xs text-red-600">
-            {mutation.error.message}
-          </p>
-        )}
+
+        <div className="sheet-actions mt-4">
+          <div className="flex gap-2">
+            <CloseButton className="flex-1 rounded-xl bg-[#f3f4f3] py-2.5 text-sm font-medium text-[#303333] transition-colors hover:bg-[#edeeed]">
+              Cancelar
+            </CloseButton>
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={isChanging || selected === undefined || isChoosing}
+              className="flex-1 rounded-xl bg-gradient-to-r from-[#0060ad] to-[#68abff] py-2.5 text-sm font-bold text-white transition-all hover:opacity-90 disabled:opacity-60"
+            >
+              {isChanging ? 'Guardando…' : 'Guardar'}
+            </button>
+          </div>
+          {mutation.isError && (
+            <p role="alert" className="mt-2 text-center text-xs text-red-600">
+              {problem(mutation.error.message)}
+            </p>
+          )}
+        </div>
       </div>
-    </dialog>
+    </ModalDialog>
   );
 }
 

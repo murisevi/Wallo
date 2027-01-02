@@ -3,8 +3,8 @@
 import { useEffect } from 'react';
 import { takeInitialSyncMode, type SyncChannel } from '@/lib/login-sync';
 
-/** Signed in, opened the app with the session already open, or came back to its tab. */
-export type Visit = 'login' | 'automatic' | 'return';
+/** Signed in, reloaded the page, opened the app with the session open, or came back to it. */
+export type Visit = 'login' | 'reload' | 'automatic' | 'return';
 
 /** Coming back to the tab sooner than this changes nothing. */
 const RECHECK_MS = 5 * 60_000;
@@ -31,7 +31,15 @@ export function useVisits(channel: SyncChannel, onVisit: (visit: Visit) => void)
       onVisit('return');
     }
     check();
+    // A page that the browser kept to go back to it does not start again.
+    const checkIfKept = (event: PageTransitionEvent) => {
+      if (event.persisted) check();
+    };
     document.addEventListener('visibilitychange', check);
-    return () => document.removeEventListener('visibilitychange', check);
+    window.addEventListener('pageshow', checkIfKept);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('pageshow', checkIfKept);
+    };
   }, [channel, onVisit]);
 }

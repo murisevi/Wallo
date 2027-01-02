@@ -1,6 +1,7 @@
 'use client';
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { MOVEMENT_CHANGE } from '@/hooks/useMovementChange';
 import { transfersApi } from '@/lib/api';
 import { invalidateAfter } from '@/lib/invalidation';
 import { queries } from '@/lib/queries';
@@ -14,6 +15,7 @@ export function useTransferCandidates(transactionId: string) {
 export function useLinkTransfer() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: MOVEMENT_CHANGE,
     mutationFn: ({ transactionId, otherId }: { transactionId: string; otherId: string | null }) =>
       transfersApi.link(transactionId, otherId),
     onSuccess: () => {
@@ -26,6 +28,7 @@ export function useLinkTransfer() {
 export function useRejectTransfer() {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: MOVEMENT_CHANGE,
     mutationFn: (transferId: string) => transfersApi.reject(transferId),
     onSuccess: () => {
       void invalidateAfter(queryClient, 'transfers');

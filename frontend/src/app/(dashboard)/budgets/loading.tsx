@@ -3,11 +3,11 @@ export default function BudgetsLoading() {
     <div className="space-y-6 pb-32">
       {/* Header skeleton */}
       <div className="flex items-start justify-between gap-4">
-        <div>
+        <div className="movil:hidden">
           <div className="h-3 w-28 animate-pulse rounded-full bg-[#edeeed]" />
           <div className="mt-2 h-8 w-48 animate-pulse rounded-full bg-[#f3f4f3]" />
         </div>
-        <div className="h-11 w-44 animate-pulse rounded-full bg-[#f3f4f3]" />
+        <div className="h-11 w-44 animate-pulse rounded-full bg-[#f3f4f3] movil:w-full" />
       </div>
 
       {/* Summary card skeleton */}

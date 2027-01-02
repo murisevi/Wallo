@@ -1,47 +1,24 @@
 'use client';
 
 import Link from 'next/link';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
 import type { Budget } from '@/types/budget';
 import { Amount } from '@/components/features/amounts';
 import { CategoryIcon } from '@/components/features/categories/CategoryIcon';
+import { budgetHref, progressBarColor } from '@/lib/budgets';
 import { barPercentage, isMoreGivenBack } from '@/lib/refunds';
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-function progressBarColor(pct: number): string {
-  if (pct >= 100) return 'bg-red-500';
-  if (pct >= 80) return 'bg-yellow-500';
-  return 'bg-green-500';
-}
-
-/** Returns YYYY-MM-DD for the last day of the given month (1-indexed). */
-function lastDayOfMonth(year: number, month: number): string {
-  // Use UTC to avoid timezone offset shifting the date to the previous day.
-  const d = new Date(Date.UTC(year, month, 0)); // day 0 of next month = last day of this month
-  return d.toISOString().slice(0, 10);
-}
-
-// ─── Component ───────────────────────────────────────────────────────────────
 
 interface BudgetCategoryCardProps {
   budget: Budget;
 }
 
 export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
+  const { sentence } = useAmountText();
   const pct = barPercentage(budget.percentage);
-
-  const dateFrom = `${budget.year}-${String(budget.month).padStart(2, '0')}-01`;
-  const dateTo = lastDayOfMonth(budget.year, budget.month);
-
-  const href = `/transactions?${new URLSearchParams({
-    category_id: budget.category_id,
-    date_from: dateFrom,
-    date_to: dateTo,
-  }).toString()}`;
 
   return (
     <Link
-      href={href}
+      href={budgetHref(budget)}
       className="block cursor-pointer rounded-2xl bg-white p-4 shadow-sm hover:shadow-md transition-shadow"
     >
       {/* Top row: icon + name + amounts */}
@@ -53,7 +30,7 @@ export function BudgetCategoryCard({ budget }: BudgetCategoryCardProps) {
         />
 
         <p className="flex-1 text-sm font-bold text-[#303333]">
-          {budget.category_display_name ?? budget.category_name}
+          {sentence(budget.category_display_name ?? budget.category_name)}
         </p>
 
         <p className="ml-auto shrink-0 text-xs text-[#5d605f]">

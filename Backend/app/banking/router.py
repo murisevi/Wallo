@@ -30,7 +30,7 @@ from app.banking.schemas import (
     DisconnectBankResponse,
 )
 from app.banking.service import BankingService
-from app.banking.sync import Trigger, sync_user
+from app.banking.sync import Trigger, is_syncing, sync_user
 from app.config import settings
 from app.core.cache import cached_response, commit_and_invalidate_dashboard
 from app.core.logging_utils import opaque_ref
@@ -146,7 +146,8 @@ def get_psu_headers(request: Request) -> PsuHeaders:
     """What tells the bank that the user is asking for the data right now.
 
     With them, the limit of 4 downloads a day does not apply. Use them only for what
-    the user asks for explicitly, or when they have just signed in. Trust
+    the user asks for explicitly, which includes reloading the page, or when they have
+    just signed in. Never when it is only known that the app was opened. Trust
     X-Forwarded-For ONLY when the direct peer matches ``TRUSTED_PROXY_IPS`` (T2.7,
     T3.9).
     """
@@ -314,9 +315,15 @@ async def list_connections(
 
     By default, those in use and those whose consent has expired.
     """
-    return await svc.get_connections(
+    # Asked before reading: if the sync ends in between, whoever waits for it asks
+    # again. The other way round, they would take the old data for its result.
+    syncing = is_syncing(current_user.id)
+    connections = await svc.get_connections(
         current_user.id, include_disconnected=include_disconnected
     )
+    for connection in connections:
+        connection.is_syncing = syncing
+    return connections
 
 
 @router.post("/connect", response_model=ConnectBankResponse)
@@ -469,6 +476,27 @@ async def sync_on_login(
         return AutomaticSyncResponse(updated=False)
     updated = await sync_user(
         db, eb_client, current_user.id, Trigger.LOGIN, redis=redis, **psu
+    )
+    return AutomaticSyncResponse(updated=updated)
+
+
+@router.post("/sync/reload", response_model=AutomaticSyncResponse)
+async def sync_on_reload(
+    current_user: CurrentUser,
+    eb_client: EBClient,
+    db: DbSession,
+    redis: RedisClient,
+    psu: Psu,
+) -> AutomaticSyncResponse:
+    """Refresh what is more than some minutes old because the user reloaded the page.
+
+    Only for when the app is sure of it: it forwards the PSU headers, so it does not
+    spend the daily limit of the banks. In doubt, use ``/sync/automatic``.
+    """
+    if not settings.banking_auto_sync:
+        return AutomaticSyncResponse(updated=False)
+    updated = await sync_user(
+        db, eb_client, current_user.id, Trigger.RELOAD, redis=redis, **psu
     )
     return AutomaticSyncResponse(updated=updated)
 

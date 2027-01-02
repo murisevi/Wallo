@@ -1,5 +1,15 @@
 @import "tailwindcss";
 
+/* "movil:" is a phone or a tablet: a narrow window, or a touch screen narrower than a
+   laptop, such as an iPhone on its side. On a computer nothing of it applies. */
+@custom-variant movil {
+  @media (width < 48rem), ((pointer: coarse) and (width < 64rem)) {
+    @slot;
+  }
+}
+/* With "movil:", a phone on its side */
+@custom-variant short (@media (orientation: landscape) and (height < 30rem));
+
 :root {
   --background: #faf9f8;
   --foreground: #303333;
@@ -9,6 +19,26 @@
   --primary-container: #68abff;
   --primary-light: #e8f0f8;
   --text-secondary: #5d605f;
+
+  /* What the notch, the rounded corners and the home indicator cover. Always through
+     these, never env(): the tests give them the measures of an iPhone. */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  /* The margins of a page at the sides */
+  --gutter-left: max(1rem, var(--safe-left));
+  --gutter-right: max(1rem, var(--safe-right));
+  /* The menu at the bottom of a phone, without --safe-bottom */
+  --tab-bar: 3.25rem;
+  /* What iOS has raised by mistake and has to go back down: see useKeyboardRoom */
+  --lift-top: 0px;
+  --lift-bottom: 0px;
+}
+@media (orientation: landscape) and (height < 30rem) {
+  :root {
+    --tab-bar: 2.75rem;
+  }
 }
 
 @theme inline {
@@ -39,6 +69,227 @@ body {
   .shadow-amber      { box-shadow: 0 8px 32px #f59e0b40; }
   .hover\:shadow-card-hover:hover  { box-shadow: 0 4px 16px #3033331a; }
   .hover\:shadow-card-lg:hover     { box-shadow: 0 8px 24px #3033331a; }
+}
+
+/* ── The app on a phone ── */
+@media (width < 48rem), ((pointer: coarse) and (width < 64rem)) {
+  /* iOS draws a date as a button: it adds the padding to the width, so the field comes out
+     of its place, and centres the date. Without "appearance" it is a field like the others,
+     which needs a height because iOS leaves an empty one without a line. */
+  input[type="date"] {
+    appearance: none;
+    min-width: 0;
+    min-height: 2.75rem;
+  }
+  input[type="date"]::-webkit-date-and-time-value {
+    text-align: left;
+  }
+  /* Two of them share a line, and on the narrowest phones the year would be cut. */
+  @media (width < 22.5rem) {
+    input[type="date"] {
+      padding-inline: 0.5rem;
+    }
+  }
+
+  /* What the browser brings into view, such as a field with the focus, stays clear of the
+     header and of the menu. */
+  html {
+    scroll-padding: calc(var(--safe-top) + 4rem) 0
+      calc(var(--tab-bar) + var(--safe-bottom) + 1rem);
+  }
+
+  /* The green of Inicio goes on from its header (MobileHeader), to the sides of the screen.
+     It starts with the same colour, so that the two look like one. */
+  .home-hero {
+    margin-top: -0.5rem;
+    margin-right: calc(-1 * var(--gutter-right));
+    margin-left: calc(-1 * var(--gutter-left));
+    padding: 0.5rem var(--gutter-right) 1.75rem var(--gutter-left);
+    border-radius: 0 0 1.75rem 1.75rem;
+    background-image: linear-gradient(#e8f5ee, #ddf0e5 55%, #cce8d7);
+    box-shadow: none;
+  }
+
+  /* A <dialog className="sheet"> comes up from the bottom of a phone. Inside: "sheet-head"
+     stays pinned at the top, "sheet-actions" stays pinned at the bottom above the keyboard and
+     browser bar, and only "sheet-body" scrolls. When writing with little height, decorative
+     margins and the handle shrink instead of the buttons; only on a phone on its side with the
+     keyboard (< 180 px visible) does the whole sheet scroll so the field still fits. It is out
+     of the layers to win over the classes for a computer. */
+  dialog.sheet {
+    --sheet-x: 1.25rem;
+    /* Below the keyboard or a floating browser bar there is no home indicator. */
+    --sheet-bottom: max(0px, var(--safe-bottom) - var(--keyboard, 0px));
+    --sheet-top-gap: calc(var(--safe-top) + 0.5rem);
+    width: 100%;
+    max-width: 32rem;
+    height: fit-content;
+    max-height: calc(var(--visible-height, 100dvh) - var(--sheet-top-gap));
+    margin: auto auto var(--keyboard, 0px);
+    translate: 0 var(--lift-bottom);
+    border-radius: 1.5rem 1.5rem 0 0;
+    /* It goes on below the screen, in case iOS raises it: the page must not be seen there. */
+    box-shadow: 0 6rem 0 var(--sheet-color, #ffffff);
+    overflow: hidden;
+    overscroll-behavior: contain;
+    scroll-padding: 0.5rem 0;
+    animation: sheet-up 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  dialog.sheet[open] {
+    display: flex;
+    flex-direction: column;
+  }
+  dialog.sheet::backdrop {
+    inset: -6rem 0;
+  }
+  dialog.sheet > :only-child {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0 var(--sheet-x);
+  }
+  dialog.sheet > :only-child:not(:has(.sheet-actions)) {
+    padding-bottom: calc(1.25rem + var(--sheet-bottom));
+  }
+  dialog.sheet > :only-child:has(.sheet-body):not(:has(.sheet-actions)) {
+    padding-bottom: 0;
+  }
+  dialog.sheet:not(:has(.sheet-body)) > :only-child {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 0.5rem 0;
+  }
+  dialog.sheet > :only-child > form:has(.sheet-body) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+  }
+
+  dialog.sheet .sheet-head {
+    position: relative;
+    flex-shrink: 0;
+    z-index: 10;
+    margin: 0 calc(-1 * var(--sheet-x)) 0.5rem;
+    padding: 1.25rem calc(var(--sheet-x) - 0.625rem) 0.5rem var(--sheet-x);
+    border: 0;
+    background: var(--sheet-color, #ffffff);
+  }
+  dialog.sheet > .sheet-head {
+    margin: 0;
+  }
+  dialog.sheet .sheet-head::before {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    left: calc(50% - 1.1875rem);
+    width: 2.375rem;
+    height: 0.3125rem;
+    border-radius: 1rem;
+    background: #c9cdca;
+  }
+  dialog.sheet .sheet-head button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  dialog.sheet .sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    margin: 0 calc(-1 * var(--sheet-x));
+    padding: 0 var(--sheet-x) 0.75rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding: 0.5rem 0;
+  }
+  dialog.sheet > .sheet-body {
+    margin: 0;
+  }
+  dialog.sheet:not(:has(.sheet-actions)) .sheet-body {
+    padding-bottom: calc(1.25rem + var(--sheet-bottom));
+  }
+
+  dialog.sheet .sheet-actions {
+    flex-shrink: 0;
+    z-index: 10;
+    margin: 0 calc(-1 * var(--sheet-x)) 0;
+    padding: 0.75rem var(--sheet-x) calc(0.75rem + var(--sheet-bottom));
+    background: var(--sheet-color, #ffffff);
+    box-shadow: 0 -1px 0 #30333314;
+  }
+  dialog.sheet > .sheet-actions {
+    margin: 0;
+  }
+  dialog.sheet .sheet-actions button {
+    min-height: 2.75rem;
+  }
+
+  /* When the keyboard leaves little room (portrait iPhone with keyboard + accessory bar), fill
+     the visible viewport and shrink decorative margins/handle, keeping buttons at >= 44 px. */
+  html[data-sheet-compact="true"] dialog.sheet {
+    --sheet-top-gap: var(--safe-top);
+    height: calc(var(--visible-height, 100dvh) - var(--sheet-top-gap));
+    border-radius: 0;
+  }
+  html[data-sheet-compact="true"] dialog.sheet .sheet-head {
+    margin-bottom: 0.25rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+  }
+  html[data-sheet-compact="true"] dialog.sheet .sheet-head::before {
+    display: none;
+  }
+  html[data-sheet-compact="true"] dialog.sheet .sheet-actions {
+    padding-top: 0.375rem;
+    padding-bottom: calc(0.375rem + var(--sheet-bottom));
+  }
+
+  /* Landscape phone with keyboard (< 180 px visible): head + field + actions cannot all fit at
+     once, so let the whole sheet scroll to keep the focused field usable. */
+  html[data-sheet-cramped="true"] dialog.sheet {
+    overflow-y: auto;
+  }
+  html[data-sheet-cramped="true"] dialog.sheet > :only-child,
+  html[data-sheet-cramped="true"] dialog.sheet > :only-child > form:has(.sheet-body) {
+    flex: none;
+    overflow: visible;
+  }
+  html[data-sheet-cramped="true"] dialog.sheet .sheet-body {
+    flex: none;
+    overflow: visible;
+  }
+
+  /* The page behind stays where it was (keep overflow on html only so sticky header stays put). */
+  html:has(dialog.sheet[open]) {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
+  /* Safari outlines what a dialog focuses when it opens, also after a touch. */
+  @media (hover: none) and (pointer: coarse) {
+    dialog.sheet .sheet-head button {
+      outline: none;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    dialog.sheet {
+      animation: none;
+    }
+  }
+}
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
 }
 
 /* ── Decorative mosaics for hidden monetary amounts ── */

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   Check,
   ChevronDown,
@@ -14,13 +14,16 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '@/providers/auth-provider';
+import { useAmountText } from '@/hooks/useHiddenAmounts';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import { useProfile, useUpdateProfile } from '@/hooks/useProfile';
 import { useAllConnections, useDisconnectBank, useRenewConsent } from '@/hooks/useConnections';
 import { BankConnectedToast } from '@/components/features/BankConnectedToast';
 import { BankClosures } from '@/components/features/banking/BankClosures';
 import { BankPicker } from '@/components/features/banking/BankPicker';
 import { DisconnectedBanks } from '@/components/features/banking/DisconnectedBanks';
-import { Toast } from '@/components/features/Toast';
+import { CloseButton, DialogFields, ModalDialog } from '@/components/features/ModalDialog';
+import { Toast, type ToastProps } from '@/components/features/Toast';
 import { authApi, bankingApi } from '@/lib/api';
 import { normalizeBankSearch } from '@/lib/countries';
 import { formatDate, relativeTime } from '@/lib/format';
@@ -53,22 +56,33 @@ function SectionCard({ title, children }: { title: string; children: React.React
 
 // ─── Add Bank Modal ──────────────────────────────────────────────────────────
 
+const MODAL =
+  'sheet m-auto max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-black/40';
+
 function AddBankModal({ onClose }: { onClose: () => void }) {
+  const { dialogRef, titleId } = useModalDialog();
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white shadow-2xl">
-        <div className="flex items-center justify-between border-b border-gray-100 px-6 py-4">
-          <h3 className="text-base font-bold text-[#1a1a1a]">Añadir banco</h3>
-          <button type="button" onClick={onClose} className="text-gray-400 hover:text-gray-600">
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
+      onClose={onClose}
+      className={MODAL}
+    >
+      <div>
+        <div className="sheet-head flex items-center justify-between border-b border-gray-100 px-6 py-4">
+          <h3 id={titleId} className="text-base font-bold text-[#1a1a1a]">Añadir banco</h3>
+          <CloseButton aria-label="Cerrar" className="text-gray-400 hover:text-gray-600">
             <X size={18} />
-          </button>
+          </CloseButton>
         </div>
 
-        <div className="px-6 py-4">
-          <BankPicker variant="list" returnTo="/settings" />
+        <div className="sheet-body px-6 py-4">
+          <DialogFields>
+            <BankPicker variant="list" returnTo="/settings" />
+          </DialogFields>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -81,6 +95,7 @@ function DisconnectModal({
   onCancel,
   isPending,
   isExporting,
+  error,
 }: {
   connection: BankConnection;
   onConfirm: () => void;
@@ -88,14 +103,27 @@ function DisconnectModal({
   onCancel: () => void;
   isPending: boolean;
   isExporting: boolean;
+  error: string | null;
 }) {
+  const { problem } = useAmountText();
+  const { dialogRef, titleId } = useModalDialog();
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4">
-      <div className="max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
-        <h3 className="text-base font-bold text-[#1a1a1a]">
+    <ModalDialog
+      dialogRef={dialogRef}
+      titleId={titleId}
+      onClose={onCancel}
+      busy={
+        (isPending && `Desvinculando ${connection.bank_name}…`) ||
+        (isExporting && 'Descargando el historial…')
+      }
+      className={MODAL}
+    >
+      <div className="p-6">
+        <h3 id={titleId} className="sheet-head text-base font-bold text-[#1a1a1a]">
           Desvincular {connection.bank_name}
         </h3>
-        <p className="mt-1.5 text-xs text-gray-500">
+        <div className="sheet-body">
+          <p className="mt-1.5 text-xs text-gray-500">
           Esta acción separa tres efectos para que sepas exactamente qué cambia:
         </p>
 
@@ -122,32 +150,35 @@ function DisconnectModal({
         <button
           type="button"
           onClick={onDownloadCsv}
-          disabled={isExporting}
+          disabled={isExporting || isPending}
           className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-gray-200 py-2 text-xs font-semibold text-[#0060ad] hover:bg-gray-50 disabled:opacity-60 transition-colors"
         >
           {isExporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           Descargar copia privada del historial (CSV)
         </button>
 
-        <div className="mt-4 flex gap-3">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors"
-          >
+          {error && (
+            <p role="alert" className="mt-3 text-xs font-medium text-red-600">
+              {problem(error)}
+            </p>
+          )}
+        </div>
+
+        <div className="sheet-actions mt-4 flex gap-3">
+          <CloseButton className="flex-1 rounded-xl border border-gray-200 py-2.5 text-sm font-medium text-gray-600 hover:bg-gray-50 transition-colors">
             Cancelar
-          </button>
+          </CloseButton>
           <button
             type="button"
             onClick={onConfirm}
-            disabled={isPending}
+            disabled={isPending || isExporting}
             className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-60 transition-colors"
           >
-            {isPending ? <Loader2 size={15} className="mx-auto animate-spin" /> : 'Desvincular'}
+            {isPending ? 'Desvinculando…' : 'Desvincular'}
           </button>
         </div>
       </div>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -173,6 +204,15 @@ export default function SettingsPage() {
   // Profile
   const { data: profile, isLoading: profileLoading } = useProfile();
   const updateProfile = useUpdateProfile();
+  // Mutations, so that how they end is also told to who has left this page (LostResult).
+  const passwordChange = useMutation({
+    mutationFn: ({ current, next }: { current: string; next: string }) =>
+      changePassword(current, next),
+    gcTime: 0, // Not to keep a password in memory.
+  });
+  const sessionEnd = useMutation({ mutationFn: authApi.revokeSession });
+  const allSessionsEnd = useMutation({ mutationFn: authApi.revokeAllSessions });
+  const { coverField } = useAmountText();
 
   const [draftFullName, setDraftFullName] = useState<string | null>(null);
   const [draftCurrency, setDraftCurrency] = useState<'EUR' | 'USD' | 'GBP' | null>(null);
@@ -211,14 +251,14 @@ export default function SettingsPage() {
   const [disconnectTarget, setDisconnectTarget] = useState<BankConnection | null>(null);
   const [exportingId, setExportingId] = useState<string | null>(null);
   const [lastDisconnectNotice, setLastDisconnectNotice] = useState<string | null>(null);
-  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+  const [toast, setToast] = useState<Pick<ToastProps, 'message' | 'type' | 'reason'> | null>(null);
   const [saving, setSaving] = useState(false);
 
   const newPwSize = measurePassword(newPassword);
   const newPwProblem = passwordProblem(newPassword);
 
-  function showToast(message: string, type: 'success' | 'error') {
-    setToast({ message, type });
+  function showToast(message: string, type: 'success' | 'error', reason?: string) {
+    setToast({ message, type, reason });
     setTimeout(() => setToast(null), 4000);
   }
 
@@ -239,7 +279,7 @@ export default function SettingsPage() {
 
   function handleRenew(connection: BankConnection) {
     renewConsent.mutate(connection, {
-      onError: (err) => showToast(`No se pudo abrir la página del banco. ${err.message}`, 'error'),
+      onError: (err) => showToast('No se pudo abrir la página del banco.', 'error', err.message),
     });
   }
 
@@ -269,8 +309,11 @@ export default function SettingsPage() {
 
   async function handleDisconnect() {
     if (!disconnectTarget) return;
+    const { id } = disconnectTarget;
     try {
-      const result = await disconnectBank.mutateAsync(disconnectTarget.id);
+      const result = await disconnectBank.mutateAsync(id);
+      // Only its own window: by now there may be another one.
+      setDisconnectTarget((current) => (current?.id === id ? null : current));
       setLastDisconnectNotice(result.bank_consent_notice);
       const suffix =
         result.external_closure_status === 'pending'
@@ -279,10 +322,8 @@ export default function SettingsPage() {
             ? ' (sesión cerrada en proveedor)'
             : '';
       showToast(`Banco desvinculado localmente${suffix}`, 'success');
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Error al desvincular el banco', 'error');
-    } finally {
-      setDisconnectTarget(null);
+    } catch {
+      // The window stays, and says it: a notice of the page would be under it.
     }
   }
 
@@ -291,7 +332,7 @@ export default function SettingsPage() {
     if (!currentPassword || newPwProblem) return;
     setChangingPassword(true);
     try {
-      await changePassword(currentPassword, newPassword);
+      await passwordChange.mutateAsync({ current: currentPassword, next: newPassword });
       setCurrentPassword('');
       setNewPassword('');
       showToast('Contraseña actualizada. Las demás sesiones han sido cerradas.', 'success');
@@ -309,7 +350,7 @@ export default function SettingsPage() {
   async function handleRevokeSession(sessionId: string, isCurrent: boolean) {
     setRevokingId(sessionId);
     try {
-      await authApi.revokeSession(sessionId);
+      await sessionEnd.mutateAsync(sessionId);
       if (isCurrent) {
         leave();
         return;
@@ -326,7 +367,7 @@ export default function SettingsPage() {
   async function handleRevokeAllSessions() {
     setRevokingAll(true);
     try {
-      await authApi.revokeAllSessions();
+      await allSessionsEnd.mutateAsync();
       leave();
     } catch (err) {
       showToast(
@@ -339,8 +380,8 @@ export default function SettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-[#303333]">Configuración</h1>
+      <div className="movil:sr-only">
+        <h1 className="text-2xl font-extrabold tracking-tight text-[#303333]">Ajustes</h1>
         <p className="mt-1 text-sm text-[#5d605f]">
           Gestiona tu perfil, tus bancos conectados y tus sesiones activas.
         </p>
@@ -361,7 +402,7 @@ export default function SettingsPage() {
                   type="text"
                   value={fullName}
                   onChange={(e) => setDraftFullName(e.target.value)}
-                  className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all"
+                  className={`w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20 transition-all ${coverField(fullName)}`}
                   placeholder="Tu nombre"
                 />
               </div>
@@ -424,6 +465,11 @@ export default function SettingsPage() {
       ) : (
         <SectionCard title="Cuentas Conectadas">
           <div className="space-y-3">
+            <p className="text-xs leading-relaxed text-gray-500">
+              Al recargar Wallo pides a tus bancos los datos más recientes, si hace más de 15
+              minutos de los últimos. Al abrirlo se actualiza solo, hasta 4 veces al día.
+            </p>
+
             {lastDisconnectNotice && (
               <div className="flex items-start justify-between gap-3 rounded-xl bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
                 <p>{lastDisconnectNotice}</p>
@@ -459,7 +505,7 @@ export default function SettingsPage() {
             ) : (
               (connections ?? []).map((conn) => {
                 const expired = conn.status === 'expired';
-                const synced = !expired && isSynced(conn.last_synced_at);
+                const synced = !expired && !conn.sync_error && isSynced(conn.last_success_at);
                 const initial = conn.bank_name.charAt(0).toUpperCase();
                 return (
                   <div
@@ -495,7 +541,7 @@ export default function SettingsPage() {
                     </div>
 
                     {/* On mobile, a second line: the name needs the first one */}
-                    <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 pl-14 sm:w-auto sm:pl-0">
+                    <div className="flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-2 pl-14 max-[359px]:pl-0 sm:w-auto sm:pl-0">
                       {/* Status badge */}
                       <span
                         className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -510,7 +556,7 @@ export default function SettingsPage() {
                           ? 'Permiso caducado'
                           : synced
                             ? 'Sincronizado'
-                            : `Última vez: ${relativeTime(conn.last_synced_at)}`}
+                            : `Última vez: ${relativeTime(conn.last_success_at)}`}
                       </span>
 
                       <div className="flex shrink-0 gap-3">
@@ -532,7 +578,10 @@ export default function SettingsPage() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => setDisconnectTarget(conn)}
+                          onClick={() => {
+                            disconnectBank.reset();
+                            setDisconnectTarget(conn);
+                          }}
                           className="text-xs font-semibold text-red-600 hover:underline"
                         >
                           Desvincular
@@ -570,7 +619,7 @@ export default function SettingsPage() {
               <ShieldCheck size={14} className="text-[#0060ad]" />
               <span>Cambiar contraseña</span>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <fieldset disabled={changingPassword} className="grid min-w-0 gap-3 sm:grid-cols-2">
               <input
                 type="password"
                 autoComplete="current-password"
@@ -587,7 +636,7 @@ export default function SettingsPage() {
                 onChange={(e) => setNewPassword(e.target.value)}
                 className="w-full rounded-xl bg-[#F5F5F5] px-4 py-2.5 text-sm text-[#1a1a1a] outline-none focus:ring-2 focus:ring-[#0060ad]/20"
               />
-            </div>
+            </fieldset>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500">
               <span>
                 {newPwSize.chars}/{MIN_PASSWORD_CHARS} caracteres · {newPwSize.bytes}/
@@ -696,6 +745,11 @@ export default function SettingsPage() {
           onCancel={() => setDisconnectTarget(null)}
           isPending={disconnectBank.isPending}
           isExporting={exportingId === disconnectTarget.id}
+          error={
+            disconnectBank.isError
+              ? disconnectBank.error.message || 'No se pudo desvincular el banco.'
+              : null
+          }
         />
       )}
 
@@ -703,7 +757,7 @@ export default function SettingsPage() {
 
       {/* ── Toast ───────────────────────────────────────────────────────────── */}
       {toast && (
-        <Toast message={toast.message} type={toast.type} onClose={() => setToast(null)} />
+        <Toast {...toast} onClose={() => setToast(null)} />
       )}
     </div>
   );
