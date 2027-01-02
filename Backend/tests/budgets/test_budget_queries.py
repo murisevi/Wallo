@@ -198,8 +198,8 @@ async def test_comparison_uses_same_budgeted_expenses_and_days(
         summary = await get_monthly_summary(db, user_id, today.month, today.year)
     assert len(log.statements) == 4
     assert expected in summary.comparison_message
-    # Individual budgets still track the full month, including planned investments.
-    assert summary.total_spent == abs(Decimal(current)) + Decimal("150")
+    # Investments never count as spending, even with an old budget on that category.
+    assert summary.total_spent == abs(Decimal(current)) + Decimal("50")
 
 
 @pytest.mark.parametrize(

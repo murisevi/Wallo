@@ -1,6 +1,25 @@
 /** The filters of the movements, which live in the address of their page. */
 import { formatDate, parseLocalDate } from '@/lib/format';
 
+export type CountsAs = 'expense' | 'income' | 'unassigned_refund';
+
+const COUNTS_AS_SET: ReadonlySet<string> = new Set<CountsAs>([
+  'expense',
+  'income',
+  'unassigned_refund',
+]);
+
+export function isCountsAs(value: string | null | undefined): value is CountsAs {
+  return typeof value === 'string' && COUNTS_AS_SET.has(value);
+}
+
+/** Human-readable label for the `counts_as` filter, shown in desktop and phone views. */
+export function countsAsLabel(countsAs: CountsAs): string {
+  if (countsAs === 'expense') return 'Solo gastos y devoluciones';
+  if (countsAs === 'income') return 'Solo ingresos';
+  return 'Devoluciones sin asignar';
+}
+
 export interface TransactionFilters {
   page?: number;
   pageSize?: number;
@@ -9,6 +28,7 @@ export interface TransactionFilters {
   dateFrom?: string;
   dateTo?: string;
   categoryId?: string; // UUID, "uncategorized" or "transfers"
+  countsAs?: CountsAs;
   /** Only the movements of the same shop as this one. Its name never goes in the address. */
   merchantOf?: string;
 }
@@ -36,6 +56,7 @@ export function filterParams(filters: TransactionFilters): URLSearchParams {
     const value = filters[field];
     if (value) params.set(name, value);
   }
+  if (filters.countsAs) params.set('counts_as', filters.countsAs);
   return params;
 }
 
@@ -50,6 +71,8 @@ export function readTransactionFilters(
     const value = params.get(name);
     if (value) filters[field] = value;
   }
+  const countsAs = params.get('counts_as');
+  if (isCountsAs(countsAs)) filters.countsAs = countsAs;
   return filters;
 }
 

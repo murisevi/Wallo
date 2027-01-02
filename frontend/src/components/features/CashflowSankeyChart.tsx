@@ -2,6 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAmountText } from '@/hooks/useHiddenAmounts';
+import {
+  buildCashflowGraph,
+  CENTER_ID,
+  DEFAULT_EXPENSE_COLOR,
+} from '@/lib/cashflow';
 import type { CashflowResponse } from '@/types/reports';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -47,6 +52,7 @@ interface SankeyBuilder {
   nodeId: (fn: (d: LayoutNode) => string) => SankeyBuilder;
   nodeWidth: (w: number) => SankeyBuilder;
   nodePadding: (p: number) => SankeyBuilder;
+  nodeSort: (fn: null) => SankeyBuilder;
   extent: (e: [[number, number], [number, number]]) => SankeyBuilder;
   (graph: { nodes: LayoutNode[]; links: RawLink[] }): LayoutGraph;
 }
@@ -64,142 +70,13 @@ interface TooltipState {
   target: TooltipTarget;
 }
 
-// ─── Colors ───────────────────────────────────────────────────────────────────
-
-const INCOME_PALETTE = [
-  '#2471A3',
-  '#1A5276',
-  '#5DADE2',
-  '#117A65',
-  '#148F77',
-  '#1E8449',
-  '#85C1E9',
-  '#2E86C1',
-  '#0E6655',
-  '#A9CCE3',
-];
-
-const CENTER_COLOR = '#5D6D7E';
-const DEFAULT_EXPENSE_COLOR = '#95A5A6';
-
-// ─── Data transformation — build 3-column layout ──────────────────────────────
-
-const MAX_INCOME = 8;
-const MIN_INCOME_PCT = 0.025;
-const MIN_EXPENSE_PCT = 0.015;
-const CENTER_ID = 'center_flujo';
-
-interface TransformedGraph {
-  // `amount` is the real money. The links carry the drawn width, which may differ.
-  nodes: {
-    id: string;
-    label: string;
-    amount: number;
-    column: 'left' | 'center' | 'right';
-    color: string;
-  }[];
-  links: { source: string; target: string; value: number }[];
-}
-
-interface FlowItem {
-  id: string;
-  label: string;
-  value: number;
-  color?: string;
-}
-
-const sum = (items: { value: number }[]) => items.reduce((total, item) => total + item.value, 0);
-
-/** Keep the items that `isMain` accepts and merge the rest into one. */
-function mergeSmall(
-  items: FlowItem[],
-  isMain: (item: FlowItem, index: number) => boolean,
-  rest: Omit<FlowItem, 'value'>,
-): FlowItem[] {
-  const main = items.filter(isMain);
-  const restValue = sum(items) - sum(main);
-  return restValue > 0.01 ? [...main, { ...rest, value: restValue }] : main;
-}
-
-function buildGraph(data: CashflowResponse): TransformedGraph | null {
-  // There is a flow only if money came in and went out.
-  if (!data.income.length || !data.expenses.length) return null;
-
-  // Both lists arrive with the largest item first.
-  const income = data.income.map(({ label, amount }) => ({
-    id: `income_${label}`,
-    label,
-    value: parseFloat(amount),
-  }));
-  // By its id: a category of the user can be called like one of the system.
-  const spent = data.expenses.map(({ category_id, label, amount, color }) => ({
-    id: `cat_${category_id ?? 'uncategorized'}`,
-    label,
-    value: parseFloat(amount),
-    color,
-  }));
-  const totalIncome = sum(income);
-  const totalSpent = sum(spent);
-
-  const mainIncome = mergeSmall(
-    income,
-    (item, index) => index < MAX_INCOME && item.value / totalIncome >= MIN_INCOME_PCT,
-    { id: 'small_income', label: 'Resto de ingresos' },
-  );
-  const mainExpense = mergeSmall(
-    spent,
-    (item) => item.value / totalSpent >= MIN_EXPENSE_PCT,
-    // Not "Otros gastos", which is one of the categories.
-    { id: 'small_expenses', label: 'Resto de categorías' },
-  );
-
-  const centerLabel = `Flujo de caja`;
-
-  const nodes: TransformedGraph['nodes'] = [
-    ...mainIncome.map((s, i) => ({
-      id: s.id,
-      label: s.label,
-      amount: s.value,
-      column: 'left' as const,
-      color: INCOME_PALETTE[i % INCOME_PALETTE.length],
-    })),
-    {
-      id: CENTER_ID,
-      label: centerLabel,
-      amount: totalIncome,
-      column: 'center' as const,
-      color: CENTER_COLOR,
-    },
-    ...mainExpense.map((e) => ({
-      id: e.id,
-      label: e.label,
-      amount: e.value,
-      column: 'right' as const,
-      color: e.color ?? DEFAULT_EXPENSE_COLOR,
-    })),
-  ];
-
-  // The ribbons show how the income is shared out among the categories, so the expenses
-  // are scaled to fill the center node.
-  const links: TransformedGraph['links'] = [
-    ...mainIncome.map((s) => ({ source: s.id, target: CENTER_ID, value: s.value })),
-    ...mainExpense.map((e) => ({
-      source: CENTER_ID,
-      target: e.id,
-      value: (totalIncome * e.value) / totalSpent,
-    })),
-  ];
-
-  return { nodes, links };
-}
-
 // ─── SVG ribbon path ──────────────────────────────────────────────────────────
 
 function ribbonPath(link: LayoutLink): string {
   const sx = link.source.x1;
   const tx = link.target.x0;
   const mx = (sx + tx) / 2;
-  const hy = link.width / 2;
+  const hy = Math.max(link.width, 1.5) / 2;
   const sy = link.y0;
   const ty = link.y1;
 
@@ -220,7 +97,7 @@ interface Props {
 
 const LABEL_GAP = 10;
 const NODE_WIDTH = 20;
-const NODE_PADDING = 18;
+const NODE_PADDING = 24;
 const H_MARGIN = 168; // horizontal margin reserved for labels on each side
 const TOP_MARGIN = 36; // room for the center label, above its node
 // Below this width there is no room for margins: the labels go over the ribbons.
@@ -237,7 +114,7 @@ export default function CashflowSankeyChart({ data }: Props) {
   const [hoveredLinkIdx, setHoveredLinkIdx] = useState<number | null>(null);
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
 
-  const graph = useMemo(() => buildGraph(data), [data]);
+  const graph = useMemo(() => buildCashflowGraph(data), [data]);
 
   const leftCount = graph?.nodes.filter((n) => n.column === 'left').length ?? 0;
   const rightCount = graph?.nodes.filter((n) => n.column === 'right').length ?? 0;
@@ -245,7 +122,7 @@ export default function CashflowSankeyChart({ data }: Props) {
   const labelGap = compact ? COMPACT_LABEL_GAP : LABEL_GAP;
   // About 6 px per character, between an outer node and the center one.
   const maxLabel = compact ? Math.min(22, Math.floor(svgWidth / 12) - 4) : 22;
-  const HEIGHT = Math.max(500, Math.max(leftCount, rightCount) * 58 + 100);
+  const HEIGHT = Math.max(460, Math.max(leftCount, rightCount) * 62 + 100);
 
   // Track container width
   useEffect(() => {
@@ -302,6 +179,7 @@ export default function CashflowSankeyChart({ data }: Props) {
         .nodeId((d: LayoutNode) => d.id)
         .nodeWidth(compact ? COMPACT_NODE_WIDTH : NODE_WIDTH)
         .nodePadding(NODE_PADDING)
+        .nodeSort(null)
         .extent([
           [margin, TOP_MARGIN],
           [svgWidth - margin, HEIGHT - 20],
@@ -469,7 +347,9 @@ export default function CashflowSankeyChart({ data }: Props) {
                   fontWeight={400}
                   fill="#6b7280"
                 >
-                  {amount(node.amount, 'EUR', { decimals: 0 })}
+                  {amount(node.amount, 'EUR', {
+                    decimals: node.amount > 0 && node.amount < 1 ? 2 : 0,
+                  })}
                 </text>
               </g>
             );
@@ -481,11 +361,20 @@ export default function CashflowSankeyChart({ data }: Props) {
       {tooltip && (
         <div
           className="pointer-events-none fixed z-50 max-w-xs rounded-lg bg-gray-900 px-3 py-1.5 text-xs text-white shadow-lg"
-          style={{ left: tooltip.x + 14, top: tooltip.y - 34 }}
+          style={{
+            left: Math.max(
+              8,
+              Math.min(
+                tooltip.x + 14,
+                (typeof window !== 'undefined' ? window.innerWidth : 1000) - 240,
+              ),
+            ),
+            top: tooltip.y - 34,
+          }}
         >
           {tooltip.target.kind === 'node'
-            ? `${sentence(tooltip.target.label)}: ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`
-            : `${sentence(tooltip.target.sourceLabel)} → ${sentence(tooltip.target.targetLabel)}  ${amount(tooltip.target.amount, 'EUR', { decimals: 0 })}`}
+            ? `${sentence(tooltip.target.label)}: ${amount(tooltip.target.amount, 'EUR')}`
+            : `${sentence(tooltip.target.sourceLabel)} → ${sentence(tooltip.target.targetLabel)}  ${amount(tooltip.target.amount, 'EUR')}`}
         </div>
       )}
     </div>

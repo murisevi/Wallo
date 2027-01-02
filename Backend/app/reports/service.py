@@ -34,17 +34,13 @@ from app.refunds.matching import is_bonus
 from app.reports.schemas import (
     BalanceEvolutionPoint,
     BalanceEvolutionResponse,
-    CashflowExpense,
-    CashflowItem,
+    CashflowCategory,
     CashflowResponse,
     CategorySpending,
     IncomeByCategoryResponse,
     IncomeVsExpensesResponse,
     PeriodEnum,
     ReportsOverviewResponse,
-    SankeyLink,
-    SankeyNode,
-    SankeyResponse,
     SpendingByCategoryResponse,
     TimeDataPoint,
     TransfersLeftOut,
@@ -181,6 +177,13 @@ def _ordered_buckets(
     return result
 
 
+def _started_buckets(
+    buckets: list[tuple[str, date]], today: date
+) -> list[tuple[str, date]]:
+    """Return only buckets whose first day is on or before ``today``."""
+    return [(label, first) for label, first in buckets if first <= today]
+
+
 def _between(start: date, end: date) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
     return Transaction.date >= start, Transaction.date <= end
 
@@ -218,12 +221,14 @@ class _BucketTotal:
     category: Category | None
     is_unassigned: bool  # Refunds of an unknown charge
     account_id: uuid.UUID
+    currency: str
     income: Decimal | None  # In euros, like the expenses
     expenses: Decimal | None  # Without what was given back
     settled: Decimal | None  # Net amount up to today, in the currency of the account
     first_income: date | None
     first_expense: date | None
     pending: int  # Of the income and the expenses, those that may still change
+    unconverted: int  # Of the income and expenses, those with no exchange rate
 
 
 async def _load_totals(
@@ -234,11 +239,13 @@ async def _load_totals(
     end: date,
     *,
     until: date | None = None,
+    today: date | None = None,
 ) -> list[_BucketTotal]:
     """Aggregate the period by time bucket, category and account in a single query.
 
     ``until`` extends the window beyond the period, which the balance needs.
     """
+    cutoff_today = today or date.today()
     counted = classify(user_id, *_between(start, max(end, until or end)))
     day, euros = counted.c.date, counted.c.euros
     # Each bucket ends where the next one starts.
@@ -250,13 +257,14 @@ async def _load_totals(
     ).label("bucket")
     is_income = counted.c.kind == "income"
     is_expense = counted.c.kind.in_(("expense", "refund"))
-    has_happened = and_(day <= date.today(), counted.c.kind != "cancelled")
+    has_happened = and_(day <= cutoff_today, counted.c.kind != "cancelled")
     # In the order of _BucketTotal
     columns: list[Any] = [
         bucket,
         Category,
         counted.c.is_unassigned,
         counted.c.account_id,
+        counted.c.currency,
         func.sum(case((is_income, euros))),
         func.sum(case((is_expense, -euros))),
         # The balance needs all of them, also the transfers.
@@ -264,12 +272,19 @@ async def _load_totals(
         func.min(case((is_income, day))),
         func.min(case((is_expense, day))),
         func.count(case((and_(counted.c.is_pending, is_income | is_expense), euros))),
+        func.count(case((and_(euros.is_(None), is_income | is_expense), 1))),
     ]
     stmt = (
         select(*columns)
         .select_from(counted)
         .outerjoin(Category, Category.id == counted.c.category_id)
-        .group_by("bucket", Category.id, counted.c.is_unassigned, counted.c.account_id)
+        .group_by(
+            "bucket",
+            Category.id,
+            counted.c.is_unassigned,
+            counted.c.account_id,
+            counted.c.currency,
+        )
     )
     return [_BucketTotal(*row) for row in (await db.execute(stmt)).all()]
 
@@ -433,6 +448,8 @@ async def _load_balance_evolution(
     buckets: list[tuple[str, date]],
     start: date,
     end: date,
+    *,
+    today: date | None = None,
 ) -> tuple[BalanceEvolutionResponse, list[str]]:
     """Rebuild the balance of each bucket backwards from the current one.
 
@@ -464,9 +481,13 @@ async def _load_balance_evolution(
     savings = await load_savings(db, user_id)
     currencies = {*currency_of.values(), *(product.currency for product in savings)}
 
-    today = date.today()
+    today = today or date.today()
     # Each bucket ends the day before the next one starts.
-    limits = [*(first for _, first in buckets[1:]), end + timedelta(days=1)]
+    limits = (
+        [*(first for _, first in buckets[1:]), end + timedelta(days=1)]
+        if buckets
+        else []
+    )
     opening, *closings = (
         min(limit - timedelta(days=1), today) for limit in (start, *limits)
     )
@@ -492,7 +513,10 @@ async def _load_balance_evolution(
     unconverted = {
         currency
         for currency in currencies
-        if rates.convert(Decimal(0), currency, today) is None
+        if any(
+            rates.convert(Decimal(0), currency, day) is None
+            for day in (opening, *closings, today)
+        )
     }
     evolution = _build_balance_evolution(buckets, start_balance, balances, start, end)
     return evolution, sorted(unconverted)
@@ -543,19 +567,28 @@ async def get_overview(
     ref_date: date | None,
 ) -> ReportsOverviewResponse:
     """Every report of the period except the cashflow, from one aggregation."""
-    start, end = _get_date_range(period, ref_date)
+    today = date.today()
+    start, end = _get_date_range(period, ref_date or today)
     buckets = _ordered_buckets(start, end, period)
-    rows = await _load_totals(db, user_id, period, start, end, until=date.today())
-    balance, unconverted = await _load_balance_evolution(
-        db, user_id, rows, buckets, start, end
+    started = _started_buckets(buckets, today)
+    rows = await _load_totals(db, user_id, period, start, end, until=today, today=today)
+    balance, balance_unconverted = await _load_balance_evolution(
+        db, user_id, rows, started, start, end, today=today
     )
+    counts: dict[str, int] = defaultdict(int)
+    for row in rows:
+        if row.bucket < len(buckets) and row.unconverted:
+            counts[row.currency] += row.unconverted
+    unconverted_counts = dict(sorted(counts.items()))
+    unconverted_currencies = sorted({*balance_unconverted, *unconverted_counts})
     return ReportsOverviewResponse(
         spending=_build_spending(rows, len(buckets)),
         income=_build_income(rows, len(buckets), start, end),
-        income_vs_expenses=_build_income_vs_expenses(rows, buckets),
+        income_vs_expenses=_build_income_vs_expenses(rows, started),
         balance=balance,
         transfers=await _load_transfers_left_out(db, user_id, start, end),
-        unconverted_currencies=unconverted,
+        unconverted_currencies=unconverted_currencies,
+        unconverted_counts=unconverted_counts,
         pending_count=sum(row.pending for row in rows if row.bucket < len(buckets)),
     )
 
@@ -591,9 +624,11 @@ async def get_income_vs_expenses(
     ref_date: date | None,
 ) -> IncomeVsExpensesResponse:
     """Group transactions by time bucket and split income vs expenses."""
-    start, end = _get_date_range(period, ref_date)
-    rows = await _load_totals(db, user_id, period, start, end)
-    return _build_income_vs_expenses(rows, _ordered_buckets(start, end, period))
+    today = date.today()
+    start, end = _get_date_range(period, ref_date or today)
+    rows = await _load_totals(db, user_id, period, start, end, today=today)
+    started = _started_buckets(_ordered_buckets(start, end, period), today)
+    return _build_income_vs_expenses(rows, started)
 
 
 async def get_balance_evolution(
@@ -603,77 +638,56 @@ async def get_balance_evolution(
     ref_date: date | None,
 ) -> BalanceEvolutionResponse:
     """Reconstruct the balance at each time bucket from the current balance."""
-    start, end = _get_date_range(period, ref_date)
-    rows = await _load_totals(db, user_id, period, start, end, until=date.today())
-    buckets = _ordered_buckets(start, end, period)
-    balance, _ = await _load_balance_evolution(db, user_id, rows, buckets, start, end)
+    today = date.today()
+    start, end = _get_date_range(period, ref_date or today)
+    rows = await _load_totals(db, user_id, period, start, end, until=today, today=today)
+    started = _started_buckets(_ordered_buckets(start, end, period), today)
+    balance, _ = await _load_balance_evolution(
+        db, user_id, rows, started, start, end, today=today
+    )
     return balance
 
 
-async def _load_cashflow(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    period: PeriodEnum,
-    ref_date: date | None,
-) -> tuple[dict[str, Decimal], dict[Category | None, Decimal]]:
-    """Return (income by payer, expenses by category) for the period.
+def cashflow_sides(
+    flow: CashflowResponse,
+) -> tuple[list[tuple[str, Decimal]], list[tuple[str, Decimal]]]:
+    """Split a cashflow into its balanced (left, right) positive entries.
 
-    Both are empty when either side is, as there is no flow to draw.
+    Rule 5.2: positive items stay on their natural side and negative ones (along
+    with unassigned refunds) move to the opposite side, so both sides always add
+    up to the exact same total.
     """
-    start, end = _get_date_range(period, ref_date)
+    left: list[tuple[str, Decimal]] = []
+    right: list[tuple[str, Decimal]] = []
 
-    counted = classify(user_id, *_between(start, end))
-    # Unlike the other reports, with the money that goes to the broker and comes back.
-    is_investment = counted.c.kind == "investment"
+    for item in flow.income:
+        if item.amount > 0:
+            left.append((item.label, item.amount))
+        elif item.amount < 0:
+            right.append((item.label, -item.amount))
 
-    async def grouped(
-        group: Any, by: Any, amount: ColumnElement[Any], *kinds: ColumnElement[bool]
-    ) -> list[tuple[Any, Decimal | None, date]]:
-        stmt = (
-            select(group, func.sum(amount), func.min(counted.c.date))
-            .select_from(counted)
-            .join(Transaction, Transaction.id == counted.c.id)
-            .outerjoin(Category, Category.id == counted.c.category_id)
-            .where(or_(*kinds))
-        )
-        rows = await db.execute(stmt.group_by(by))
-        return [(name, total, first) for name, total, first in rows]
+    for item in flow.expenses:
+        if item.amount > 0:
+            right.append((item.label, item.amount))
+        elif item.amount < 0:
+            left.append((f"Devolución: {item.label}", -item.amount))
 
-    # Prefer the counterparty's name, fall back to the description.
-    payer = func.coalesce(
-        func.nullif(Transaction.creditor_name, ""),
-        func.nullif(Transaction.debtor_name, ""),
-        func.nullif(Transaction.description, ""),
-        "Ingreso",
-    ).label("label")
-    income_rows = await grouped(
-        payer,
-        "label",
-        counted.c.euros,
-        counted.c.kind == "income",
-        and_(is_investment, counted.c.amount > 0),
-    )
-    expense_rows = await grouped(
-        Category,
-        Category.id,
-        -counted.c.euros,
-        counted.c.kind == "expense",
-        and_(counted.c.kind == "refund", ~counted.c.is_unassigned),
-        and_(is_investment, counted.c.amount < 0),
-    )
-    income = _sum_by(
-        # Truncate long labels for readability
-        (name[:37] + "…" if len(name) > 40 else name, total, first)
-        for name, total, first in income_rows
-        if name is not None
-    )
-    # The diagram cannot draw what is not positive. The page says how much is missing.
-    expenses = {
-        category: total
-        for category, total in _sum_by(expense_rows).items()
-        if total > 0
-    }
-    return (income, expenses) if income and expenses else ({}, {})
+    if flow.unassigned_refunds > 0:
+        left.append((UNASSIGNED_LABEL, flow.unassigned_refunds))
+    elif flow.unassigned_refunds < 0:
+        right.append((UNASSIGNED_LABEL, -flow.unassigned_refunds))
+
+    if flow.invested > 0:
+        right.append(("Invertido", flow.invested))
+    elif flow.invested < 0:
+        left.append(("Retirada de inversión", -flow.invested))
+
+    if flow.left_in_accounts > 0:
+        right.append(("Queda en cuentas", flow.left_in_accounts))
+    elif flow.left_in_accounts < 0:
+        left.append(("De tus ahorros", -flow.left_in_accounts))
+
+    return left, right
 
 
 async def get_cashflow(
@@ -682,70 +696,114 @@ async def get_cashflow(
     period: PeriodEnum,
     ref_date: date | None,
 ) -> CashflowResponse:
-    """Totals for the cashflow diagram: who paid in and where it was spent."""
-    income, expenses = await _load_cashflow(db, user_id, period, ref_date)
+    """Totals for the cashflow diagram: income, expenses, investments and balance."""
+    start, end = _get_date_range(period, ref_date)
+
+    counted = classify(user_id, *_between(start, end))
+    euros = counted.c.euros
+    is_income = counted.c.kind == "income"
+    is_expense = and_(
+        counted.c.kind.in_(("expense", "refund")),
+        ~counted.c.is_unassigned,
+    )
+    is_unassigned = and_(counted.c.kind == "refund", counted.c.is_unassigned)
+    is_investment = counted.c.kind == "investment"
+
+    stmt = (
+        select(
+            Category,
+            func.sum(case((is_income, euros))),
+            func.sum(case((is_expense, -euros))),
+            func.sum(case((is_unassigned, euros))),
+            func.sum(case((is_investment, -euros))),
+            func.min(case((is_income, counted.c.date))),
+            func.min(case((is_expense, counted.c.date))),
+        )
+        .select_from(counted)
+        .outerjoin(Category, Category.id == counted.c.category_id)
+        .where(counted.c.kind.in_(("income", "expense", "refund", "investment")))
+        .group_by(Category.id)
+    )
+    rows = (await db.execute(stmt)).all()
+
+    income_totals = {
+        category: total
+        for category, total in _sum_by(
+            (category, inc, first_inc) for category, inc, _, _, _, first_inc, _ in rows
+        ).items()
+        if total != 0
+    }
+    expense_totals = {
+        category: total
+        for category, total in _sum_by(
+            (category, exp, first_exp) for category, _, exp, _, _, _, first_exp in rows
+        ).items()
+        if total != 0
+    }
+    unassigned = sum(
+        (amount for _, _, _, amount, _, _, _ in rows if amount is not None),
+        Decimal(0),
+    )
+    invested = sum(
+        (amount for _, _, _, _, amount, _, _ in rows if amount is not None),
+        Decimal(0),
+    )
+
+    total_income = sum(income_totals.values(), Decimal(0))
+    net_spending = sum(expense_totals.values(), Decimal(0)) - unassigned
+    left_in_accounts = total_income - net_spending - invested
 
     return CashflowResponse(
         income=[
-            CashflowItem(label=label, amount=amount)
-            for label, amount in sorted(
-                income.items(), key=lambda x: x[1], reverse=True
-            )
-        ],
-        expenses=[
-            CashflowExpense(
+            CashflowCategory(
+                category_id=category.id if category else None,
                 label=_label(category),
                 amount=amount,
-                category_id=category.id if category else None,
                 color=_color(category),
             )
             for category, amount in sorted(
-                expenses.items(), key=lambda x: x[1], reverse=True
+                income_totals.items(), key=lambda x: x[1], reverse=True
             )
         ],
+        expenses=[
+            CashflowCategory(
+                category_id=category.id if category else None,
+                label=_label(category),
+                amount=amount,
+                color=_color(category),
+            )
+            for category, amount in sorted(
+                expense_totals.items(), key=lambda x: x[1], reverse=True
+            )
+        ],
+        unassigned_refunds=unassigned,
+        invested=invested,
+        left_in_accounts=left_in_accounts,
     )
 
 
-async def get_cashflow_sankey(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    period: PeriodEnum,
-    ref_date: date | None,
-) -> SankeyResponse:
-    """Build a Sankey graph: income sources → expense categories.
+def _format_csv_amount(value: Decimal | None) -> str:
+    """Format a monetary Decimal with a decimal comma for Spanish Excel.
 
-    One link per source and category. ``get_cashflow`` carries the same
-    information without that product.
+    Never pass amounts through ``sanitize_csv_cell``: spreadsheets would treat
+    negative numbers as text.
     """
-    income, expenses = await _load_cashflow(db, user_id, period, ref_date)
-    if not income or not expenses:
-        return SankeyResponse(nodes=[], links=[])
+    return "" if value is None else str(value).replace(".", ",")
 
-    total_expenses = sum(expenses.values(), Decimal(0))
-    nodes = [SankeyNode(id=f"income_{name}", label=name) for name in income]
-    ids = {
-        category: f"cat_{category.id if category else 'uncategorized'}"
-        for category in expenses
-    }
-    nodes += [
-        SankeyNode(id=id_, label=_label(category)) for category, id_ in ids.items()
-    ]
 
-    # Link each income source to each expense category, proportionally.
-    links: list[SankeyLink] = []
-    for source, income_total in income.items():
-        for category, category_total in expenses.items():
-            value = income_total * (category_total / total_expenses)
-            if value > Decimal("0.01"):
-                links.append(
-                    SankeyLink(
-                        source=f"income_{source}",
-                        target=ids[category],
-                        value=value.quantize(Decimal("0.01")),
-                    )
-                )
-
-    return SankeyResponse(nodes=nodes, links=links)
+def csv_filename(period: PeriodEnum, ref_date: date | None) -> str:
+    """Return a CSV download filename reflecting the actual exported period."""
+    start, end = _get_date_range(period, ref_date)
+    if period == PeriodEnum.year:
+        suffix = f"{start.year}"
+    elif period == PeriodEnum.quarter:
+        quarter = (start.month - 1) // 3 + 1
+        suffix = f"{start.year}-T{quarter}"
+    elif period == PeriodEnum.month:
+        suffix = f"{start.year}-{start.month:02d}"
+    else:  # week
+        suffix = f"{start.isoformat()}_{end.isoformat()}"
+    return f"wallo_movimientos_{suffix}.csv"
 
 
 async def export_transactions_csv(
@@ -785,7 +843,9 @@ async def export_transactions_csv(
     rows = (await db.execute(stmt)).all()
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    # UTF-8 BOM so Excel in Spanish opens accents without mojibake.
+    output.write("\ufeff")
+    writer = csv.writer(output, delimiter=";")
 
     writer.writerow(
         [
@@ -828,9 +888,9 @@ async def export_transactions_csv(
                     UNASSIGNED_LABEL if is_unassigned else _label(category)
                 ),
                 sanitize_csv_cell(iban or "—"),
-                str(amount),
+                _format_csv_amount(amount),
                 sanitize_csv_cell(currency),
-                "" if eur is None else str(eur),
+                _format_csv_amount(eur),
                 counted_as,
             ]
         )

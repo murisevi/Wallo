@@ -68,6 +68,7 @@ export const queries = {
           date_from: filters.dateFrom || null,
           date_to: filters.dateTo || null,
           category_id: filters.categoryId || null,
+          counts_as: filters.countsAs || null,
           merchant_of: filters.merchantOf || null,
         }
       : null;

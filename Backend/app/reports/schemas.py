@@ -6,7 +6,7 @@ import uuid
 from decimal import Decimal
 from enum import Enum
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class PeriodEnum(str, Enum):
@@ -43,22 +43,6 @@ class TimeDataPoint(BaseModel):
 
 class IncomeVsExpensesResponse(BaseModel):
     data_points: list[TimeDataPoint]
-
-
-class SankeyNode(BaseModel):
-    id: str
-    label: str
-
-
-class SankeyLink(BaseModel):
-    source: str
-    target: str
-    value: Decimal
-
-
-class SankeyResponse(BaseModel):
-    nodes: list[SankeyNode]
-    links: list[SankeyLink]
 
 
 class BalanceEvolutionPoint(BaseModel):
@@ -100,23 +84,32 @@ class ReportsOverviewResponse(BaseModel):
     transfers: TransfersLeftOut
     # Without an exchange rate, so their amounts are missing from the reports.
     unconverted_currencies: list[str]
+    # How many movements in the period were left out per currency without a rate.
+    unconverted_counts: dict[str, int] = Field(default_factory=dict)
     # Among what was spent and earned, how many the bank has not confirmed yet.
     pending_count: int
 
 
-class CashflowItem(BaseModel):
-    label: str
-    amount: Decimal
-
-
-class CashflowExpense(CashflowItem):
+class CashflowCategory(BaseModel):
     # None for the movements without a category. Two can have the same name.
     category_id: uuid.UUID | None
+    label: str
+    amount: Decimal
     color: str
 
 
 class CashflowResponse(BaseModel):
-    """Income by payer and expenses by category, each with the largest first."""
+    """Income and expenses by category, plus investments and cash left in accounts.
 
-    income: list[CashflowItem]
-    expenses: list[CashflowExpense]
+    All amounts are in euros. ``expenses`` keeps negative categories when refunds
+    exceed spending; ``unassigned_refunds`` is money given back of an unknown
+    charge (>= 0). ``invested`` is outflows minus inflows of investment categories.
+    ``left_in_accounts`` = total_income - net_spending - invested (negative means
+    drawing from savings).
+    """
+
+    income: list[CashflowCategory]
+    expenses: list[CashflowCategory]
+    unassigned_refunds: Decimal = Decimal("0")
+    invested: Decimal = Decimal("0")
+    left_in_accounts: Decimal = Decimal("0")

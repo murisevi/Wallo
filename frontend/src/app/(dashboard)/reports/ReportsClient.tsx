@@ -2,8 +2,6 @@
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Undo2 } from 'lucide-react';
-import { Amount } from '@/components/features/amounts';
 import PeriodSelector from '@/components/features/PeriodSelector';
 import DateNavigator from '@/components/features/DateNavigator';
 import ExportCSVButton from '@/components/features/ExportCSVButton';
@@ -23,8 +21,7 @@ import { useAccounts } from '@/hooks/useAccounts';
 import { useNearViewport } from '@/hooks/useNearViewport';
 import { useCashflow, useReportsOverview } from '@/hooks/useReports';
 import { UNCATEGORIZED } from '@/lib/categories';
-import { DEFAULT_VIEW_PERIOD, reportParams } from '@/lib/report-period';
-import { refundsNotDrawn } from '@/lib/refunds';
+import { DEFAULT_VIEW_PERIOD, movePeriod, reportParams } from '@/lib/report-period';
 import { transactionsHref } from '@/lib/transaction-filters';
 import { TRANSFERS_FILTER } from '@/lib/transfers';
 import type { ViewPeriod } from '@/types/reports';
@@ -163,13 +160,7 @@ export default function ReportsClient() {
 
   // ── Navigation handlers ───────────────────────────────────────────────────
   function navigate(direction: -1 | 1) {
-    setRefDate((prev) => {
-      const d = new Date(prev);
-      if (viewPeriod === 'month') d.setMonth(d.getMonth() + direction);
-      else if (viewPeriod === 'quarter') d.setMonth(d.getMonth() + direction * 3);
-      else d.setFullYear(d.getFullYear() + direction);
-      return d;
-    });
+    setRefDate((prev) => movePeriod(viewPeriod, prev, direction));
     setWeekFilter(null);
   }
 
@@ -211,7 +202,37 @@ export default function ReportsClient() {
       charted.weekFilter,
     );
     router.push(
-      transactionsHref({ categoryId: categoryId ?? UNCATEGORIZED, dateFrom, dateTo }),
+      transactionsHref({
+        categoryId: categoryId ?? UNCATEGORIZED,
+        dateFrom,
+        dateTo,
+        countsAs: 'expense',
+      }),
+    );
+  }, [charted, router]);
+
+  const handleUnassignedRefundsClick = useCallback(() => {
+    const { dateFrom, dateTo } = getDateRange(
+      charted.viewPeriod,
+      charted.refDate,
+      charted.weekFilter,
+    );
+    router.push(transactionsHref({ dateFrom, dateTo, countsAs: 'unassigned_refund' }));
+  }, [charted, router]);
+
+  const handleIncomeCategoryClick = useCallback((categoryId: string | null) => {
+    const { dateFrom, dateTo } = getDateRange(
+      charted.viewPeriod,
+      charted.refDate,
+      charted.weekFilter,
+    );
+    router.push(
+      transactionsHref({
+        categoryId: categoryId ?? UNCATEGORIZED,
+        dateFrom,
+        dateTo,
+        countsAs: 'income',
+      }),
     );
   }, [charted, router]);
 
@@ -221,10 +242,6 @@ export default function ReportsClient() {
   const incomeTitle = incomeSubtitle(...period);
   const lineTitle = lineSubtitle(...period);
   const pLabel = periodLabel(...period);
-
-  const { income, expenses } = cashflowQuery.data ?? { income: [], expenses: [] };
-  const hasCashflow = income.length > 0 && expenses.length > 0;
-  const refundsLeft = reports ? refundsNotDrawn(reports.spending) : 0;
 
   return (
     <div className="space-y-6">
@@ -260,13 +277,16 @@ export default function ReportsClient() {
         </div>
       </div>
 
-      <UnconvertedNotice currencies={reports?.unconverted_currencies ?? []} />
+      <UnconvertedNotice
+        currencies={reports?.unconverted_currencies ?? []}
+        counts={reports?.unconverted_counts}
+      />
 
-      {/* ── Evolución del Patrimonio: full width ─────────────────────── */}
+      {/* ── Liquidez: full width ────────────────────────────────────── */}
       <div className="rounded-xl bg-white p-6 shadow-sm">
         <div className="mb-4 flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">Evolución del Patrimonio</h2>
+            <h2 className="text-lg font-semibold text-gray-900">Liquidez</h2>
             <p className="text-sm text-gray-500">Balance reconstruido — {pLabel}</p>
           </div>
         </div>
@@ -317,6 +337,7 @@ export default function ReportsClient() {
                 unassignedRefunds={reports.spending.unassigned_refunds}
                 periodLabel={donutTitle}
                 onCategoryClick={handleCategoryClick}
+                onUnassignedClick={handleUnassignedRefundsClick}
               />
             </UpdatingArea>
           ) : (
@@ -344,6 +365,7 @@ export default function ReportsClient() {
                 totalIncome={reports.income.total_income}
                 categories={reports.income.categories}
                 periodLabel={incomeTitle}
+                onCategoryClick={handleIncomeCategoryClick}
               />
             </UpdatingArea>
           ) : (
@@ -398,15 +420,6 @@ export default function ReportsClient() {
         ) : cashflowQuery.data ? (
           <UpdatingArea updating={cashflowQuery.isPlaceholderData}>
             <LazyCashflowSankeyChart data={cashflowQuery.data} />
-            {hasCashflow && refundsLeft > 0 && (
-              <p className="mt-4 flex items-start gap-2 px-1 text-sm text-gray-500">
-                <Undo2 size={14} className="mt-[3px] shrink-0" />
-                <span>
-                  El diagrama no incluye <Amount value={refundsLeft} currency="EUR" /> en
-                  devoluciones y bonificaciones: superan lo gastado en su categoría o no se sabe de qué gasto son.
-                </span>
-              </p>
-            )}
           </UpdatingArea>
         ) : null}
       </div>

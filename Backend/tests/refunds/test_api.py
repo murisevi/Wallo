@@ -298,7 +298,9 @@ async def test_bonus_is_labelled_as_bonus_in_api_and_csv(
     )
     by_concept = {
         row["Concepto"]: row["Cuenta como"]
-        for row in csv.DictReader(io.StringIO(csv_buf.getvalue()))
+        for row in csv.DictReader(
+            io.StringIO(csv_buf.getvalue().lstrip("\ufeff")), delimiter=";"
+        )
     }
     assert by_concept["Bonificación renting Santander"] == "Bonificación"
     assert by_concept["Cuota renting coche"] == "Gasto"
@@ -339,7 +341,10 @@ async def test_unassigned_bonus_is_marked_as_bonus_in_api_and_csv(
         db, books.account.user_id, PeriodEnum.month, date(2025, 11, 1)
     )
     rows_by_concept = {
-        row["Concepto"]: row for row in csv.DictReader(io.StringIO(csv_buf.getvalue()))
+        row["Concepto"]: row
+        for row in csv.DictReader(
+            io.StringIO(csv_buf.getvalue().lstrip("\ufeff")), delimiter=";"
+        )
     }
     row = rows_by_concept["Bonificación campaña sin cobro"]
     assert row["Cuenta como"] == "Bonificación"

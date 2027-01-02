@@ -93,10 +93,13 @@ async def month_of(
 
     csv_spent: dict[str, Decimal] = defaultdict(Decimal)
     csv_earned: dict[str, Decimal] = defaultdict(Decimal)
-    for row in csv.DictReader(await reports.export_transactions_csv(*args)):
+    csv_text = (
+        (await reports.export_transactions_csv(*args)).getvalue().lstrip("\ufeff")
+    )
+    for row in csv.DictReader(csv_text.splitlines(), delimiter=";"):
         if not row["Importe (EUR)"]:
             continue  # Without an exchange rate it does not count anywhere
-        euros = Decimal(row["Importe (EUR)"])
+        euros = Decimal(row["Importe (EUR)"].replace(",", "."))
         if row["Cuenta como"] in ("Gasto", "Devolución", "Bonificación"):
             csv_spent[row["Categoría"]] -= euros
         elif row["Cuenta como"] == "Ingreso":
@@ -107,12 +110,8 @@ async def month_of(
 
     summary = await budgets.get_monthly_summary(db, user_id, day.month, day.year)
     spent = {category.category_id: category.amount for category in spending.categories}
-    special = set(
-        await db.scalars(select(Category.id).where(Category.name == "Inversión"))
-    )
     for budget in summary.budgets:
-        if budget.category_id not in special:
-            assert budget.amount_spent == spent.get(budget.category_id, 0)
+        assert budget.amount_spent == spent.get(budget.category_id, 0)
     return report
 
 
@@ -581,7 +580,12 @@ async def test_a_refund_of_an_unknown_charge_is_only_in_the_total(
     cashflow = await reports.get_cashflow(
         db, account.user_id, PeriodEnum.month, NOVEMBER
     )
-    assert cashflow.expenses == []  # Nothing was earned
+    assert [(item.label, item.amount) for item in cashflow.expenses] == [
+        ("Supermercado y alimentación", Decimal("60.00")),
+        ("Sin categoría", Decimal("5.00")),
+    ]
+    assert cashflow.unassigned_refunds == Decimal("12.00")
+    assert cashflow.left_in_accounts == Decimal("-53.00")
 
 
 async def test_what_comes_back_from_an_investment_is_not_spending(
@@ -779,7 +783,7 @@ async def test_what_the_bank_cancelled_does_not_change_the_balance(
     assert await month_of(db, account.user_id, NOVEMBER) == before
 
 
-async def test_the_diagram_only_draws_what_is_positive(
+async def test_the_diagram_balances_negative_categories_and_unassigned_refunds(
     db: AsyncSession, account: BankAccount
 ) -> None:
     clothes, food = await add_categories(db, "Ropa", "Alimentación")
@@ -797,10 +801,19 @@ async def test_the_diagram_only_draws_what_is_positive(
 
     flow = await reports.get_cashflow(db, account.user_id, PeriodEnum.month, NOVEMBER)
 
-    assert [str(item.amount) for item in flow.income] == ["900.00"]
-    assert [(item.label, str(item.amount)) for item in flow.expenses] == [
-        ("Supermercado y alimentación", "45.00")
+    assert [(item.label, str(item.amount)) for item in flow.income] == [
+        ("Sin categoría", "900.00")
     ]
+    assert [(item.label, str(item.amount)) for item in flow.expenses] == [
+        ("Supermercado y alimentación", "45.00"),
+        ("Ropa y calzado", "-20.00"),
+    ]
+    assert flow.unassigned_refunds == Decimal("7.00")
+    assert flow.invested == Decimal("0")
+    assert flow.left_in_accounts == Decimal("882.00")
+    left, right = reports.cashflow_sides(flow)
+    assert sum((amount for _, amount in left), Decimal(0)) == Decimal("927.00")
+    assert sum((amount for _, amount in right), Decimal(0)) == Decimal("927.00")
 
 
 @pytest.mark.parametrize("seed", range(4))

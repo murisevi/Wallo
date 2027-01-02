@@ -3,6 +3,7 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { queries } from '@/lib/queries';
+import { csvFilename } from '@/lib/report-period';
 import type { PeriodEnum } from '@/types/reports';
 
 /** Every report of the period but the cash flow, which is at the bottom of the page. */
@@ -30,9 +31,7 @@ export function useExportCSV() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      // YYYY-MM-DD, in the time zone of the user.
-      const today = new Date().toLocaleDateString('sv-SE');
-      a.download = `wallo_transactions_${period}_${today}.csv`;
+      a.download = csvFilename(period, date);
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);

@@ -139,6 +139,7 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
             Transaction.account_id,
             Transaction.date,
             amount,
+            Transaction.currency,
             converted(amount, Transaction.currency, Transaction.date).label("euros"),
             Transaction.category_id.label("own_category_id"),
             charge.category_id.label("charge_category_id"),
@@ -170,6 +171,7 @@ def classify(user_id: uuid.UUID, *conditions: ColumnElement[bool]) -> Subquery:
         counted.c.account_id,
         counted.c.date,
         counted.c.amount,
+        counted.c.currency,
         counted.c.euros,
         counted.c.kind,
         case(

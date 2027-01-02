@@ -209,14 +209,18 @@ async def test_reports_match_the_row_by_row_conversion(
     assert result.balance.start_balance == balance_on(start - DAY)
     buckets = service._ordered_buckets(start, end, period)
     limits = [first for _, first in buckets[1:]] + [end + DAY]
+    started = [
+        (bucket, limit)
+        for bucket, limit in zip(buckets, limits, strict=True)
+        if bucket[1] <= TODAY
+    ]
     points = zip(
-        buckets,
-        limits,
+        started,
         result.income_vs_expenses.data_points,
         result.balance.data_points,
         strict=True,
     )
-    for (_, first), limit, flow, balance in points:
+    for ((_, first), limit), flow, balance in points:
         inside = [row for row in counted if first <= row.day < limit]
         income = [r for r in inside if r.amount > 0 and not r.is_refund]
         assert flow.income == add_up(r.in_euros for r in income)
@@ -239,26 +243,34 @@ async def test_cashflow_and_csv_are_converted(db: AsyncSession, books: Books) ->
     rows = [row for row in books.rows if start <= row.day <= end]
 
     cashflow = await service.get_cashflow(*args)
-    earned = [row for row in rows if row.amount > 0 and not row.is_refund]
+    non_inv = [row for row in rows if row.category != "Inversión"]
+    earned = [row for row in non_inv if row.amount > 0 and not row.is_refund]
     income = add_up(row.in_euros for row in earned)
     spent: dict[str | None, Decimal] = defaultdict(Decimal)
-    for row in rows:
+    for row in non_inv:
         if row not in earned and row.in_euros is not None:
             spent[row.category] -= row.in_euros
-    assert sum(item.amount for item in cashflow.income) == income
-    # The diagram leaves out a category that got back more than it spent, which is
-    # likely when the year has just started.
+    invested = -add_up(row.in_euros for row in rows if row.category == "Inversión")
+    assert sum((item.amount for item in cashflow.income), Decimal(0)) == income
     assert sorted(item.amount for item in cashflow.expenses) == sorted(
-        amount for amount in spent.values() if amount > 0
+        amount for amount in spent.values() if amount != 0
+    )
+    assert cashflow.invested == invested
+    assert cashflow.left_in_accounts == income - add_up(spent.values()) - invested
+    left, right = service.cashflow_sides(cashflow)
+    assert sum((amount for _, amount in left), Decimal(0)) == sum(
+        (amount for _, amount in right), Decimal(0)
     )
 
-    header, *lines = csv.reader(await service.export_transactions_csv(*args))
+    raw_csv = (await service.export_transactions_csv(*args)).getvalue()
+    assert raw_csv.startswith("\ufeff")
+    header, *lines = csv.reader(raw_csv.lstrip("\ufeff").splitlines(), delimiter=";")
     assert header[4:] == ["Importe", "Moneda", "Importe (EUR)", "Cuenta como"]
     assert sorted(tuple(line[4:7]) for line in lines) == sorted(
         (
-            str(row.amount),
+            str(row.amount).replace(".", ","),
             row.currency,
-            "" if row.in_euros is None else str(row.in_euros),
+            "" if row.in_euros is None else str(row.in_euros).replace(".", ","),
         )
         for row in rows
     )
@@ -363,3 +375,138 @@ async def test_each_movement_comes_with_its_amount_in_euros(
     body = response.json()
     assert (body["amount"], body["amount_eur"]) == ("-150.00", "-20.00")
     assert body["account_iban"] == "DK00"
+
+
+async def test_unconverted_movements_reported_even_without_account_in_that_currency(
+    db: AsyncSession,
+) -> None:
+    """E9: a EUR account with 3 SEK movements without a rate must report SEK: 3."""
+    from app.transfers.models import Transfer
+
+    [eur_account] = await add_accounts(db, {"EUR": "1000.00"})
+    march = date(2025, 3, 15)
+
+    def sek(day: date, amount: str, status: str = "BOOK") -> Transaction:
+        val = Decimal(amount)
+        return Transaction(
+            user_id=eur_account.user_id,
+            account_id=eur_account.id,
+            amount=val,
+            currency="SEK",
+            date=day,
+            description="Compra SEK",
+            credit_debit_indicator="CRDT" if val > 0 else "DBIT",
+            status=status,
+        )
+
+    transfer_out = sek(date(2025, 3, 10), "-200.00")
+    transfer_in = sek(date(2025, 3, 10), "200.00")
+    db.add_all(
+        [
+            # 3 counting movements in March (2 expenses + 1 income)
+            sek(date(2025, 3, 5), "-100.00"),
+            sek(date(2025, 3, 6), "-50.00"),
+            sek(date(2025, 3, 7), "30.00"),
+            # Non-counting SEK movements in March must NOT inflate the count
+            sek(date(2025, 3, 8), "-75.00", status="CNCL"),
+            sek(date(2025, 3, 9), "0.00"),
+            transfer_out,
+            transfer_in,
+            # SEK movement in another month must NOT be counted in March
+            sek(date(2025, 2, 20), "-80.00"),
+            # Ordinary EUR movement in March
+            movement(eur_account, date(2025, 3, 12), Decimal("-40.00")),
+        ]
+    )
+    await db.flush()
+    db.add(
+        Transfer(
+            user_id=eur_account.user_id,
+            outflow_id=transfer_out.id,
+            inflow_id=transfer_in.id,
+            status="active",
+            reason="manual",
+        )
+    )
+    await db.commit()
+
+    overview = await service.get_overview(
+        db, eur_account.user_id, PeriodEnum.month, march
+    )
+    assert overview.spending.total_spending == Decimal("40.00")
+    assert overview.unconverted_currencies == ["SEK"]
+    assert overview.unconverted_counts == {"SEK": 3}
+
+    # In April (no SEK movements and no SEK account), no warning at all.
+    april = await service.get_overview(
+        db, eur_account.user_id, PeriodEnum.month, date(2025, 4, 15)
+    )
+    assert april.unconverted_currencies == []
+    assert april.unconverted_counts == {}
+
+
+async def test_unconverted_combines_account_balances_and_period_movements(
+    db: AsyncSession,
+) -> None:
+    """An unconverted XAF account plus SEK movements and a historical DKK gap."""
+    eur_account, _xaf_account = await add_accounts(
+        db, {"EUR": "500.00", "XAF": "10000.00"}
+    )
+    # DKK only has a rate from March 15 onwards, so March 1 has no rate.
+    db.add(
+        ExchangeRate(
+            currency="DKK", rate_date=date(2025, 3, 15), rate=Decimal("7.4600")
+        )
+    )
+    db.add_all(
+        [
+            Transaction(
+                user_id=eur_account.user_id,
+                account_id=eur_account.id,
+                amount=Decimal("-100.00"),
+                currency="SEK",
+                date=date(2025, 3, 2),
+                description="SEK 1",
+                credit_debit_indicator="DBIT",
+                status="BOOK",
+            ),
+            Transaction(
+                user_id=eur_account.user_id,
+                account_id=eur_account.id,
+                amount=Decimal("-50.00"),
+                currency="SEK",
+                date=date(2025, 3, 3),
+                description="SEK 2",
+                credit_debit_indicator="DBIT",
+                status="BOOK",
+            ),
+            Transaction(
+                user_id=eur_account.user_id,
+                account_id=eur_account.id,
+                amount=Decimal("-74.60"),
+                currency="DKK",
+                date=date(2025, 3, 1),
+                description="DKK before first rate",
+                credit_debit_indicator="DBIT",
+                status="BOOK",
+            ),
+            Transaction(
+                user_id=eur_account.user_id,
+                account_id=eur_account.id,
+                amount=Decimal("-74.60"),
+                currency="DKK",
+                date=date(2025, 3, 16),
+                description="DKK after first rate",
+                credit_debit_indicator="DBIT",
+                status="BOOK",
+            ),
+        ]
+    )
+    await db.commit()
+
+    overview = await service.get_overview(
+        db, eur_account.user_id, PeriodEnum.month, date(2025, 3, 15)
+    )
+    assert overview.spending.total_spending == Decimal("10.00")
+    assert overview.unconverted_currencies == ["DKK", "SEK", "XAF"]
+    assert overview.unconverted_counts == {"DKK": 1, "SEK": 2}

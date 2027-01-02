@@ -221,7 +221,11 @@ async function categoriesAreCovered(browser, url, isPhone) {
     }
     if (path === '/reports/cashflow') {
       return { json: {
-        income: [{ label: 'Nómina １２３,４５ €', amount: '40.00' }], expenses: [{ label: name, amount: '40.00', category_id: 'c', color: '#3B82F6' }],
+        income: [{ category_id: 'i', label: 'Nómina １２３,４５ €', amount: '40.00', color: '#10B981' }],
+        expenses: [{ category_id: 'c', label: name, amount: '40.00', color: '#3B82F6' }],
+        unassigned_refunds: '0',
+        invested: '0',
+        left_in_accounts: '0',
       } };
     }
     return null;

@@ -361,7 +361,7 @@ async function budgets(browser, url) {
   await main.getByText('Cerca del límite').waitFor();
 
   await row('Bares y restaurantes').tap();
-  await page.waitForURL('**/transactions?category_id=bars&date_from=2026-12-01&date_to=2026-12-31');
+  await page.waitForURL('**/transactions?category_id=bars&date_from=2026-12-01&date_to=2026-12-31&counts_as=expense');
   await close();
 }
 

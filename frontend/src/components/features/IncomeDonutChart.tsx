@@ -9,12 +9,15 @@ interface IncomeDonutChartProps {
   totalIncome: string;
   categories: CategorySpending[];
   periodLabel: string;
+  /** Null for the movements without a category. */
+  onCategoryClick?: (categoryId: string | null) => void;
 }
 
 export default function IncomeDonutChart({
   totalIncome,
   categories,
   periodLabel,
+  onCategoryClick,
 }: IncomeDonutChartProps) {
   const { amount, sentence } = useAmountText();
   const total = parseFloat(totalIncome);
@@ -63,6 +66,12 @@ export default function IncomeDonutChart({
             dataKey="value"
             strokeWidth={2}
             stroke="#fff"
+            style={{ cursor: onCategoryClick ? 'pointer' : 'default' }}
+            onClick={
+              onCategoryClick
+                ? (_entry: unknown, index: number) => onCategoryClick(data[index].id)
+                : undefined
+            }
           >
             {data.map((entry) => (
               <Cell key={entry.id ?? 'none'} fill={entry.color} />
@@ -85,20 +94,25 @@ export default function IncomeDonutChart({
       </div>
 
       {/* Legend grid */}
-      <div className="grid w-full grid-cols-2 gap-x-4 gap-y-2">
+      <div className="grid w-full grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
         {categories.map((c) => (
-          <div
+          <button
             key={c.category_id ?? 'none'}
+            type="button"
             title={sentence(c.display_name)}
-            className="flex min-w-0 items-center gap-2"
+            disabled={!onCategoryClick}
+            onClick={() => onCategoryClick?.(c.category_id)}
+            className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 text-left transition-colors enabled:cursor-pointer enabled:hover:bg-gray-50"
           >
             <span
               className="h-2.5 w-2.5 flex-shrink-0 rounded-full"
               style={{ backgroundColor: c.color }}
             />
             <span className="truncate text-sm text-gray-600">{sentence(c.display_name)}</span>
-            <span className="ml-auto text-sm font-semibold text-gray-900">{c.percentage}%</span>
-          </div>
+            <span className="ml-auto shrink-0 text-sm font-semibold text-gray-900">
+              {c.percentage}%
+            </span>
+          </button>
         ))}
       </div>
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -12,6 +12,9 @@ from app.categories.schemas import CategoryResponse, CorrectionScope
 from app.core.validation import STORABLE
 from app.refunds.schemas import RefundResponse
 from app.transfers.schemas import TransferResponse
+
+CountsAs = Literal["expense", "income", "unassigned_refund"]
+COUNTS_AS_VALUES: frozenset[str] = frozenset({"expense", "income", "unassigned_refund"})
 
 
 class TransactionSearchRequest(BaseModel):
@@ -24,7 +27,19 @@ class TransactionSearchRequest(BaseModel):
     date_from: date | None = None
     date_to: date | None = None
     category_id: str | None = None
+    counts_as: CountsAs | None = None
     merchant_of: uuid.UUID | None = None
+
+    @field_validator("counts_as", mode="before")
+    @classmethod
+    def validate_counts_as(cls, v: object) -> object:
+        if v is None or v == "":
+            return None
+        if not isinstance(v, str) or v not in COUNTS_AS_VALUES:
+            raise ValueError(
+                "counts_as debe ser 'expense', 'income' o 'unassigned_refund'."
+            )
+        return v
 
     @field_validator("category_id")
     @classmethod

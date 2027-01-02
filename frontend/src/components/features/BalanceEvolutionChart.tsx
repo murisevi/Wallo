@@ -57,11 +57,11 @@ export default function BalanceEvolutionChart({ data }: BalanceEvolutionChartPro
       {/* ── Summary row ─────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <SummaryTile
-          label="Patrimonio inicial"
+          label="Liquidez inicial"
           value={<Amount value={data.start_balance} currency="EUR" />}
         />
         <SummaryTile
-          label="Patrimonio final"
+          label="Liquidez final"
           value={<Amount value={data.end_balance} currency="EUR" />}
         />
         <SummaryTile
@@ -136,7 +136,7 @@ export default function BalanceEvolutionChart({ data }: BalanceEvolutionChartPro
             contentStyle={{ borderRadius: 8, fontSize: 13 }}
             formatter={(value) =>
               mode === 'eur'
-                ? [amount(Number(value), 'EUR'), 'Patrimonio']
+                ? [amount(Number(value), 'EUR'), 'Liquidez']
                 : [`${Number(value).toFixed(2)}%`, 'Variación acum.']
             }
           />
@@ -146,7 +146,7 @@ export default function BalanceEvolutionChart({ data }: BalanceEvolutionChartPro
             stroke={areaColor}
             strokeWidth={2}
             fill={`url(#${gradientId})`}
-            dot={false}
+            dot={chartData.length === 1 ? { r: 4, fill: areaColor, strokeWidth: 0 } : false}
             activeDot={{ r: 4, strokeWidth: 0 }}
           />
         </AreaChart>

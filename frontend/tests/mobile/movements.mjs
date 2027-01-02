@@ -326,13 +326,22 @@ async function filters(browser, url) {
   assert.equal(await sheet.count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Quitar los filtros' }).count(), 0);
 
-  // What another section links to: it says what is filtered, and it can be left.
-  await page.goto(`${url}/transactions${filtered}`);
-  await page.getByText(/^Bares y restaurantes · /).waitFor();
+  // What another section links to: it says what is filtered, survives reload and back, and can be left.
+  await page.goto(`${url}/transactions${filtered}&counts_as=expense`);
+  await page.getByText(/^Bares y restaurantes · Solo gastos y devoluciones · /).waitFor();
+  await page.reload();
+  await page.getByText(/^Bares y restaurantes · Solo gastos y devoluciones · /).waitFor();
   await page.locator('header').getByRole('button', { name: 'Filtros, hay alguno puesto' }).tap();
   assert.equal(await sheet.getByLabel('Categoría').inputValue(), 'bars');
+  assert.equal(await sheet.getByLabel('Cuenta como').inputValue(), 'expense');
   assert.equal(await sheet.getByLabel('Desde').inputValue(), new URLSearchParams(filtered).get('date_from'));
   await page.goBack();
+  await page.getByText(/^Bares y restaurantes · Solo gastos y devoluciones · /).waitFor();
+  await page.getByRole('button', { name: 'Quitar los filtros' }).tap();
+  await row('bread').waitFor();
+  assert.equal(new URL(page.url()).search, '');
+  await page.goBack();
+  await page.getByText(/^Bares y restaurantes · Solo gastos y devoluciones · /).waitFor();
   await page.getByRole('button', { name: 'Quitar los filtros' }).tap();
   await row('bread').waitFor();
   assert.equal(new URL(page.url()).search, '');

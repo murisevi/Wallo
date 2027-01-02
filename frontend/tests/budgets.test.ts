@@ -8,10 +8,10 @@ it('links to the movements of the whole month, also in February', () => {
     budgetHref({ category_id: 'c1', year, month } as Budget);
   assert.equal(
     href(2026, 12),
-    '/transactions?category_id=c1&date_from=2026-12-01&date_to=2026-12-31',
+    '/transactions?category_id=c1&date_from=2026-12-01&date_to=2026-12-31&counts_as=expense',
   );
-  assert.match(href(2028, 2), /date_from=2028-02-01&date_to=2028-02-29$/);
-  assert.match(href(2027, 2), /date_to=2027-02-28$/);
+  assert.match(href(2028, 2), /date_from=2028-02-01&date_to=2028-02-29&counts_as=expense$/);
+  assert.match(href(2027, 2), /date_to=2027-02-28&counts_as=expense$/);
 });
 
 it('says what is left of a limit, or how much it was passed by', () => {

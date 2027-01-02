@@ -14,6 +14,8 @@ interface SpendingDonutChartProps {
   periodLabel: string;
   /** Null for the movements without a category. */
   onCategoryClick?: (categoryId: string | null) => void;
+  /** Click on "Devoluciones sin asignar". */
+  onUnassignedClick?: () => void;
 }
 
 export default function SpendingDonutChart({
@@ -22,6 +24,7 @@ export default function SpendingDonutChart({
   unassignedRefunds,
   periodLabel,
   onCategoryClick,
+  onUnassignedClick,
 }: SpendingDonutChartProps) {
   const { amount, sentence } = useAmountText();
   const total = parseFloat(totalSpending);
@@ -138,16 +141,19 @@ export default function SpendingDonutChart({
           </button>
         ))}
         {unassigned > 0 && (
-          <p
+          <button
+            type="button"
             title="Dinero devuelto sin saber de qué gasto"
-            className="mt-1 flex items-center gap-2 border-t border-gray-100 px-1 pt-3 sm:col-span-2"
+            disabled={!onUnassignedClick}
+            onClick={() => onUnassignedClick?.()}
+            className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-gray-100 px-1 pt-3 pb-0.5 text-left transition-colors enabled:cursor-pointer enabled:hover:bg-gray-50 sm:col-span-2"
           >
             <span className="h-2.5 w-2.5 flex-shrink-0 rounded-full border-2 border-gray-300" />
             <span className="truncate text-sm text-gray-600">Devoluciones sin asignar</span>
             <span className="ml-auto shrink-0 text-sm font-semibold text-gray-900">
               <Amount value={-unassigned} currency="EUR" />
             </span>
-          </p>
+          </button>
         )}
       </div>
 
