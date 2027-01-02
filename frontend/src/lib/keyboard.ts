@@ -24,6 +24,25 @@ export function keyboardOver(
 }
 
 /**
+ * In Safari and in-app browsers (SFSafariViewController), a floating bottom toolbar can cover
+ * the bottom of the fixed containing block while no keyboard is open. Anything >= MIN_KEYBOARD_PX
+ * is ignored here so WebKit bug 323322 (a phantom keyboard without a focused field) does not
+ * lift sheets into mid-air.
+ */
+export function bottomBarOver(
+  pageHeight: number,
+  { height, offsetTop, scale }: Viewport,
+): { hidden: number; visible: number } | null {
+  if (scale > 1.01) return null;
+  const hidden = Math.round(pageHeight - height - offsetTop);
+  if (hidden <= 1 || hidden >= MIN_KEYBOARD_PX) return null;
+  return {
+    hidden,
+    visible: Math.round(height),
+  };
+}
+
+/**
  * After the keyboard has been used, iOS may leave the visible part some pixels down the page
  * for good. What is fixed then shows that much higher: the header, out of the screen, and the
  * menu, with a gap below (https://bugs.webkit.org/show_bug.cgi?id=322900 and 297779). Returns

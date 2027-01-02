@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { keyboardOver, raisedBy } from '@/lib/keyboard';
+import { bottomBarOver, keyboardOver, raisedBy } from '@/lib/keyboard';
 
 it('says what the keyboard hides and what is left in sight', () => {
   assert.deepEqual(keyboardOver(844, { height: 508, offsetTop: 0, scale: 1 }), { hidden: 336, visible: 508 });
@@ -15,6 +15,15 @@ it('does not take for a keyboard a bar of the browser or a page that is zoomed i
   assert.equal(keyboardOver(844, { height: 844, offsetTop: 0, scale: 1 }), null);
   assert.equal(keyboardOver(844, { height: 760, offsetTop: 0, scale: 1 }), null);
   assert.equal(keyboardOver(844, { height: 422, offsetTop: 100, scale: 2 }), null);
+});
+
+it('detects a floating browser bar at the bottom without triggering on phantom keyboards', () => {
+  assert.deepEqual(bottomBarOver(844, { height: 767, offsetTop: 0, scale: 1 }), { hidden: 77, visible: 767 });
+  assert.deepEqual(bottomBarOver(844, { height: 743, offsetTop: 24, scale: 1 }), { hidden: 77, visible: 743 });
+  assert.equal(bottomBarOver(844, { height: 844, offsetTop: 0, scale: 1 }), null);
+  assert.equal(bottomBarOver(812, { height: 744, offsetTop: 68, scale: 1 }), null);
+  assert.equal(bottomBarOver(812, { height: 512, offsetTop: 0, scale: 1 }), null);
+  assert.equal(bottomBarOver(844, { height: 767, offsetTop: 0, scale: 2 }), null);
 });
 
 it('says how much iOS has raised what is fixed, but not because of the zoom', () => {

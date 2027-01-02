@@ -55,17 +55,15 @@ export function PhoneSheet({
           <X size={22} aria-hidden="true" />
         </CloseButton>
       </div>
-      <div
-        className={`px-(--sheet-x) ${actions ? '' : 'pb-[calc(1.25rem+var(--sheet-bottom))]'}`}
-      >
+      <div className="sheet-body px-(--sheet-x)">
         <DialogFields>{children}</DialogFields>
-        {actions && <div className="sheet-actions">{actions}</div>}
-        {notice && (
-          <div className="sticky bottom-[calc(var(--sheet-bottom)+0.75rem)] z-20 h-0">
-            <div className="absolute inset-x-0 bottom-0">{notice}</div>
-          </div>
-        )}
       </div>
+      {notice && (
+        <div className="pointer-events-none relative z-20 mx-(--sheet-x) h-0">
+          <div className="pointer-events-auto absolute inset-x-0 bottom-3">{notice}</div>
+        </div>
+      )}
+      {actions && <div className="sheet-actions">{actions}</div>}
     </ModalDialog>
   );
 }
