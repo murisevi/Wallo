@@ -267,19 +267,17 @@ async def test_two_with_the_same_name_are_not_added_up(
     assert sum(point.expenses for point in points) == Decimal("15.00")
 
     cashflow = await reports.get_cashflow(*args)
+    assert {each.category_id: each.amount for each in cashflow.income} == {
+        None: Decimal("32.00"),
+    }
     assert {each.category_id: each.amount for each in cashflow.expenses} == {
         ids["Transporte"]: Decimal("1.00"),
         mine.id: Decimal("2.00"),
         None: Decimal("4.00"),
         broker.id: Decimal("8.00"),
-        ids["Inversión"]: Decimal("16.00"),
     }
-    sankey = await reports.get_cashflow_sankey(*args)
-    assert {node.id for node in sankey.nodes if node.id.startswith("cat_")} == {
-        f"cat_{id_ or 'uncategorized'}"
-        for id_ in (each.category_id for each in cashflow.expenses)
-    }
-    assert sum(link.value for link in sankey.links) == Decimal("32.00")
+    assert cashflow.invested == Decimal("16.00")
+    assert cashflow.left_in_accounts == Decimal("1.00")
 
     _, *lines = csv.reader(await reports.export_transactions_csv(*args))
     assert sorted(line[2] for line in lines) == [

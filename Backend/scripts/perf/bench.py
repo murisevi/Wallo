@@ -84,7 +84,6 @@ ENDPOINTS: dict[str, Request] = {
     "reports_spending": f"/reports/spending-by-category?{QUARTER}",
     "reports_income": f"/reports/income-by-category?{QUARTER}",
     "reports_flow": f"/reports/income-vs-expenses?{QUARTER}",
-    "reports_sankey": f"/reports/cashflow-sankey?{QUARTER}",
     "reports_cashflow": f"/reports/cashflow?{QUARTER}",
     "reports_overview": f"/reports/overview?{QUARTER}",
     "reports_year": "/reports/spending-by-category?period=year",

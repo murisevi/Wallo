@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import NamedTuple
 
 from fastapi import HTTPException, status
-from sqlalchemy import Subquery, and_, func, or_, select
+from sqlalchemy import Subquery, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -96,11 +96,7 @@ async def _amount_spent_by_category(
             func.count(spent).filter(counted.c.is_pending),
         )
         .where(
-            or_(
-                counted.c.kind.in_(_SPENDING),
-                # They have no budget now, but there may be an old one.
-                and_(counted.c.kind == "investment", counted.c.amount < 0),
-            ),
+            counted.c.kind.in_(_SPENDING),
             counted.c.category_id.in_(category_ids),
         )
         .group_by(counted.c.category_id)

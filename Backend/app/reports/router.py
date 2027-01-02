@@ -20,7 +20,6 @@ from app.reports.schemas import (
     IncomeVsExpensesResponse,
     PeriodEnum,
     ReportsOverviewResponse,
-    SankeyResponse,
     SpendingByCategoryResponse,
 )
 
@@ -66,7 +65,7 @@ async def cashflow(
     period: PeriodQuery = PeriodEnum.quarter,
     date: RefDateQuery = None,
 ) -> CashflowResponse:
-    """Return the totals of the cashflow diagram: income sources and expenses."""
+    """Return the totals of the cashflow diagram: income, expenses and investments."""
     return await service.get_cashflow(db, current_user.id, period, date)
 
 
@@ -95,22 +94,6 @@ async def income_vs_expenses(
 ) -> IncomeVsExpensesResponse:
     """Return income vs. expenses broken down by sub-period time buckets."""
     return await service.get_income_vs_expenses(
-        db=db,
-        user_id=current_user.id,
-        period=period,
-        ref_date=date,
-    )
-
-
-@router.get("/cashflow-sankey", response_model=SankeyResponse)
-async def cashflow_sankey(
-    current_user: CurrentUser,
-    db: DbSession,
-    period: PeriodQuery = PeriodEnum.quarter,
-    date: RefDateQuery = None,
-) -> SankeyResponse:
-    """Return Sankey graph data: income sources → expense categories."""
-    return await service.get_cashflow_sankey(
         db=db,
         user_id=current_user.id,
         period=period,

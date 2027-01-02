@@ -34,17 +34,13 @@ from app.refunds.matching import is_bonus
 from app.reports.schemas import (
     BalanceEvolutionPoint,
     BalanceEvolutionResponse,
-    CashflowExpense,
-    CashflowItem,
+    CashflowCategory,
     CashflowResponse,
     CategorySpending,
     IncomeByCategoryResponse,
     IncomeVsExpensesResponse,
     PeriodEnum,
     ReportsOverviewResponse,
-    SankeyLink,
-    SankeyNode,
-    SankeyResponse,
     SpendingByCategoryResponse,
     TimeDataPoint,
     TransfersLeftOut,
@@ -632,70 +628,46 @@ async def get_balance_evolution(
     return balance
 
 
-async def _load_cashflow(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    period: PeriodEnum,
-    ref_date: date | None,
-) -> tuple[dict[str, Decimal], dict[Category | None, Decimal]]:
-    """Return (income by payer, expenses by category) for the period.
+def cashflow_sides(
+    flow: CashflowResponse,
+) -> tuple[list[tuple[str, Decimal]], list[tuple[str, Decimal]]]:
+    """Split a cashflow into its balanced (left, right) positive entries.
 
-    Both are empty when either side is, as there is no flow to draw.
+    Rule 5.2: positive items stay on their natural side and negative ones (along
+    with unassigned refunds) move to the opposite side, so both sides always add
+    up to the exact same total.
     """
-    start, end = _get_date_range(period, ref_date)
+    left: list[tuple[str, Decimal]] = []
+    right: list[tuple[str, Decimal]] = []
 
-    counted = classify(user_id, *_between(start, end))
-    # Unlike the other reports, with the money that goes to the broker and comes back.
-    is_investment = counted.c.kind == "investment"
+    for item in flow.income:
+        if item.amount > 0:
+            left.append((item.label, item.amount))
+        elif item.amount < 0:
+            right.append((item.label, -item.amount))
 
-    async def grouped(
-        group: Any, by: Any, amount: ColumnElement[Any], *kinds: ColumnElement[bool]
-    ) -> list[tuple[Any, Decimal | None, date]]:
-        stmt = (
-            select(group, func.sum(amount), func.min(counted.c.date))
-            .select_from(counted)
-            .join(Transaction, Transaction.id == counted.c.id)
-            .outerjoin(Category, Category.id == counted.c.category_id)
-            .where(or_(*kinds))
-        )
-        rows = await db.execute(stmt.group_by(by))
-        return [(name, total, first) for name, total, first in rows]
+    for item in flow.expenses:
+        if item.amount > 0:
+            right.append((item.label, item.amount))
+        elif item.amount < 0:
+            left.append((f"Devolución: {item.label}", -item.amount))
 
-    # Prefer the counterparty's name, fall back to the description.
-    payer = func.coalesce(
-        func.nullif(Transaction.creditor_name, ""),
-        func.nullif(Transaction.debtor_name, ""),
-        func.nullif(Transaction.description, ""),
-        "Ingreso",
-    ).label("label")
-    income_rows = await grouped(
-        payer,
-        "label",
-        counted.c.euros,
-        counted.c.kind == "income",
-        and_(is_investment, counted.c.amount > 0),
-    )
-    expense_rows = await grouped(
-        Category,
-        Category.id,
-        -counted.c.euros,
-        counted.c.kind == "expense",
-        and_(counted.c.kind == "refund", ~counted.c.is_unassigned),
-        and_(is_investment, counted.c.amount < 0),
-    )
-    income = _sum_by(
-        # Truncate long labels for readability
-        (name[:37] + "…" if len(name) > 40 else name, total, first)
-        for name, total, first in income_rows
-        if name is not None
-    )
-    # The diagram cannot draw what is not positive. The page says how much is missing.
-    expenses = {
-        category: total
-        for category, total in _sum_by(expense_rows).items()
-        if total > 0
-    }
-    return (income, expenses) if income and expenses else ({}, {})
+    if flow.unassigned_refunds > 0:
+        left.append((UNASSIGNED_LABEL, flow.unassigned_refunds))
+    elif flow.unassigned_refunds < 0:
+        right.append((UNASSIGNED_LABEL, -flow.unassigned_refunds))
+
+    if flow.invested > 0:
+        right.append(("Invertido", flow.invested))
+    elif flow.invested < 0:
+        left.append(("Retirada de inversión", -flow.invested))
+
+    if flow.left_in_accounts > 0:
+        right.append(("Queda en cuentas", flow.left_in_accounts))
+    elif flow.left_in_accounts < 0:
+        left.append(("De tus ahorros", -flow.left_in_accounts))
+
+    return left, right
 
 
 async def get_cashflow(
@@ -704,70 +676,90 @@ async def get_cashflow(
     period: PeriodEnum,
     ref_date: date | None,
 ) -> CashflowResponse:
-    """Totals for the cashflow diagram: who paid in and where it was spent."""
-    income, expenses = await _load_cashflow(db, user_id, period, ref_date)
+    """Totals for the cashflow diagram: income, expenses, investments and balance."""
+    start, end = _get_date_range(period, ref_date)
+
+    counted = classify(user_id, *_between(start, end))
+    euros = counted.c.euros
+    is_income = counted.c.kind == "income"
+    is_expense = and_(
+        counted.c.kind.in_(("expense", "refund")),
+        ~counted.c.is_unassigned,
+    )
+    is_unassigned = and_(counted.c.kind == "refund", counted.c.is_unassigned)
+    is_investment = counted.c.kind == "investment"
+
+    stmt = (
+        select(
+            Category,
+            func.sum(case((is_income, euros))),
+            func.sum(case((is_expense, -euros))),
+            func.sum(case((is_unassigned, euros))),
+            func.sum(case((is_investment, -euros))),
+            func.min(case((is_income, counted.c.date))),
+            func.min(case((is_expense, counted.c.date))),
+        )
+        .select_from(counted)
+        .outerjoin(Category, Category.id == counted.c.category_id)
+        .where(counted.c.kind.in_(("income", "expense", "refund", "investment")))
+        .group_by(Category.id)
+    )
+    rows = (await db.execute(stmt)).all()
+
+    income_totals = {
+        category: total
+        for category, total in _sum_by(
+            (category, inc, first_inc) for category, inc, _, _, _, first_inc, _ in rows
+        ).items()
+        if total != 0
+    }
+    expense_totals = {
+        category: total
+        for category, total in _sum_by(
+            (category, exp, first_exp) for category, _, exp, _, _, _, first_exp in rows
+        ).items()
+        if total != 0
+    }
+    unassigned = sum(
+        (amount for _, _, _, amount, _, _, _ in rows if amount is not None),
+        Decimal(0),
+    )
+    invested = sum(
+        (amount for _, _, _, _, amount, _, _ in rows if amount is not None),
+        Decimal(0),
+    )
+
+    total_income = sum(income_totals.values(), Decimal(0))
+    net_spending = sum(expense_totals.values(), Decimal(0)) - unassigned
+    left_in_accounts = total_income - net_spending - invested
 
     return CashflowResponse(
         income=[
-            CashflowItem(label=label, amount=amount)
-            for label, amount in sorted(
-                income.items(), key=lambda x: x[1], reverse=True
-            )
-        ],
-        expenses=[
-            CashflowExpense(
+            CashflowCategory(
+                category_id=category.id if category else None,
                 label=_label(category),
                 amount=amount,
-                category_id=category.id if category else None,
                 color=_color(category),
             )
             for category, amount in sorted(
-                expenses.items(), key=lambda x: x[1], reverse=True
+                income_totals.items(), key=lambda x: x[1], reverse=True
             )
         ],
+        expenses=[
+            CashflowCategory(
+                category_id=category.id if category else None,
+                label=_label(category),
+                amount=amount,
+                color=_color(category),
+            )
+            for category, amount in sorted(
+                expense_totals.items(), key=lambda x: x[1], reverse=True
+            )
+        ],
+        unassigned_refunds=unassigned,
+        invested=invested,
+        left_in_accounts=left_in_accounts,
     )
-
-
-async def get_cashflow_sankey(
-    db: AsyncSession,
-    user_id: uuid.UUID,
-    period: PeriodEnum,
-    ref_date: date | None,
-) -> SankeyResponse:
-    """Build a Sankey graph: income sources → expense categories.
-
-    One link per source and category. ``get_cashflow`` carries the same
-    information without that product.
-    """
-    income, expenses = await _load_cashflow(db, user_id, period, ref_date)
-    if not income or not expenses:
-        return SankeyResponse(nodes=[], links=[])
-
-    total_expenses = sum(expenses.values(), Decimal(0))
-    nodes = [SankeyNode(id=f"income_{name}", label=name) for name in income]
-    ids = {
-        category: f"cat_{category.id if category else 'uncategorized'}"
-        for category in expenses
-    }
-    nodes += [
-        SankeyNode(id=id_, label=_label(category)) for category, id_ in ids.items()
-    ]
-
-    # Link each income source to each expense category, proportionally.
-    links: list[SankeyLink] = []
-    for source, income_total in income.items():
-        for category, category_total in expenses.items():
-            value = income_total * (category_total / total_expenses)
-            if value > Decimal("0.01"):
-                links.append(
-                    SankeyLink(
-                        source=f"income_{source}",
-                        target=ids[category],
-                        value=value.quantize(Decimal("0.01")),
-                    )
-                )
-
-    return SankeyResponse(nodes=nodes, links=links)
 
 
 async def export_transactions_csv(

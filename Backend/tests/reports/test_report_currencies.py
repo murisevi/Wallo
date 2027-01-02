@@ -243,17 +243,23 @@ async def test_cashflow_and_csv_are_converted(db: AsyncSession, books: Books) ->
     rows = [row for row in books.rows if start <= row.day <= end]
 
     cashflow = await service.get_cashflow(*args)
-    earned = [row for row in rows if row.amount > 0 and not row.is_refund]
+    non_inv = [row for row in rows if row.category != "Inversión"]
+    earned = [row for row in non_inv if row.amount > 0 and not row.is_refund]
     income = add_up(row.in_euros for row in earned)
     spent: dict[str | None, Decimal] = defaultdict(Decimal)
-    for row in rows:
+    for row in non_inv:
         if row not in earned and row.in_euros is not None:
             spent[row.category] -= row.in_euros
-    assert sum(item.amount for item in cashflow.income) == income
-    # The diagram leaves out a category that got back more than it spent, which is
-    # likely when the year has just started.
+    invested = -add_up(row.in_euros for row in rows if row.category == "Inversión")
+    assert sum((item.amount for item in cashflow.income), Decimal(0)) == income
     assert sorted(item.amount for item in cashflow.expenses) == sorted(
-        amount for amount in spent.values() if amount > 0
+        amount for amount in spent.values() if amount != 0
+    )
+    assert cashflow.invested == invested
+    assert cashflow.left_in_accounts == income - add_up(spent.values()) - invested
+    left, right = service.cashflow_sides(cashflow)
+    assert sum((amount for _, amount in left), Decimal(0)) == sum(
+        (amount for _, amount in right), Decimal(0)
     )
 
     header, *lines = csv.reader(await service.export_transactions_csv(*args))

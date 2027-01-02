@@ -10,7 +10,6 @@ import {
   isMoreGivenBack,
   refundLabel,
   refundReason,
-  refundsNotDrawn,
   usesCategory,
 } from '@/lib/refunds';
 import type { Category, Refund, Transaction } from '@/types';
@@ -29,15 +28,6 @@ const categories = [
 
 it('only draws the categories where something was spent', () => {
   assert.deepEqual(drawable(categories).map(({ name }) => name), ['Comida']);
-});
-
-it('tells how much was given back and is not in the charts', () => {
-  const spending = { total_spending: '13.00', categories, unassigned_refunds: '12.00' };
-  assert.equal(refundsNotDrawn(spending), 67);
-  assert.equal(
-    refundsNotDrawn({ ...spending, categories: categories.slice(0, 2), unassigned_refunds: '0' }),
-    0,
-  );
 });
 
 it('keeps the bars of the budgets between nothing and full', () => {

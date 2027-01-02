@@ -18,7 +18,7 @@ from app.categories.seed import seed_default_categories
 from app.categories.service import categorize_batch, correct_category
 from app.reports.schemas import PeriodEnum
 from app.reports.service import (
-    get_cashflow_sankey,
+    get_cashflow,
     get_income_vs_expenses,
     get_spending_by_category,
 )
@@ -203,7 +203,7 @@ async def test_investment_is_not_income_nor_expense() -> None:
         assert total_expenses == Decimal("100.00")
 
 
-async def test_sankey_keeps_investment_as_destination() -> None:
+async def test_cashflow_reports_investment_separately() -> None:
     async with TestSessionLocal() as db:
         user, acc, cats = await _setup_user_and_account(db)
         db.add_all(
@@ -229,17 +229,27 @@ async def test_sankey_keeps_investment_as_destination() -> None:
                     Decimal("-500.00"),
                     category_id=cats["Inversión"],
                 ),
+                _make_txn(
+                    user.id,
+                    acc.id,
+                    "TRANSFERENCIA DE INTERACTIVE BROKERS IRELAND LIMITED",
+                    Decimal("200.00"),
+                    category_id=cats["Retirada de inversión"],
+                ),
             ]
         )
         await db.commit()
 
-        result = await get_cashflow_sankey(db, user.id, PeriodEnum.month, DAY)
+        result = await get_cashflow(db, user.id, PeriodEnum.month, DAY)
 
-        labels = {node.label for node in result.nodes}
-        assert "Inversión" in labels
-        assert "Supermercado y alimentación" in labels
-        target = f"cat_{cats['Inversión']}"
-        assert any(link.target == target for link in result.links)
+        assert [(i.label, i.amount) for i in result.income] == [
+            ("Sueldo", Decimal("2000.00"))
+        ]
+        assert [(e.label, e.amount) for e in result.expenses] == [
+            ("Supermercado y alimentación", Decimal("100.00"))
+        ]
+        assert result.invested == Decimal("300.00")
+        assert result.left_in_accounts == Decimal("1600.00")
 
 
 async def test_budget_pace_ignores_investment() -> None:

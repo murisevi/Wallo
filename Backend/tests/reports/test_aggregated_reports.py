@@ -225,53 +225,63 @@ async def test_single_reports_agree_with_the_overview(
     assert overview.balance == await service.get_balance_evolution(*args)
 
 
-async def test_cashflow_adds_up_like_the_sankey_links(
+async def test_cashflow_matches_row_by_row_and_balances(
     db: AsyncSession, books: Books
 ) -> None:
     args = (db, books.user_id, PeriodEnum.year, TODAY)
     rows = books.between(*service._get_date_range(PeriodEnum.year, TODAY))
 
     cashflow = await service.get_cashflow(*args)
-    sankey = await service.get_cashflow_sankey(*args)
 
-    long_name = "Pagador " + "largo " * 9
-    # Unlike the category report, the diagram includes money moved to the broker.
-    moved = [r for r in rows if r.category in NON_SPENDING_CATEGORIES]
-    given_back = [
-        r for r in rows if r.amount > 0 and not r.is_income and r not in moved
-    ]
-    income = by_label(
-        [(r.payer, r.amount) for r in rows if r.amount > 0 and r not in given_back]
-    )
-    income[long_name[:37] + "…"] = income.pop(long_name)
-    assert {item.label: item.amount for item in cashflow.income} == income
-    expenses = by_label(
-        [
-            (displayed(r.category), -r.amount)
-            for r in rows
-            if r.amount < 0 or r in given_back
-        ]
-    )
-    assert {item.label: item.amount for item in cashflow.expenses} == {
-        label: amount for label, amount in expenses.items() if amount > 0
+    counted = [r for r in rows if r.category not in NON_SPENDING_CATEGORIES]
+    income = {
+        label: amount
+        for label, amount in by_label(
+            [(displayed(r.category), r.amount) for r in counted if r.is_income]
+        ).items()
+        if amount != 0
     }
+    assert {item.label: item.amount for item in cashflow.income} == income
+    expenses = {
+        label: amount
+        for label, amount in by_label(
+            [
+                (displayed(r.category), -r.amount)
+                for r in counted
+                if r.amount and not r.is_income
+            ]
+        ).items()
+        if amount != 0
+    }
+    assert {item.label: item.amount for item in cashflow.expenses} == expenses
+    expected_invested = -sum(
+        (r.amount for r in rows if r.category in NON_SPENDING_CATEGORIES),
+        Decimal(0),
+    )
+    assert cashflow.unassigned_refunds == Decimal(0)
+    assert cashflow.invested == expected_invested
+    assert cashflow.left_in_accounts == (
+        sum(income.values(), Decimal(0))
+        - sum(expenses.values(), Decimal(0))
+        - expected_invested
+    )
+    left, right = service.cashflow_sides(cashflow)
+    assert sum((amount for _, amount in left), Decimal(0)) == sum(
+        (amount for _, amount in right), Decimal(0)
+    )
 
-    links = by_label([(link.source, link.value) for link in sankey.links])
-    for label, amount in income.items():
-        # Each link is rounded to cents.
-        rounding = Decimal("0.005") * len(cashflow.expenses)
-        assert abs(links[f"income_{label}"] - amount) <= rounding
 
-
-async def test_cashflow_is_empty_without_expenses(
+async def test_cashflow_is_empty_without_movements(
     db: AsyncSession, books: Books
 ) -> None:
     args = (db, books.user_id, PeriodEnum.month, date(2001, 1, 1))
     assert (await service.get_cashflow(*args)).model_dump() == {
         "income": [],
         "expenses": [],
+        "unassigned_refunds": Decimal("0"),
+        "invested": Decimal("0"),
+        "left_in_accounts": Decimal("0"),
     }
-    assert (await service.get_cashflow_sankey(*args)).nodes == []
 
 
 async def test_csv_contains_every_movement(db: AsyncSession, books: Books) -> None:
@@ -349,7 +359,20 @@ async def test_overview_endpoint_cost_and_isolation(
         stranger = User(email="s@example.com", name="S", hashed_password="x")  # noqa: S106
         db.add(stranger)
         await db.commit()
-    assert await get(stranger.id, "cashflow") == {"income": [], "expenses": []}
+    assert await get(stranger.id, "cashflow") == {
+        "income": [],
+        "expenses": [],
+        "unassigned_refunds": "0",
+        "invested": "0",
+        "left_in_accounts": "0",
+    }
+
+    token = await ensure_token(books.user_id)
+    removed = await client.get(
+        "/api/v1/reports/cashflow-sankey?period=quarter",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert removed.status_code == 404
 
 
 async def test_future_buckets_are_omitted_mid_period(

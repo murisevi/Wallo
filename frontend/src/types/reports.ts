@@ -46,22 +46,25 @@ export interface IncomeVsExpensesResponse {
   data_points: TimeDataPoint[];
 }
 
-export interface CashflowItem {
-  label: string;
-  /** Decimal serialised as string */
-  amount: string;
-}
-
-export interface CashflowExpense extends CashflowItem {
+export interface CashflowCategory {
   /** Null for the movements without a category. Two can have the same name. */
   category_id: string | null;
+  label: string;
+  /** Decimal serialised as string. Negative on an expense category means net refund. */
+  amount: string;
   color: string;
 }
 
-/** Income by payer and expenses by category, each with the largest first. */
+/** Income and expenses by category, plus investments and cash left in accounts. */
 export interface CashflowResponse {
-  income: CashflowItem[];
-  expenses: CashflowExpense[];
+  income: CashflowCategory[];
+  expenses: CashflowCategory[];
+  /** Decimal serialised as string: what was given back of an unknown charge (>= 0). */
+  unassigned_refunds: string;
+  /** Decimal serialised as string: outflows minus inflows of investment categories. */
+  invested: string;
+  /** Decimal serialised as string: income - net_spending - invested (negative = from savings). */
+  left_in_accounts: string;
 }
 
 export interface BalanceEvolutionPoint {
